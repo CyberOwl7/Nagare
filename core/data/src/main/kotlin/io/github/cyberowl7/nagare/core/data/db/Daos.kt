@@ -87,6 +87,10 @@ interface ProgressDao {
     )
     fun observeLatestPerAnime(limit: Int = 30): Flow<List<EpisodeProgressEntity>>
 
+    /** Recent watch history, newest first (the Activity tab's timeline). */
+    @Query("SELECT * FROM episode_progress ORDER BY updatedAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 1000): Flow<List<EpisodeProgressEntity>>
+
     @Upsert
     suspend fun upsert(progress: EpisodeProgressEntity)
 

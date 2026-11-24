@@ -7,16 +7,19 @@ import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
+import io.github.cyberowl7.nagare.core.data.repo.ArtworkRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeDetails
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.SeasonChain
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
@@ -55,6 +58,12 @@ data class DetailsState(
     val entry: LibraryEntry? = null,
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val sheet: StreamSheet? = null,
+    /** Related anime, recommendations and studios (null until loaded, or offline). */
+    val details: AnimeDetails? = null,
+    /** The show's seasons and extras, built from [details] in the background. */
+    val seasons: SeasonChain? = null,
+    /** A TMDB backdrop when the user set a TMDB key and TMDB knows the show. */
+    val backdrop: String? = null,
 ) {
     /** The episode the big play button starts. */
     val nextEpisode: Int?
@@ -80,6 +89,7 @@ class DetailsViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val streams: StreamRepository,
     private val addons: AddonRepository,
+    private val artwork: ArtworkRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
@@ -102,10 +112,17 @@ class DetailsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val fresh = runCatching { catalog.refresh(animeId) }
+            val fresh = runCatching { catalog.details(animeId) }
             if (fresh.isFailure && catalog.cached(animeId) == null) {
                 local.update { it.copy(loadError = fresh.exceptionOrNull()?.message ?: "Couldn't load this anime") }
                 return@launch
+            }
+            fresh.getOrNull()?.let { details ->
+                local.update { it.copy(details = details) }
+                // Seasons take a few requests (one per season); the page doesn't wait for them.
+                launch {
+                    runCatching { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
+                }
             }
             loadEpisodes()
             route.playEpisode?.let { openStreams(it) }
@@ -115,6 +132,7 @@ class DetailsViewModel @Inject constructor(
     private suspend fun loadEpisodes() {
         val meta = runCatching { metadata.metadata(animeId) }.getOrNull()
         local.update { it.copy(episodes = meta?.episodes ?: emptyList()) }
+        artwork.backdrop(meta?.mapping)?.let { url -> local.update { it.copy(backdrop = url) } }
     }
 
     /** Episodes to list: metadata where known, else numbered placeholders up to what has aired. */

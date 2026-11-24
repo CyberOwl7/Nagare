@@ -20,30 +20,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -55,18 +61,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
+import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.ListStatus
@@ -75,11 +81,20 @@ import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.player.PlayerActivity
 import io.github.cyberowl7.nagare.player.StreamingService
+import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.Badge
 import io.github.cyberowl7.nagare.ui.components.LoadingBox
 import io.github.cyberowl7.nagare.ui.components.MessageBox
+import io.github.cyberowl7.nagare.ui.components.Pill
+import io.github.cyberowl7.nagare.ui.components.PosterRail
+import io.github.cyberowl7.nagare.ui.components.SectionHeader
+import io.github.cyberowl7.nagare.ui.components.WatchProgress
+import io.github.cyberowl7.nagare.ui.components.airingLabel
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.stripHtml
+import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import java.time.LocalDate
 
 private val statusLabels = mapOf(
     ListStatus.CURRENT to "Watching",
@@ -91,7 +106,13 @@ private val statusLabels = mapOf(
 )
 
 @Composable
-fun DetailsScreen(onBack: () -> Unit, onAddSources: () -> Unit, vm: DetailsViewModel = hiltViewModel()) {
+fun DetailsScreen(
+    onBack: () -> Unit,
+    onAddSources: () -> Unit,
+    onOpen: (Int) -> Unit,
+    onSwitchSeason: (Int) -> Unit,
+    vm: DetailsViewModel = hiltViewModel(),
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -111,11 +132,11 @@ fun DetailsScreen(onBack: () -> Unit, onAddSources: () -> Unit, vm: DetailsViewM
         when {
             anime == null && state.loadError != null -> MessageBox(state.loadError!!)
             anime == null -> LoadingBox()
-            else -> DetailsContent(state, anime, vm)
+            else -> DetailsContent(state, anime, vm, onOpen, onSwitchSeason)
         }
         IconButton(
             onClick = onBack,
-            modifier = Modifier.statusBarsPadding().padding(4.dp).background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),
+            modifier = Modifier.statusBarsPadding().padding(8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape),
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
     }
     state.sheet?.let { sheet ->
@@ -127,124 +148,209 @@ fun DetailsScreen(onBack: () -> Unit, onAddSources: () -> Unit, vm: DetailsViewM
 }
 
 @Composable
-private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
+private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewModel, onOpen: (Int) -> Unit, onSwitchSeason: (Int) -> Unit) {
     val episodes = vm.episodeList(state)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { Header(anime, state) }
-        item { ListControls(state, anime, vm) }
+    val lang = state.titleLanguage
+    val chain = state.seasons
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item { Hero(anime, state) }
+        item { Actions(state, anime, vm) }
         if (anime.genres.isNotEmpty()) {
             item {
-                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    anime.genres.forEach { AssistChip(onClick = {}, label = { Text(it) }) }
+                FlowRow(
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    anime.genres.forEach { Pill(it, container = MaterialTheme.colorScheme.surfaceContainerHigh, content = MaterialTheme.colorScheme.onSurface) }
                 }
             }
         }
         item { Description(anime.description) }
+
+        if (chain != null && (chain.seasons.size > 1 || chain.extras.isNotEmpty())) {
+            item { SectionHeader("Seasons") }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(chain.seasons, key = { _, s -> s.id }) { i, season ->
+                        FilterChip(
+                            selected = season.id == anime.id,
+                            onClick = { if (season.id != anime.id) onSwitchSeason(season.id) },
+                            label = { Text(listOfNotNull("Season ${i + 1}", season.seasonYear?.toString()).joinToString(" · ")) },
+                        )
+                    }
+                    items(chain.extras, key = { "x${it.id}" }) { extra ->
+                        FilterChip(
+                            selected = extra.id == anime.id,
+                            onClick = { if (extra.id != anime.id) onOpen(extra.id) },
+                            label = {
+                                Text(
+                                    "${formatLabel(extra)}: ${extra.title.preferred(lang)}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 220.dp),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        val watchedCount = episodes.count { (state.progress[it.number]?.watched == true) || (state.entry?.progress ?: 0) >= it.number }
         item {
-            Text(
+            SectionHeader(
                 if (anime.isMovie) "Movie" else "Episodes",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                subtitle = if (anime.isMovie || episodes.isEmpty()) null else "${episodes.size} episodes · $watchedCount watched",
             )
         }
         if (episodes.isEmpty()) {
             item {
                 Text(
-                    if (anime.status.name == "NOT_YET_RELEASED") "Not aired yet" else "No episode information",
+                    if (anime.status == AiringStatus.NOT_YET_RELEASED) "Not aired yet" else "No episode information",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
         }
         items(episodes, key = { it.number }) { ep ->
-            EpisodeRow(
+            EpisodeCard(
                 ep,
                 state.progress[ep.number],
                 listWatched = (state.entry?.progress ?: 0) >= ep.number,
+                fallbackImage = anime.bannerUrl ?: anime.coverUrl,
                 onClick = { vm.openStreams(ep.number) },
                 onToggleWatched = { vm.toggleWatched(ep.number) },
             )
         }
+        val next = anime.nextAiringEpisode
+        val nextAt = anime.nextAiringAtEpochSec
+        if (next != null && nextAt != null) {
+            item { UpcomingEpisodeRow(next, nextAt) }
+        }
+
+        val details = state.details
+        val seasonIds = chain?.let { c -> (c.seasons + c.extras).map { it.id }.toSet() } ?: emptySet()
+        val related = details?.relations.orEmpty().map { it.anime }.filter { it.id != anime.id && it.id !in seasonIds }.distinctBy { it.id }
+        if (related.isNotEmpty()) {
+            item { SectionHeader("Related") }
+            item { PosterRail(related, lang, { onOpen(it.id) }, subtitle = ::formatLabel) }
+        }
+        val recs = details?.recommendations.orEmpty().map { it.anime }
+        if (recs.isNotEmpty()) {
+            item { SectionHeader("More like this") }
+            item { PosterRail(recs, lang, { onOpen(it.id) }, subtitle = { a -> a.averageScore?.let { "★ $it" } }) }
+        }
     }
 }
 
+private fun formatLabel(anime: Anime): String = when (anime.format) {
+    AnimeFormat.TV, AnimeFormat.TV_SHORT -> "TV"
+    AnimeFormat.MOVIE -> "Movie"
+    AnimeFormat.SPECIAL -> "Special"
+    AnimeFormat.OVA -> "OVA"
+    AnimeFormat.ONA -> "ONA"
+    AnimeFormat.MUSIC -> "Music"
+    AnimeFormat.UNKNOWN -> "Other"
+}
+
+/** Full-bleed backdrop under the status bar, fading into the page, with the poster and title on top. */
 @Composable
-private fun Header(anime: Anime, state: DetailsState) {
-    Box(Modifier.fillMaxWidth().height(260.dp)) {
-        AsyncImage(
-            model = anime.bannerUrl ?: anime.coverUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+private fun Hero(anime: Anime, state: DetailsState) {
+    val background = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxWidth().height(440.dp)) {
+        Artwork(state.backdrop ?: anime.bannerUrl ?: anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainer))
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background)),
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.45f),
+                    0.25f to Color.Transparent,
+                    0.55f to background.copy(alpha = 0.55f),
+                    1f to background,
+                ),
             ),
         )
-        Row(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalAlignment = Alignment.Bottom) {
-            AsyncImage(
-                model = anime.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.width(100.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
+        Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Artwork(
+                anime.coverUrl,
+                Modifier.width(108.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium),
+                anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
             Column(Modifier.padding(start = 16.dp)) {
                 Text(
                     anime.title.preferred(state.titleLanguage),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val meta = listOfNotNull(
-                    anime.format.name.replace('_', ' '),
                     anime.seasonYear?.let { y -> anime.season?.let { "${it.lowercase().replaceFirstChar(Char::uppercase)} $y" } ?: "$y" },
-                    anime.episodes?.let { "$it eps" },
-                    anime.averageScore?.let { "★ ${it / 10.0}" },
+                    formatLabel(anime),
+                    anime.episodes?.takeIf { !anime.isMovie }?.let { "$it episodes" },
+                    anime.durationMinutes?.takeIf { anime.isMovie }?.let { "$it min" },
                 ).joinToString(" · ")
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                anime.nextAiringEpisode?.let { n ->
-                    Text("Episode $n airs soon", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    anime.averageScore?.let { score ->
+                        Pill("★ ${score / 10.0}", container = MaterialTheme.colorScheme.secondaryContainer, content = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                    if (anime.status == AiringStatus.RELEASING) {
+                        Pill("Airing", container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
+                    state.details?.studios?.firstOrNull()?.let {
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
                 }
             }
         }
     }
 }
 
+/** Play/resume, and the list entry: status and how many episodes are watched. */
 @Composable
-private fun ListControls(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
+private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.nextEpisode?.let { ep ->
             val resume = state.progress[ep]?.takeIf { !it.watched && it.positionMs > 0 }
-            Button(onClick = { vm.openStreams(ep) }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { vm.openStreams(ep) },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
                 Icon(Icons.Filled.PlayArrow, null)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
                         anime.isMovie -> if (resume != null) "Resume" else "Play"
-                        resume != null -> "Resume episode $ep"
+                        resume != null -> "Resume episode $ep" + (timeLeftLabel(resume)?.let { " · $it" } ?: "")
                         else -> "Play episode $ep"
                     },
+                    style = MaterialTheme.typography.titleSmall,
                 )
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                FilledTonalButton(onClick = { menu = true }) {
-                    Text(state.entry?.status?.let { statusLabels[it] } ?: "Add to list")
+                FilledTonalButton(onClick = { menu = true }, shape = MaterialTheme.shapes.medium) {
+                    Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(state.entry?.status?.let { statusLabels[it] } ?: "Add to library")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     statusLabels.forEach { (status, label) ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = {
-                            menu = false
-                            vm.setStatus(status)
-                        })
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                menu = false
+                                vm.setStatus(status)
+                            },
+                            trailingIcon = { if (state.entry?.status == status) Icon(Icons.Filled.Check, null) },
+                        )
                     }
                     if (state.entry != null) {
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Remove from list") }, onClick = {
+                        DropdownMenuItem(text = { Text("Remove from library") }, onClick = {
                             menu = false
                             vm.removeFromList()
                         })
@@ -252,10 +358,12 @@ private fun ListControls(state: DetailsState, anime: Anime, vm: DetailsViewModel
                 }
             }
             Spacer(Modifier.weight(1f))
-            val progress = state.entry?.progress ?: 0
-            IconButton(onClick = { vm.setProgress(progress - 1) }, enabled = progress > 0) { Icon(Icons.Filled.Remove, "Less") }
-            Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
-            IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "More") }
+            if (state.entry != null && !anime.isMovie) {
+                val progress = state.entry.progress
+                IconButton(onClick = { vm.setProgress(progress - 1) }, enabled = progress > 0) { Icon(Icons.Filled.Remove, "One episode less") }
+                Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "One episode more") }
+            }
         }
     }
 }
@@ -268,45 +376,75 @@ private fun Description(html: String?) {
     Text(
         text,
         style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = if (expanded) Int.MAX_VALUE else 4,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(16.dp).animateContentSize().clickable { expanded = !expanded },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).animateContentSize().clickable { expanded = !expanded },
     )
 }
 
+/** Aired within the last week and not watched yet. */
+private fun isNew(ep: Episode, watched: Boolean): Boolean {
+    if (watched) return false
+    val aired = ep.airDate?.take(10)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return false
+    val days = LocalDate.now().toEpochDay() - aired.toEpochDay()
+    return days in 0..7
+}
+
 @Composable
-private fun EpisodeRow(
+private fun EpisodeCard(
     ep: Episode,
     progress: EpisodeProgress?,
     listWatched: Boolean,
+    fallbackImage: String?,
     onClick: () -> Unit,
     onToggleWatched: () -> Unit,
 ) {
     val watched = progress?.watched == true || listWatched
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            if (ep.thumbnailUrl != null) {
-                AsyncImage(ep.thumbnailUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                Text("${ep.number}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.align(Alignment.Center))
+        Box(Modifier.width(156.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)) {
+            Artwork(ep.thumbnailUrl ?: fallbackImage, Modifier.fillMaxSize().alpha(if (watched) 0.55f else 1f))
+            if (ep.thumbnailUrl == null) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+                Text("${ep.number}", style = MaterialTheme.typography.headlineMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            when {
+                isNew(ep, watched) -> Pill("NEW", Modifier.align(Alignment.TopStart).padding(6.dp))
+                watched -> Icon(
+                    Icons.Filled.CheckCircle,
+                    "Watched",
+                    tint = Color.White,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp),
+                )
             }
             if (progress != null && !progress.watched && progress.positionMs > 0) {
-                LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter))
+                WatchProgress(progress.fraction, Modifier.align(Alignment.BottomCenter))
             }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
                 "${ep.number}. ${ep.title ?: "Episode ${ep.number}"}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = if (watched) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
-            listOfNotNull(ep.airDate, ep.runtimeMinutes?.let { "$it min" }).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            listOfNotNull(ep.airDate?.take(10), ep.runtimeMinutes?.let { "$it min" }, timeLeftLabel(progress?.takeIf { !it.watched }))
+                .joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            ep.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
         IconButton(onClick = onToggleWatched) {
@@ -315,6 +453,27 @@ private fun EpisodeRow(
                 contentDescription = if (watched) "Mark unwatched" else "Mark watched",
                 tint = if (watched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             )
+        }
+    }
+}
+
+/** The next episode that hasn't aired yet. */
+@Composable
+private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(156.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.Schedule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("$episode. Next episode", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Airs ${airingLabel(airingAtEpochSec)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

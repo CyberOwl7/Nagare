@@ -38,6 +38,10 @@ class MetadataRepository @Inject constructor(
         }
     }
 
+    /** Episode metadata already cached for [anilistId], without any network request. */
+    suspend fun cachedEpisodes(anilistId: Int): List<io.github.cyberowl7.nagare.core.model.Episode> =
+        episodeDao.forAnime(anilistId).map { it.toModel() }
+
     private companion object {
         const val HOUR = 3_600_000L
     }
