@@ -35,6 +35,12 @@ class AppSmokeTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    // Screens fill in from Room and DataStore in the background, so wait for their text instead of asserting
+    // at once: on a cold, busy JVM (CI) the first frame comes before the data.
+    private fun waitForText(text: String, timeoutMs: Long = 15_000) {
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun screenshot(name: String) {
         val dir = System.getProperty("nagare.screenshotDir") ?: return
         compose.waitForIdle()
@@ -45,25 +51,26 @@ class AppSmokeTest {
 
     @Test
     fun `main screens render and navigate`() {
-        compose.onNodeWithText("Nagare").assertExists()
+        waitForText("Nagare")
         // No addons installed yet: the home screen explains how to add one.
-        compose.onNodeWithText("Add a stream source").assertExists()
+        waitForText("Add a stream source")
         screenshot("01-home")
 
         compose.onNodeWithText("Search").performClick()
-        compose.onNodeWithText("Search anime").assertExists()
+        waitForText("Search anime")
         screenshot("02-search")
 
         compose.onAllNodesWithText("Library")[0].performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Watching").fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Watching")
         screenshot("03-library")
 
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Log in with AniList").assertExists()
+        waitForText("Log in with AniList")
         screenshot("04-settings")
 
+        waitForText("0 addon(s) installed")
         compose.onNodeWithText("0 addon(s) installed").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Addon URL")).fetchSemanticsNodes().isNotEmpty() }
+        waitForText("Addon URL")
         screenshot("05-addons")
     }
 }

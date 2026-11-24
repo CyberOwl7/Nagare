@@ -138,6 +138,8 @@ dependencies {
 tasks.withType<Test>().configureEach {
     // Screenshots from the Robolectric UI test land here (see AppSmokeTest).
     systemProperty("nagare.screenshotDir", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    // Extra JVM flags for diagnosing test-process crashes, e.g. -PnagareTestJvmArgs="-Xcheck:jni".
+    providers.gradleProperty("nagareTestJvmArgs").orNull?.let { args -> jvmArgs(args.split(' ').filter { it.isNotBlank() }) }
     testLogging {
         events("skipped", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

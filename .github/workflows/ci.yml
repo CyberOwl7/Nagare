@@ -66,3 +66,39 @@ jobs:
           path: |
             **/build/reports/
             **/build/test-results/
+
+  # TEMPORARY (PR #2): diagnoses the Robolectric native-graphics abort in AppSmokeTest
+  # ("JniConstants: Class not found: java/nio/FloatBuffer", SIGABRT) that only happens on GitHub's Linux runners.
+  # Attempt 1 runs the same tasks as `check`, attempts 2-3 only the app test. Remove once the cause is fixed.
+  diagnose-app-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK packages
+        run: scripts/setup-sdk.sh
+      - name: AppSmokeTest with JNI checks and an exception log
+        run: |
+          flags="-Xcheck:jni -Xlog:exceptions=info:file=build/jvm-exceptions-%p.log:uptime,tid -XX:ErrorFile=build/hs_err_pid%p.log"
+          ulimit -c unlimited || true
+          for i in 1 2 3; do
+            echo "::group::attempt $i"
+            if [ "$i" = 1 ]; then tasks="test lintDebug assembleDebug"; else tasks=":app:testDebugUnitTest --rerun"; fi
+            ./gradlew --console=plain $tasks "-PnagareTestJvmArgs=$flags" && echo "attempt $i: passed" || echo "attempt $i: FAILED"
+            echo "::endgroup::"
+          done
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-test-diagnostics
+          path: |
+            app/build/jvm-exceptions-*.log
+            app/build/hs_err_pid*.log
+            app/build/test-results/
+          retention-days: 7
