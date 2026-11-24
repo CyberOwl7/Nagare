@@ -37,3 +37,5 @@
   release script refuse to run.
 - The torrent engine test now runs on Windows (x64) and macOS (Apple silicon) with libtorrent's native library for
   that OS. On other platforms it is skipped instead of failing.
+- Windows: the torrent engine could pick the wrong file name from a batch torrent, because libtorrent gives
+  Windows paths with backslashes.

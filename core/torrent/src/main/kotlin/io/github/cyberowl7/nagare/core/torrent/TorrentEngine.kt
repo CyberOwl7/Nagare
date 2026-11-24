@@ -194,7 +194,8 @@ class TorrentEngine(
         val storage = info.files()
         val files = (0 until storage.numFiles())
             .filterNot { storage.padFileAt(it) }
-            .map { TorrentFile(it, storage.filePath(it), storage.fileSize(it)) }
+            // libtorrent joins paths with the platform separator (a backslash on Windows); the model expects '/'.
+            .map { TorrentFile(it, storage.filePath(it).replace(File.separatorChar, '/'), storage.fileSize(it)) }
         val file = TorrentFileSelector.select(files, source.fileIdx, source.fileNameHint, episode)
             ?: throw IOException("Torrent has no playable file")
 
