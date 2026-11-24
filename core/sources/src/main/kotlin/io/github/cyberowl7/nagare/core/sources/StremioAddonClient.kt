@@ -69,7 +69,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
     }
 
     suspend fun fetchStreams(addon: Addon, query: StreamQuery): List<Stream> {
-        val id = URLEncoder.encode(query.id, Charsets.UTF_8).replace("%3A", ":")
+        val id = URLEncoder.encode(query.id, "UTF-8").replace("%3A", ":")
         val body = get("${addon.transportUrl}/stream/${query.type}/$id.json")
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw IOException("Bad stream response", it) }
         val streams = root["streams"] as? JsonArray ?: return emptyList()

@@ -64,7 +64,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = InetAddress.getLo
         start()
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         sources[token] = source
-        val name = URLEncoder.encode(source.fileName, Charsets.UTF_8).replace("+", "%20")
+        val name = URLEncoder.encode(source.fileName, "UTF-8").replace("+", "%20")
         return "http://${bindAddress.hostAddress}:$port/stream/$token/$name"
     }
 

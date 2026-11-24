@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The encrypted token can't be restored (its key lives in this device's Keystore). -->
+    <exclude domain="sharedpref" path="nagare_secure_prefs.xml" />
+    <exclude domain="file" path="datastore/account.preferences_pb" />
+</full-backup-content>

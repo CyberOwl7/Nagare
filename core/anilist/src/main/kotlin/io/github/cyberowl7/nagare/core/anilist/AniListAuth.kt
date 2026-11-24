@@ -21,7 +21,7 @@ object AniListAuth {
         val fragment = uri.substringAfter('#', "").ifEmpty { uri.substringAfter('?', "") }
         val params = fragment.split('&').mapNotNull {
             val i = it.indexOf('=')
-            if (i <= 0) null else it.substring(0, i) to java.net.URLDecoder.decode(it.substring(i + 1), Charsets.UTF_8)
+            if (i <= 0) null else it.substring(0, i) to java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8")
         }.toMap()
         val token = params["access_token"]?.takeIf { it.isNotBlank() } ?: return null
         val expiresIn = params["expires_in"]?.toLongOrNull() ?: (365L * 24 * 3600)

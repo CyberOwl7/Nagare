@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="nagare_bg">#FF12111A</color>
+
+    <style name="Theme.Nagare" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nagare_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Nagare.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/nagare_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Nagare</item>
+    </style>
+
+    <style name="Theme.Nagare.Player" parent="Theme.Nagare">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
+    </style>
+</resources>

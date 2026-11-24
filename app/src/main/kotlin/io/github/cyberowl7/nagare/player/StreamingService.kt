@@ -1,0 +1,112 @@
+package io.github.cyberowl7.nagare.player
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import dagger.hilt.android.AndroidEntryPoint
+import io.github.cyberowl7.nagare.R
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/**
+ * Foreground service that keeps the torrent session alive while streaming, including while another app (an
+ * external player) is in front. Its notification has a Stop action.
+ */
+@AndroidEntryPoint
+class StreamingService : LifecycleService() {
+    @Inject lateinit var coordinator: PlaybackCoordinator
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
+        startInForeground(title)
+        when (intent?.action) {
+            ACTION_STOP -> {
+                lifecycleScope.launch {
+                    coordinator.release()
+                    stopSelf()
+                }
+            }
+            ACTION_EXTERNAL -> {
+                val request = PlaybackRequest.decode(intent.getStringExtra(EXTRA_REQUEST)!!)
+                lifecycleScope.launch { openExternally(request) }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun openExternally(request: PlaybackRequest) {
+        try {
+            val prepared = coordinator.prepare(request)
+            val view = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(prepared.url.toUri(), "video/*")
+                .putExtra("title", request.title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(Intent.createChooser(view, request.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            if (!prepared.isTorrent) stopSelf()
+        } catch (e: Exception) {
+            Toast.makeText(this, e.message ?: "Couldn't open stream", Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+    }
+
+    private fun startInForeground(title: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.streaming_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, StreamingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.streaming_notification, title))
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(0, getString(R.string.stop), stop)
+            .build()
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
+        )
+    }
+
+    companion object {
+        private const val CHANNEL = "streaming"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_KEEP_ALIVE = "keep_alive"
+        private const val ACTION_STOP = "stop"
+        private const val ACTION_EXTERNAL = "external"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_REQUEST = "request"
+
+        fun keepAlive(context: Context, title: String) {
+            val intent = Intent(context, StreamingService::class.java).setAction(ACTION_KEEP_ALIVE).putExtra(EXTRA_TITLE, title)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun startExternal(context: Context, request: PlaybackRequest) {
+            val intent = Intent(context, StreamingService::class.java)
+                .setAction(ACTION_EXTERNAL)
+                .putExtra(EXTRA_TITLE, request.title)
+                .putExtra(EXTRA_REQUEST, request.encode())
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, StreamingService::class.java))
+        }
+    }
+}

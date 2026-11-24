@@ -1,0 +1,196 @@
+package io.github.cyberowl7.nagare.core.data.db
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import io.github.cyberowl7.nagare.core.model.AiringStatus
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeFormat
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.Episode
+import io.github.cyberowl7.nagare.core.model.EpisodeProgress
+import io.github.cyberowl7.nagare.core.model.IdMapping
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
+import io.github.cyberowl7.nagare.core.model.ListStatus
+
+/** Cached AniList metadata plus the id mapping, so the library and history work offline. */
+@Entity(tableName = "anime")
+data class AnimeEntity(
+    @PrimaryKey val id: Int,
+    val titleRomaji: String?,
+    val titleEnglish: String?,
+    val titleNative: String?,
+    val coverUrl: String?,
+    val bannerUrl: String?,
+    val color: String?,
+    val description: String?,
+    val format: String,
+    val status: String,
+    val episodes: Int?,
+    val durationMinutes: Int?,
+    val season: String?,
+    val seasonYear: Int?,
+    val genres: String,
+    val averageScore: Int?,
+    val malId: Int?,
+    val nextAiringEpisode: Int?,
+    val nextAiringAtEpochSec: Long?,
+    val kitsuId: Int? = null,
+    val imdbId: String? = null,
+    val tvdbId: Int? = null,
+    /** When the id mapping and episode list were last fetched; 0 = never. */
+    val mappingFetchedAt: Long = 0,
+    val updatedAt: Long,
+) {
+    fun toModel() = Anime(
+        id = id,
+        title = AnimeTitle(titleRomaji, titleEnglish, titleNative),
+        coverUrl = coverUrl,
+        bannerUrl = bannerUrl,
+        color = color,
+        description = description,
+        format = AnimeFormat.parse(format),
+        status = AiringStatus.parse(status),
+        episodes = episodes,
+        durationMinutes = durationMinutes,
+        season = season,
+        seasonYear = seasonYear,
+        genres = genres.split('|').filter { it.isNotBlank() },
+        averageScore = averageScore,
+        malId = malId,
+        nextAiringEpisode = nextAiringEpisode,
+        nextAiringAtEpochSec = nextAiringAtEpochSec,
+    )
+
+    fun mapping() = IdMapping(anilistId = id, kitsuId = kitsuId, malId = malId, imdbId = imdbId, tvdbId = tvdbId)
+
+    companion object {
+        /** Builds the entity from fresh AniList data, keeping mapping fields from [existing]. */
+        fun from(anime: Anime, existing: AnimeEntity?, now: Long) = AnimeEntity(
+            id = anime.id,
+            titleRomaji = anime.title.romaji,
+            titleEnglish = anime.title.english,
+            titleNative = anime.title.native,
+            coverUrl = anime.coverUrl,
+            bannerUrl = anime.bannerUrl,
+            color = anime.color,
+            description = anime.description,
+            format = anime.format.name,
+            status = anime.status.name,
+            episodes = anime.episodes,
+            durationMinutes = anime.durationMinutes,
+            season = anime.season,
+            seasonYear = anime.seasonYear,
+            genres = anime.genres.joinToString("|"),
+            averageScore = anime.averageScore,
+            malId = anime.malId ?: existing?.malId,
+            nextAiringEpisode = anime.nextAiringEpisode,
+            nextAiringAtEpochSec = anime.nextAiringAtEpochSec,
+            kitsuId = existing?.kitsuId,
+            imdbId = existing?.imdbId,
+            tvdbId = existing?.tvdbId,
+            mappingFetchedAt = existing?.mappingFetchedAt ?: 0,
+            updatedAt = now,
+        )
+    }
+}
+
+@Entity(tableName = "episodes", primaryKeys = ["anilistId", "number"])
+data class EpisodeEntity(
+    val anilistId: Int,
+    val number: Int,
+    val title: String?,
+    val overview: String?,
+    val thumbnailUrl: String?,
+    val airDate: String?,
+    val runtimeMinutes: Int?,
+    val seasonNumber: Int?,
+    val seasonEpisode: Int?,
+) {
+    fun toModel() = Episode(number, title, overview, thumbnailUrl, airDate, runtimeMinutes, seasonNumber, seasonEpisode)
+
+    companion object {
+        fun from(anilistId: Int, e: Episode) = EpisodeEntity(
+            anilistId, e.number, e.title, e.overview, e.thumbnailUrl, e.airDate, e.runtimeMinutes, e.seasonNumber, e.seasonEpisode,
+        )
+    }
+}
+
+@Entity(tableName = "library")
+data class LibraryEntryEntity(
+    @PrimaryKey val anilistId: Int,
+    val status: String,
+    val progress: Int,
+    val score: Double?,
+    val updatedAt: Long,
+    /** AniList's MediaList id once the entry exists there. */
+    val remoteId: Long? = null,
+    /** True once this entry has been in sync with the tracker at least once. */
+    val everSynced: Boolean = false,
+) {
+    fun toModel() = LibraryEntry(anilistId, ListStatus.parse(status) ?: ListStatus.CURRENT, progress, score, updatedAt)
+
+    companion object {
+        fun from(e: LibraryEntry, remoteId: Long?, everSynced: Boolean) =
+            LibraryEntryEntity(e.anilistId, e.status.name, e.progress, e.score, e.updatedAt, remoteId, everSynced)
+    }
+}
+
+@Entity(tableName = "episode_progress", primaryKeys = ["anilistId", "episode"], indices = [Index("updatedAt")])
+data class EpisodeProgressEntity(
+    val anilistId: Int,
+    val episode: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val watched: Boolean,
+    val updatedAt: Long,
+    /** The stream last used for this episode, to offer it again. */
+    val streamKey: String? = null,
+) {
+    fun toModel() = EpisodeProgress(anilistId, episode, positionMs, durationMs, watched, updatedAt)
+}
+
+/** Outbox of list changes to push to the tracker; one row per anime (later changes replace earlier ones). */
+@Entity(tableName = "pending_sync")
+data class PendingSyncEntity(
+    @PrimaryKey val anilistId: Int,
+    val operation: String,
+    val createdAt: Long,
+    /** For deletes: the tracker's entry id, since the local entry is already gone. */
+    val remoteId: Long? = null,
+    val attempts: Int = 0,
+    val lastError: String? = null,
+) {
+    companion object {
+        const val SAVE = "SAVE"
+        const val DELETE = "DELETE"
+    }
+}
+
+@Entity(tableName = "addons")
+data class AddonEntity(
+    @PrimaryKey val transportUrl: String,
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String?,
+    val logoUrl: String?,
+    val streamTypes: String,
+    val streamIdPrefixes: String,
+    val enabled: Boolean,
+    val position: Int,
+) {
+    fun toModel() = io.github.cyberowl7.nagare.core.model.Addon(
+        transportUrl, id, name, version, description, logoUrl,
+        streamTypes.split(',').filter { it.isNotBlank() },
+        streamIdPrefixes.split(',').filter { it.isNotBlank() },
+        enabled, position,
+    )
+
+    companion object {
+        fun from(a: io.github.cyberowl7.nagare.core.model.Addon) = AddonEntity(
+            a.transportUrl, a.id, a.name, a.version, a.description, a.logoUrl,
+            a.streamTypes.joinToString(","), a.streamIdPrefixes.joinToString(","), a.enabled, a.position,
+        )
+    }
+}

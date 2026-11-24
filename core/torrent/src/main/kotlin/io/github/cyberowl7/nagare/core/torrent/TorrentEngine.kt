@@ -81,7 +81,10 @@ class TorrentEngine(
     private val server: LocalStreamServer = LocalStreamServer(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val session = SessionManager(false)
+    // Created on first use so that merely injecting the engine (e.g. for cache size) loads no native code.
+    private var sessionOrNull: SessionManager? = null
+    private val session: SessionManager
+        @Synchronized get() = sessionOrNull ?: SessionManager(false).also { sessionOrNull = it }
     // Alerts' handles point into alert memory that libtorrent frees after dispatch, so waiters only get a signal
     // and the handle is looked up from the session.
     private val metadataWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -138,7 +141,7 @@ class TorrentEngine(
 
     fun applySettings(settings: TorrentSettings) {
         this.settings = settings
-        if (session.isRunning) session.applySettings(buildSettings(settings))
+        sessionOrNull?.takeIf { it.isRunning }?.applySettings(buildSettings(settings))
     }
 
     private fun buildSettings(s: TorrentSettings) = SettingsPack()
@@ -252,7 +255,7 @@ class TorrentEngine(
     fun stop() {
         active?.let { close(it) }
         server.stop()
-        if (session.isRunning) session.stop()
+        sessionOrNull?.takeIf { it.isRunning }?.stop()
     }
 
     /** Deletes the oldest kept torrents until the cache fits [TorrentSettings.cacheLimitBytes]. */

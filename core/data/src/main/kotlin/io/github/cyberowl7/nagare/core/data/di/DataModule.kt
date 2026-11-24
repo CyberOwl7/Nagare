@@ -1,0 +1,115 @@
+package io.github.cyberowl7.nagare.core.data.di
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.room.Room
+import androidx.work.WorkManager
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.data.AccountStore
+import io.github.cyberowl7.nagare.core.data.KeystoreSecretCipher
+import io.github.cyberowl7.nagare.core.data.db.AddonDao
+import io.github.cyberowl7.nagare.core.data.db.AnimeDao
+import io.github.cyberowl7.nagare.core.data.db.EpisodeDao
+import io.github.cyberowl7.nagare.core.data.db.LibraryDao
+import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.db.ProgressDao
+import io.github.cyberowl7.nagare.core.data.db.SyncDao
+import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
+import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
+import io.github.cyberowl7.nagare.core.sources.StreamAggregator
+import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
+import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
+import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+import javax.inject.Qualifier
+import javax.inject.Singleton
+
+@Qualifier
+annotation class SettingsStore
+
+/** Scope for work that must finish even when the screen that started it goes away (e.g. saving progress). */
+@Qualifier
+annotation class ApplicationScope
+
+@Qualifier
+annotation class AccountPrefs
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DataModule {
+    @Provides @Singleton
+    fun okHttp(@ApplicationContext context: Context): OkHttpClient = OkHttpClient.Builder()
+        .cache(Cache(File(context.cacheDir, "http"), 50L shl 20))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    @Provides @Singleton
+    fun database(@ApplicationContext context: Context): NagareDatabase =
+        Room.databaseBuilder(context, NagareDatabase::class.java, "nagare.db").build()
+
+    @Provides fun animeDao(db: NagareDatabase): AnimeDao = db.animeDao()
+    @Provides fun episodeDao(db: NagareDatabase): EpisodeDao = db.episodeDao()
+    @Provides fun libraryDao(db: NagareDatabase): LibraryDao = db.libraryDao()
+    @Provides fun progressDao(db: NagareDatabase): ProgressDao = db.progressDao()
+    @Provides fun syncDao(db: NagareDatabase): SyncDao = db.syncDao()
+    @Provides fun addonDao(db: NagareDatabase): AddonDao = db.addonDao()
+
+    @Provides @Singleton @SettingsStore
+    fun settingsStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }
+
+    @Provides @Singleton
+    fun settingsDataStore(@SettingsStore store: DataStore<Preferences>): DataStore<Preferences> = store
+
+    @Provides @Singleton @AccountPrefs
+    fun accountDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("account") }
+
+    @Provides @Singleton
+    fun accountStore(@ApplicationContext context: Context, @AccountPrefs store: DataStore<Preferences>): AccountStore =
+        AccountStore(store, KeystoreSecretCipher(context))
+
+    @Provides @Singleton
+    fun aniList(http: OkHttpClient, accounts: AccountStore): AniListClient = AniListClient(http, { accounts.token() })
+
+    @Provides @Singleton
+    fun addonClient(http: OkHttpClient) = StremioAddonClient(http)
+
+    @Provides @Singleton
+    fun aggregator(client: StremioAddonClient) = StreamAggregator(client)
+
+    @Provides @Singleton
+    fun mappingClient(http: OkHttpClient) = AnimeMappingClient(http)
+
+    @Provides @Singleton
+    fun streamServer() = LocalStreamServer()
+
+    @Provides @Singleton
+    fun torrentEngine(@ApplicationContext context: Context, server: LocalStreamServer): TorrentEngine =
+        TorrentEngine(File(context.externalCacheDir ?: context.cacheDir, "torrents"), server)
+
+    @Provides @Singleton
+    fun syncScheduler(@ApplicationContext context: Context) = SyncScheduler { WorkManager.getInstance(context) }
+
+    @Provides @Singleton @ApplicationScope
+    fun applicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Provides
+    fun syncRequester(scheduler: SyncScheduler): SyncRequester = scheduler
+}

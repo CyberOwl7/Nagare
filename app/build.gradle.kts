@@ -131,4 +131,15 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.hilt.android.testing)
+    kspTest(libs.hilt.compiler)
+}
+
+tasks.withType<Test>().configureEach {
+    // Screenshots from the Robolectric UI test land here (see AppSmokeTest).
+    systemProperty("nagare.screenshotDir", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    testLogging {
+        events("skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }

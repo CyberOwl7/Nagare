@@ -1,0 +1,184 @@
+package io.github.cyberowl7.nagare.core.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
+import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
+import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
+import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SyncRepositoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private lateinit var db: NagareDatabase
+    private lateinit var accounts: AccountStore
+    private lateinit var library: LibraryRepository
+    private lateinit var sync: SyncRepository
+    private var syncRequests = 0
+
+    /** Remote list state the fake AniList serves; saves update it. */
+    private val remote = mutableMapOf<Int, Triple<Long, String, Int>>() // mediaId -> (entryId, status, progress)
+    private var nextRemoteId = 100L
+    private var failAuth = false
+
+    private val show = Anime(1, AnimeTitle("Show"), episodes = 12)
+
+    private fun media(id: Int) =
+        """{"id":$id,"title":{"romaji":"Anime $id"},"coverImage":{},"format":"TV","status":"FINISHED","episodes":12,"genres":[]}"""
+
+    private fun entryJson(mediaId: Int) = remote.getValue(mediaId).let { (id, status, progress) ->
+        """{"id":$id,"status":"$status","progress":$progress,"score":0,"updatedAt":1,"media":${media(mediaId)}}"""
+    }
+
+    private val save = Regex(""""mediaId":(\d+),"status":"(\w+)","progress":(\d+)""")
+
+    @Before fun setUp() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (failAuth) return MockResponse(code = 400, body = """{"errors":[{"message":"Invalid token"}]}""")
+                val body = request.body!!.utf8()
+                return when {
+                    "SaveMediaListEntry" in body -> {
+                        val (mediaId, status, progress) = save.find(body)!!.destructured
+                        val id = remote[mediaId.toInt()]?.first ?: nextRemoteId++
+                        remote[mediaId.toInt()] = Triple(id, status, progress.toInt())
+                        MockResponse(body = """{"data":{"SaveMediaListEntry":${entryJson(mediaId.toInt())}}}""")
+                    }
+                    "MediaListCollection" in body -> MockResponse(
+                        body = """{"data":{"MediaListCollection":{"lists":[{"entries":[${remote.keys.joinToString(",") { entryJson(it) }}]}]}}}""",
+                    )
+                    "DeleteMediaListEntry" in body -> {
+                        val id = Regex(""""id":(\d+)""").find(body)!!.groupValues[1].toLong()
+                        remote.entries.removeIf { it.value.first == id }
+                        MockResponse(body = """{"data":{"DeleteMediaListEntry":{"deleted":true}}}""")
+                    }
+                    else -> MockResponse(code = 500)
+                }
+            }
+        }
+        server.start()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, NagareDatabase::class.java).allowMainThreadQueries().build()
+        accounts = AccountStore(
+            PreferenceDataStoreFactory.create { tmp.newFile("account.preferences_pb").also { it.delete() } },
+            object : SecretCipher {
+                override fun encrypt(plain: ByteArray) = plain.reversedArray()
+                override fun decrypt(cipher: ByteArray) = cipher.reversedArray()
+            },
+        )
+        val settings = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("settings.preferences_pb").also { it.delete() } })
+        val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
+        val catalog = CatalogRepository(aniList, db.animeDao())
+        library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog) { syncRequests++ }
+        sync = SyncRepository(aniList, accounts, db.libraryDao(), db.syncDao(), catalog)
+    }
+
+    @After fun tearDown() {
+        db.close()
+        server.close()
+    }
+
+    private suspend fun login() = accounts.save("token", System.currentTimeMillis() + 100_000, 7, "me", null)
+
+    @Test
+    fun `watching offline then logging in pushes local progress and pulls remote entries`() = runBlocking {
+        library.savePlayback(show, 1, positionMs = 1_400_000, durationMs = 1_440_000, streamKey = "bt:x:1")
+        library.markWatched(show, 2)
+        assertThat(syncRequests).isEqualTo(2)
+        assertThat(sync.sync()).isEqualTo(SyncOutcome.NotLoggedIn)
+
+        remote[2] = Triple(50, "PLANNING", 0)
+        login()
+        val outcome = sync.sync() as SyncOutcome.Done
+        assertThat(outcome.pushed).isEqualTo(1)
+        assertThat(remote[1]).isEqualTo(Triple(100L, "CURRENT", 2))
+
+        val entries = library.library.first().associate { it.entry.anilistId to it.entry }
+        assertThat(entries.keys).containsExactly(1, 2)
+        assertThat(entries[2]!!.status).isEqualTo(ListStatus.PLANNING)
+        assertThat(db.libraryDao().get(1)!!.everSynced).isTrue()
+        assertThat(db.libraryDao().get(1)!!.remoteId).isEqualTo(100)
+        assertThat(db.syncDao().pending()).isEmpty()
+        // The pulled anime is cached, so it shows in the library offline.
+        assertThat(entries.size).isEqualTo(2)
+        assertThat(library.library.first().first { it.entry.anilistId == 2 }.anime?.title?.romaji).isEqualTo("Anime 2")
+    }
+
+    @Test
+    fun `remote edits win for synced entries and removals propagate`() = runBlocking {
+        login()
+        db.libraryDao().upsert(LibraryEntryEntity(1, "CURRENT", 2, null, 1, remoteId = 100, everSynced = true))
+        db.libraryDao().upsert(LibraryEntryEntity(3, "CURRENT", 1, null, 1, remoteId = 101, everSynced = true))
+        remote[1] = Triple(100, "CURRENT", 5) // watched more on another device; 3 was removed on the website
+        sync.sync()
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(5)
+        assertThat(db.libraryDao().get(3)).isNull()
+
+        library.remove(1)
+        sync.sync()
+        assertThat(remote).isEmpty()
+    }
+
+    @Test
+    fun `never synced local entries merge by larger progress on first login`() = runBlocking {
+        db.libraryDao().upsert(LibraryEntryEntity(1, "CURRENT", 1, null, 1))
+        remote[1] = Triple(100, "CURRENT", 4)
+        login()
+        sync.sync()
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(4)
+        assertThat(remote[1]!!.third).isEqualTo(4)
+    }
+
+    @Test
+    fun `rejected token asks for a new login`() = runBlocking {
+        login()
+        library.markWatched(show, 1)
+        failAuth = true
+        assertThrows(AniListAuthException::class.java) { runBlocking { sync.sync() } }
+        assertThat(accounts.account.first()!!.needsReauth).isTrue()
+        assertThat(sync.sync()).isEqualTo(SyncOutcome.NotLoggedIn)
+        assertThat(db.syncDao().pending()).hasSize(1) // kept for after the new login
+    }
+
+    @Test
+    fun `continue watching resumes unfinished and offers next episodes`() = runBlocking {
+        library.savePlayback(show, 3, positionMs = 600_000, durationMs = 1_440_000, streamKey = null)
+        val other = Anime(2, AnimeTitle("Other"), episodes = 12)
+        library.savePlayback(other, 5, positionMs = 1_430_000, durationMs = 1_440_000, streamKey = null)
+        val items = library.continueWatching.first().associate { it.anime.id to it }
+        assertThat(items[1]!!.episode).isEqualTo(3)
+        assertThat(items[1]!!.progress!!.positionMs).isEqualTo(600_000)
+        assertThat(items[2]!!.episode).isEqualTo(6)
+        assertThat(items[2]!!.progress).isNull()
+        assertThat(db.libraryDao().get(2)!!.progress).isEqualTo(5)
+    }
+}

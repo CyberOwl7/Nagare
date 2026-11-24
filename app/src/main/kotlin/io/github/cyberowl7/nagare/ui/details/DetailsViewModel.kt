@@ -1,0 +1,181 @@
+package io.github.cyberowl7.nagare.ui.details
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
+import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
+import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.Episode
+import io.github.cyberowl7.nagare.core.model.EpisodeProgress
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.sources.AddonFailure
+import io.github.cyberowl7.nagare.player.PlaybackRequest
+import io.github.cyberowl7.nagare.ui.DetailsRoute
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class StreamSheet(
+    val episode: Int,
+    val loading: Boolean = true,
+    val streams: List<Stream> = emptyList(),
+    val failures: List<AddonFailure> = emptyList(),
+    val noAddons: Boolean = false,
+    val error: String? = null,
+    val lastStreamKey: String? = null,
+)
+
+data class DetailsState(
+    val anime: Anime? = null,
+    val loadError: String? = null,
+    val episodes: List<Episode> = emptyList(),
+    val progress: Map<Int, EpisodeProgress> = emptyMap(),
+    val entry: LibraryEntry? = null,
+    val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    val sheet: StreamSheet? = null,
+) {
+    /** The episode the big play button starts. */
+    val nextEpisode: Int?
+        get() {
+            val a = anime ?: return null
+            val resume = progress.values.filter { !it.watched && it.positionMs > 0 }.maxByOrNull { it.updatedAt }
+            if (resume != null) return resume.episode
+            val watched = maxOf(entry?.progress ?: 0, progress.values.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
+            return ProgressRules.nextEpisode(watched, a.availableEpisodes) ?: if (watched > 0) 1 else null
+        }
+}
+
+sealed interface DetailsEvent {
+    data class Play(val request: PlaybackRequest, val external: Boolean) : DetailsEvent
+    data class Message(val text: String) : DetailsEvent
+}
+
+@HiltViewModel
+class DetailsViewModel @Inject constructor(
+    savedState: SavedStateHandle,
+    private val catalog: CatalogRepository,
+    private val metadata: MetadataRepository,
+    private val library: LibraryRepository,
+    private val streams: StreamRepository,
+    private val addons: AddonRepository,
+    settings: SettingsRepository,
+) : ViewModel() {
+    private val route = savedState.toRoute<DetailsRoute>()
+    val animeId = route.id
+
+    private val local = MutableStateFlow(DetailsState())
+    private val events = Channel<DetailsEvent>(Channel.BUFFERED)
+    val eventFlow = events.receiveAsFlow()
+    private var streamJob: Job? = null
+
+    val state: StateFlow<DetailsState> = combine(
+        local,
+        catalog.observe(animeId),
+        library.entry(animeId),
+        library.episodeProgress(animeId),
+        settings.settings.map { it.titleLanguage },
+    ) { l, anime, entry, progress, lang ->
+        l.copy(anime = anime ?: l.anime, entry = entry, progress = progress, titleLanguage = lang)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsState())
+
+    init {
+        viewModelScope.launch {
+            val fresh = runCatching { catalog.refresh(animeId) }
+            if (fresh.isFailure && catalog.cached(animeId) == null) {
+                local.update { it.copy(loadError = fresh.exceptionOrNull()?.message ?: "Couldn't load this anime") }
+                return@launch
+            }
+            loadEpisodes()
+            route.playEpisode?.let { openStreams(it) }
+        }
+    }
+
+    private suspend fun loadEpisodes() {
+        val meta = runCatching { metadata.metadata(animeId) }.getOrNull()
+        local.update { it.copy(episodes = meta?.episodes ?: emptyList()) }
+    }
+
+    /** Episodes to list: metadata where known, else numbered placeholders up to what has aired. */
+    fun episodeList(s: DetailsState): List<Episode> {
+        val anime = s.anime ?: return emptyList()
+        val available = anime.availableEpisodes ?: s.episodes.maxOfOrNull { it.number } ?: 0
+        val byNumber = s.episodes.associateBy { it.number }
+        val count = maxOf(available, if (anime.availableEpisodes == null) s.episodes.size else 0)
+        return (1..count).map { byNumber[it] ?: Episode(it) }
+    }
+
+    fun openStreams(episode: Int) {
+        streamJob?.cancel()
+        local.update { it.copy(sheet = StreamSheet(episode)) }
+        streamJob = viewModelScope.launch {
+            val last = library.lastStreamKey(animeId, episode)
+            val sheet = try {
+                if (addons.enabledAddons().isEmpty()) {
+                    StreamSheet(episode, loading = false, noAddons = true)
+                } else {
+                    val r = streams.streams(animeId, episode)
+                    // Put the stream used last time for this episode first.
+                    val ordered = r.streams.sortedByDescending { it.key == last }
+                    StreamSheet(episode, loading = false, streams = ordered, failures = r.failures, lastStreamKey = last)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                StreamSheet(episode, loading = false, error = e.message ?: "Couldn't load streams")
+            }
+            local.update { if (it.sheet?.episode == episode) it.copy(sheet = sheet) else it }
+        }
+    }
+
+    fun closeStreams() {
+        streamJob?.cancel()
+        local.update { it.copy(sheet = null) }
+    }
+
+    fun play(stream: Stream, external: Boolean) {
+        val s = state.value
+        val anime = s.anime ?: return
+        val episode = s.sheet?.episode ?: return
+        val title = "${anime.title.preferred(s.titleLanguage)} · " + if (anime.isMovie) "Movie" else "Episode $episode"
+        events.trySend(DetailsEvent.Play(PlaybackRequest.from(anime.id, episode, title, stream), external))
+        closeStreams()
+    }
+
+    fun setStatus(status: ListStatus) = withAnime { library.setStatus(it, status) }
+
+    fun setProgress(progress: Int) = withAnime { library.setProgress(it, progress) }
+
+    fun removeFromList() = withAnime { library.remove(it.id) }
+
+    fun toggleWatched(episode: Int) = withAnime { anime ->
+        if (state.value.progress[episode]?.watched == true) library.markUnwatched(anime, episode) else library.markWatched(anime, episode)
+    }
+
+    private fun withAnime(block: suspend (Anime) -> Unit) {
+        viewModelScope.launch {
+            val anime = state.map { it.anime }.filterNotNull().first()
+            runCatching { block(anime) }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three flowing waves (nagare = "flow"). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M30,44 C38,36 46,52 54,44 C62,36 70,52 78,44"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeColor="#8AB4FF"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M30,56 C38,48 46,64 54,56 C62,48 70,64 78,56"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeColor="#C9A7FF"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M30,68 C38,60 46,76 54,68 C62,60 70,76 78,68"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFB4D2"
+        android:fillColor="#00000000" />
+</vector>
