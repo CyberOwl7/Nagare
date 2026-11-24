@@ -1,0 +1,75 @@
+package io.github.cyberowl7.nagare.core.model
+
+/** Where a stream's bytes come from. */
+sealed interface StreamSource {
+    /** A torrent; [fileIdx] picks the file in multi-file torrents when the addon knows it. */
+    data class Torrent(
+        val infoHash: String,
+        val fileIdx: Int? = null,
+        val trackers: List<String> = emptyList(),
+        val fileNameHint: String? = null,
+    ) : StreamSource {
+        fun magnetUri(displayName: String? = null): String = buildString {
+            append("magnet:?xt=urn:btih:").append(infoHash.lowercase())
+            if (!displayName.isNullOrBlank()) append("&dn=").append(urlEncode(displayName))
+            trackers.forEach { append("&tr=").append(urlEncode(it)) }
+        }
+    }
+
+    /** A direct HTTP(S) URL, e.g. a debrid link an addon resolved for you. */
+    data class Http(val url: String, val headers: Map<String, String> = emptyMap()) : StreamSource
+}
+
+enum class Quality(val label: String, val height: Int) {
+    P2160("4K", 2160),
+    P1440("1440p", 1440),
+    P1080("1080p", 1080),
+    P720("720p", 720),
+    P576("576p", 576),
+    P480("480p", 480),
+    P360("360p", 360),
+    UNKNOWN("?", 0),
+}
+
+enum class StreamTag(val label: String) {
+    HEVC("HEVC"),
+    AV1("AV1"),
+    TEN_BIT("10-bit"),
+    HDR("HDR"),
+    DOLBY_VISION("DV"),
+    DUAL_AUDIO("Dual audio"),
+    MULTI_SUBS("Multi subs"),
+    DUBBED("Dub"),
+    BATCH("Batch"),
+    BLURAY("BD"),
+    WEB("WEB"),
+    CACHED("Cached"),
+}
+
+/** One playable option for an episode, as returned by an addon and parsed for display and ranking. */
+data class Stream(
+    val addonId: String,
+    val addonName: String,
+    val source: StreamSource,
+    /** Raw texts from the addon, kept for display. */
+    val name: String,
+    val title: String,
+    val quality: Quality = Quality.UNKNOWN,
+    val seeders: Int? = null,
+    val sizeBytes: Long? = null,
+    val provider: String? = null,
+    val releaseGroup: String? = null,
+    val torrentName: String? = null,
+    val fileName: String? = null,
+    val tags: Set<StreamTag> = emptySet(),
+    val bingeGroup: String? = null,
+) {
+    /** Stable identity used to remember the user's pick and to de-duplicate across addons. */
+    val key: String
+        get() = when (source) {
+            is StreamSource.Torrent -> "bt:${source.infoHash.lowercase()}:${source.fileIdx ?: -1}"
+            is StreamSource.Http -> "http:${source.url}"
+        }
+}
+
+private fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, Charsets.UTF_8).replace("+", "%20")

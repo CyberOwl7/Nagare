@@ -1,0 +1,179 @@
+package io.github.cyberowl7.nagare.core.torrent
+
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * Minimal HTTP/1.1 server on the loopback interface that serves registered [RangeSource]s with byte-range
+ * support, so the in-app player and external players (VLC, mpv) can stream a torrent while it downloads.
+ *
+ * URLs carry an unguessable token; only GET and HEAD are supported.
+ */
+class LocalStreamServer(private val bindAddress: InetAddress = InetAddress.getLoopbackAddress()) {
+    private val sources = ConcurrentHashMap<String, RangeSource>()
+    private val random = SecureRandom()
+    private var server: ServerSocket? = null
+    private var pool: ExecutorService? = null
+
+    @Volatile
+    var port: Int = -1
+        private set
+
+    @Synchronized
+    fun start() {
+        if (server != null) return
+        val socket = ServerSocket(0, 50, bindAddress)
+        server = socket
+        port = socket.localPort
+        val executor = Executors.newCachedThreadPool { r -> Thread(r, "nagare-http").apply { isDaemon = true } }
+        pool = executor
+        executor.execute {
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
+                } catch (_: IOException) {
+                    break
+                }
+                executor.execute { handle(client) }
+            }
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        runCatching { server?.close() }
+        server = null
+        pool?.shutdownNow()
+        pool = null
+        port = -1
+    }
+
+    /** Registers [source] and returns its URL. */
+    fun register(source: RangeSource): String {
+        start()
+        val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        sources[token] = source
+        val name = URLEncoder.encode(source.fileName, Charsets.UTF_8).replace("+", "%20")
+        return "http://${bindAddress.hostAddress}:$port/stream/$token/$name"
+    }
+
+    fun unregister(url: String) {
+        val token = url.substringAfter("/stream/").substringBefore('/')
+        sources.remove(token)
+    }
+
+    private fun handle(socket: Socket) {
+        socket.use { s ->
+            s.soTimeout = 60_000
+            val input = BufferedInputStream(s.getInputStream())
+            val output = s.getOutputStream()
+            try {
+                val requestLine = readLine(input) ?: return
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = readLine(input) ?: return
+                    if (line.isEmpty()) break
+                    val i = line.indexOf(':')
+                    if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+                }
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) return respondStatus(output, 400, "Bad Request")
+                val method = parts[0]
+                if (method != "GET" && method != "HEAD") return respondStatus(output, 405, "Method Not Allowed")
+                val path = parts[1].substringBefore('?')
+                if (!path.startsWith("/stream/")) return respondStatus(output, 404, "Not Found")
+                val token = path.removePrefix("/stream/").substringBefore('/')
+                val source = sources[token] ?: return respondStatus(output, 404, "Not Found")
+                serve(source, method == "HEAD", headers["range"], output)
+            } catch (_: SocketException) {
+                // Client went away (seek, stop): normal.
+            } catch (_: IOException) {
+            }
+        }
+    }
+
+    private fun serve(source: RangeSource, headOnly: Boolean, rangeHeader: String?, out: OutputStream) {
+        val total = source.length
+        val range = rangeHeader?.let { parseRange(it, total) }
+        if (rangeHeader != null && range == null) {
+            val msg = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            out.write(msg.toByteArray())
+            return
+        }
+        val start = range?.first ?: 0L
+        val end = range?.last ?: (total - 1)
+        val length = end - start + 1
+        val head = buildString {
+            append(if (range != null) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            append("Content-Type: ${source.mimeType}\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            append("Content-Length: $length\r\n")
+            if (range != null) append("Content-Range: bytes $start-$end/$total\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(head.toByteArray())
+        if (headOnly) return out.flush()
+        val buffer = ByteArray(64 * 1024)
+        var position = start
+        while (position <= end) {
+            val want = minOf(buffer.size.toLong(), end - position + 1).toInt()
+            val n = source.read(position, buffer, 0, want)
+            if (n <= 0) break
+            out.write(buffer, 0, n)
+            position += n
+        }
+        out.flush()
+    }
+
+    private fun respondStatus(out: OutputStream, code: Int, text: String) {
+        out.write("HTTP/1.1 $code $text\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        out.flush()
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            if (sb.length > 8192) throw IOException("Header line too long")
+            sb.append(c.toChar())
+        }
+    }
+
+    companion object {
+        /** Parses a single `bytes=` range. Returns null when unsatisfiable or malformed. */
+        fun parseRange(header: String, total: Long): LongRange? {
+            if (total <= 0) return null
+            val spec = header.trim().removePrefix("bytes=").substringBefore(',').trim()
+            val dash = spec.indexOf('-')
+            if (dash < 0) return null
+            val a = spec.substring(0, dash).trim()
+            val b = spec.substring(dash + 1).trim()
+            return when {
+                a.isEmpty() -> {
+                    val suffix = b.toLongOrNull() ?: return null
+                    if (suffix <= 0) return null
+                    maxOf(0, total - suffix)..(total - 1)
+                }
+                else -> {
+                    val start = a.toLongOrNull() ?: return null
+                    val end = if (b.isEmpty()) total - 1 else (b.toLongOrNull() ?: return null).coerceAtMost(total - 1)
+                    if (start >= total || start > end) null else start..end
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{"titles":{"en":"Show"},"episodes":{
+ "1":{"episode":"1","seasonNumber":1,"episodeNumber":1,"title":{"en":"The Start","x-jat":"Hajimari"},"overview":"First.","image":"https://img.example/1.jpg","airDate":"2023-09-29","runtime":26},
+ "2":{"episode":"2","seasonNumber":1,"episodeNumber":2,"title":{"x-jat":"Tsugi"},"length":24},
+ "S1":{"episode":"S1","title":{"en":"Special"}}},
+ "episodeCount":2,"specialCount":1,
+ "mappings":{"kitsu_id":46474,"mal_id":52991,"type":"TV","anilist_id":154587,"thetvdb_id":424536,"imdb_id":"tt22248376","themoviedb_id":"209867"}}

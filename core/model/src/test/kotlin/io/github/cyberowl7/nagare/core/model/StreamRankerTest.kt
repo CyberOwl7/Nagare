@@ -1,0 +1,48 @@
+package io.github.cyberowl7.nagare.core.model
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class StreamRankerTest {
+    private fun torrent(hash: String, quality: Quality, seeders: Int?, group: String? = null, tags: Set<StreamTag> = emptySet()) =
+        Stream(
+            addonId = "a", addonName = "A", source = StreamSource.Torrent(hash), name = "", title = "",
+            quality = quality, seeders = seeders, releaseGroup = group, tags = tags,
+        )
+
+    @Test
+    fun `prefers max quality then seeders, pushes above-max and dead streams down`() {
+        val s4k = torrent("1", Quality.P2160, 500)
+        val s1080low = torrent("2", Quality.P1080, 5)
+        val s1080high = torrent("3", Quality.P1080, 80)
+        val s720 = torrent("4", Quality.P720, 900)
+        val dead = torrent("5", Quality.P1080, 0)
+        val ranked = StreamRanker.rank(listOf(s4k, dead, s720, s1080low, s1080high))
+        assertThat(ranked).containsExactly(s1080high, s1080low, s720, s4k, dead).inOrder()
+    }
+
+    @Test
+    fun `direct and cached links come first`() {
+        val http = Stream("a", "A", StreamSource.Http("https://x/y.mkv"), "", "", quality = Quality.P720)
+        val best = torrent("1", Quality.P1080, 999)
+        assertThat(StreamRanker.rank(listOf(best, http)).first()).isEqualTo(http)
+    }
+
+    @Test
+    fun `preferred groups and dedupe`() {
+        val a = torrent("1", Quality.P1080, 10, group = "Other")
+        val b = torrent("2", Quality.P1080, 1, group = "SubsPlease")
+        val dup = a.copy(addonId = "b")
+        val ranked = StreamRanker.rank(listOf(a, b, dup), StreamPreferences(preferredGroups = listOf("subsplease")))
+        assertThat(ranked).containsExactly(b, a).inOrder()
+    }
+
+    @Test
+    fun `avoid hevc and prefer dual audio`() {
+        val hevc = torrent("1", Quality.P1080, 50, tags = setOf(StreamTag.HEVC))
+        val avc = torrent("2", Quality.P1080, 10)
+        assertThat(StreamRanker.rank(listOf(hevc, avc), StreamPreferences(avoidHevc = true)).first()).isEqualTo(avc)
+        val dual = torrent("3", Quality.P1080, 1, tags = setOf(StreamTag.DUAL_AUDIO))
+        assertThat(StreamRanker.rank(listOf(avc, dual), StreamPreferences(preferDualAudio = true)).first()).isEqualTo(dual)
+    }
+}

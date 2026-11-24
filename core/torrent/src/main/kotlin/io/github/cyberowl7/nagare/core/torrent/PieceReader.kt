@@ -1,0 +1,124 @@
+package io.github.cyberowl7.nagare.core.torrent
+
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** What [PieceReader] needs from a torrent: piece state and a way to ask for pieces urgently. */
+interface PieceAccess {
+    fun havePiece(piece: Int): Boolean
+
+    /**
+     * Asks the engine to fetch [pieces] urgently, earliest first. [seek] is true when the read position jumped,
+     * so stale deadlines can be dropped.
+     */
+    fun prioritize(pieces: IntRange, seek: Boolean)
+}
+
+/**
+ * Serves one file of a torrent as a [RangeSource]: maps byte offsets to pieces, requests the pieces around the
+ * read position with deadlines, and blocks reads until those pieces are on disk.
+ */
+class PieceReader(
+    private val file: File,
+    /** Offset of this file within the torrent's concatenated data. */
+    private val fileOffset: Long,
+    override val length: Long,
+    private val pieceLength: Int,
+    private val numPieces: Int,
+    private val access: PieceAccess,
+    override val fileName: String = file.name,
+    /** How far ahead of the read position to request pieces. */
+    private val readAheadBytes: Long = 24L shl 20,
+    private val readTimeoutMs: Long = 120_000,
+) : RangeSource {
+    override val mimeType: String = RangeSource.mimeTypeFor(fileName)
+
+    private val lock = ReentrantLock()
+    private val pieceArrived = lock.newCondition()
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var lastPiece = -1
+
+    private var raf: RandomAccessFile? = null
+
+    /** The piece most recently read; the engine reports buffer health ahead of it. */
+    val currentPiece: Int get() = lastPiece
+
+    fun pieceAt(position: Long): Int = ((fileOffset + position) / pieceLength).toInt().coerceIn(0, numPieces - 1)
+
+    val firstPiece: Int get() = pieceAt(0)
+    val lastPieceOfFile: Int get() = pieceAt(maxOf(0, length - 1))
+
+    /** Called by the engine whenever a piece finishes downloading. */
+    fun onPieceFinished() = lock.withLock { pieceArrived.signalAll() }
+
+    override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+        if (closed) throw IOException("Stream closed")
+        if (position >= this.length) return -1
+        val piece = pieceAt(position)
+        requestAround(piece)
+        awaitPiece(piece)
+        // Read at most to the end of this piece so we never return bytes that aren't verified yet.
+        val pieceEnd = (piece + 1).toLong() * pieceLength - fileOffset
+        val n = minOf(length.toLong(), this.length - position, pieceEnd - position).toInt()
+        val f = openFile()
+        synchronized(f) {
+            f.seek(position)
+            return f.read(buffer, offset, n)
+        }
+    }
+
+    private fun requestAround(piece: Int) {
+        val previous = lastPiece
+        lastPiece = piece
+        if (previous == piece) return
+        val seek = previous == -1 || piece < previous || piece > previous + 1
+        val windowPieces = maxOf(4L, readAheadBytes / pieceLength).toInt()
+        val end = minOf(lastPieceOfFile, piece + windowPieces)
+        access.prioritize(piece..end, seek)
+    }
+
+    private fun awaitPiece(piece: Int) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
+        lock.withLock {
+            while (!access.havePiece(piece)) {
+                if (closed) throw IOException("Stream closed")
+                val left = deadline - System.nanoTime()
+                if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
+                // Poll as a safety net in case a piece-finished notification is missed.
+                pieceArrived.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(500)), TimeUnit.NANOSECONDS)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun openFile(): RandomAccessFile {
+        raf?.let { return it }
+        if (!file.exists()) throw IOException("File not created yet")
+        return RandomAccessFile(file, "r").also { raf = it }
+    }
+
+    /** Bytes available contiguously from the current read position (how much is buffered ahead). */
+    fun bufferedAheadBytes(): Long {
+        val start = lastPiece.takeIf { it >= 0 } ?: firstPiece
+        var p = start
+        while (p <= lastPieceOfFile && access.havePiece(p)) p++
+        return ((p - start).toLong() * pieceLength).coerceAtMost(length)
+    }
+
+    override fun close() {
+        closed = true
+        lock.withLock { pieceArrived.signalAll() }
+        synchronized(this) {
+            runCatching { raf?.close() }
+            raf = null
+        }
+    }
+}

@@ -1,0 +1,40 @@
+package io.github.cyberowl7.nagare.core.model
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class AddonTest {
+    @Test
+    fun `normalizes pasted addon urls`() {
+        val expected = "https://addon.example/cfg=1"
+        listOf(
+            "https://addon.example/cfg=1/manifest.json",
+            "stremio://addon.example/cfg=1/manifest.json",
+            "addon.example/cfg=1/",
+            "  https://addon.example/cfg=1  ",
+        ).forEach { assertThat(Addon.normalizeTransportUrl(it)).isEqualTo(expected) }
+    }
+
+    private fun addon(prefixes: List<String>, types: List<String> = listOf("movie", "series")) =
+        Addon("https://a", "id", "A", "1", null, null, types, prefixes)
+
+    private val mapping = IdMapping(anilistId = 1, kitsuId = 42, imdbId = "tt123")
+    private val ep = Episode(number = 14, seasonNumber = 2, seasonEpisode = 2)
+
+    @Test
+    fun `plans kitsu then imdb queries`() {
+        assertThat(StreamQueryPlanner.plan(addon(listOf("tt", "kitsu")), mapping, ep, 14, isMovie = false)).containsExactly(
+            StreamQuery("series", "kitsu:42:14"),
+            StreamQuery("series", "tt123:2:2"),
+        ).inOrder()
+    }
+
+    @Test
+    fun `respects id prefixes and movies`() {
+        assertThat(StreamQueryPlanner.plan(addon(listOf("tt")), mapping, ep, 14, false))
+            .containsExactly(StreamQuery("series", "tt123:2:2"))
+        assertThat(StreamQueryPlanner.plan(addon(emptyList()), mapping, null, 1, true))
+            .containsExactly(StreamQuery("movie", "kitsu:42"), StreamQuery("movie", "tt123")).inOrder()
+        assertThat(StreamQueryPlanner.plan(addon(listOf("tt"), types = listOf("movie")), mapping, ep, 14, false)).isEmpty()
+    }
+}

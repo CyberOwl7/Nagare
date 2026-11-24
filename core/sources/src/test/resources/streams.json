@@ -1,0 +1,9 @@
+{"streams":[
+ {"name":"Example\n1080p","title":"[Group] Show Season 1 [1080p HEVC] (Batch)\n[Group] Show - 01 [1080p HEVC].mkv\n👤 54 💾 1.45 GB ⚙️ NyaaSi",
+  "infoHash":"ABCDEF0123456789ABCDEF0123456789ABCDEF01","fileIdx":3,
+  "behaviorHints":{"bingeGroup":"example|abc","filename":"[Group] Show - 01 [1080p HEVC].mkv"},
+  "sources":["tracker:udp://tracker.example:1337/announce","dht:abcdef0123456789abcdef0123456789abcdef01"]},
+ {"name":"[RD+] Example\n720p","description":"[SubsPlease] Show - 01 (720p).mkv\n💾 350 MB","url":"https://cdn.example/file.mkv",
+  "behaviorHints":{"proxyHeaders":{"request":{"Referer":"https://example.org"}}}},
+ {"name":"Trailer","ytId":"dQw4w9WgXcQ"}
+]}

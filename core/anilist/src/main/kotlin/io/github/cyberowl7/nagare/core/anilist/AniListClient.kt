@@ -1,0 +1,261 @@
+package io.github.cyberowl7.nagare.core.anilist
+
+import io.github.cyberowl7.nagare.core.model.AiringStatus
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeFormat
+import io.github.cyberowl7.nagare.core.model.AnimePage
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+open class AniListException(message: String) : IOException(message)
+
+/** The token is missing, expired or revoked: the user must log in again. */
+class AniListAuthException(message: String) : AniListException(message)
+
+/** AniList allows ~90 requests/minute (less while degraded); wait [retryAfterSec] before retrying. */
+class AniListRateLimitException(val retryAfterSec: Long) : AniListException("Rate limited by AniList")
+
+data class Viewer(val id: Int, val name: String, val avatarUrl: String?)
+
+/** A list entry as stored on AniList, with the media it belongs to. */
+data class RemoteListEntry(val remoteId: Long, val entry: LibraryEntry, val anime: Anime)
+
+enum class Season {
+    WINTER, SPRING, SUMMER, FALL;
+
+    companion object {
+        /** Anime seasons follow the broadcast cours that start in January, April, July and October. */
+        fun of(date: LocalDate): Pair<Season, Int> = entries[(date.monthValue - 1) / 3] to date.year
+    }
+}
+
+/**
+ * AniList GraphQL client. Reads work without a token; list reads and writes need one from [tokenProvider].
+ */
+class AniListClient(
+    private val http: OkHttpClient,
+    private val tokenProvider: suspend () -> String?,
+    private val endpoint: HttpUrl = "https://graphql.anilist.co/".toHttpUrl(),
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun trending(page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page) },
+    )
+
+    suspend fun seasonal(season: Season, year: Int, page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int, \$season: MediaSeason, \$year: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, season: \$season, seasonYear: \$year, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page); put("season", season.name); put("year", year) },
+    )
+
+    suspend fun currentSeason(page: Int = 1): AnimePage {
+        val (season, year) = Season.of(LocalDate.now(ZoneOffset.UTC))
+        return seasonal(season, year, page)
+    }
+
+    suspend fun popular(page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page) },
+    )
+
+    suspend fun search(query: String, page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int, \$search: String) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, search: \$search, sort: SEARCH_MATCH, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page); put("search", query) },
+    )
+
+    suspend fun anime(id: Int): Anime {
+        val data = query(
+            "query (\$id: Int) { Media(id: \$id, type: ANIME) { ...media } } $MEDIA_FRAGMENT",
+            vars { put("id", id) },
+        )
+        return parseMedia(data.obj("Media") ?: throw AniListException("Anime $id not found"))
+    }
+
+    suspend fun viewer(): Viewer {
+        val v = query("query { Viewer { id name avatar { medium } } }", JsonObject(emptyMap()), auth = true)
+            .obj("Viewer") ?: throw AniListAuthException("Not logged in")
+        return Viewer(v.int("id")!!, v.string("name") ?: "?", v.obj("avatar")?.string("medium"))
+    }
+
+    /** All anime list entries of [userId], across custom lists, de-duplicated. */
+    suspend fun animeList(userId: Int): List<RemoteListEntry> {
+        val data = query(
+            "query (\$userId: Int) { MediaListCollection(userId: \$userId, type: ANIME) { lists { entries { " +
+                "id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } } } $MEDIA_FRAGMENT",
+            vars { put("userId", userId) },
+            auth = true,
+        )
+        val lists = data.obj("MediaListCollection")?.get("lists") as? JsonArray ?: return emptyList()
+        return lists.flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
+            .mapNotNull { parseListEntry(it.jsonObject) }
+            .distinctBy { it.remoteId }
+    }
+
+    /** Creates or updates the list entry for [entry]'s anime. */
+    suspend fun save(entry: LibraryEntry): RemoteListEntry {
+        val data = query(
+            "mutation (\$mediaId: Int, \$status: MediaListStatus, \$progress: Int, \$score: Float) { " +
+                "SaveMediaListEntry(mediaId: \$mediaId, status: \$status, progress: \$progress, score: \$score) { " +
+                "id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } $MEDIA_FRAGMENT",
+            vars {
+                put("mediaId", entry.anilistId)
+                put("status", entry.status.name)
+                put("progress", entry.progress)
+                entry.score?.let { put("score", it) }
+            },
+            auth = true,
+        )
+        return parseListEntry(data.obj("SaveMediaListEntry") ?: throw AniListException("Save failed"))
+            ?: throw AniListException("Save failed")
+    }
+
+    suspend fun delete(remoteId: Long) {
+        query(
+            "mutation (\$id: Int) { DeleteMediaListEntry(id: \$id) { deleted } }",
+            vars { put("id", remoteId) },
+            auth = true,
+        )
+    }
+
+    // --- plumbing ---
+
+    private suspend fun mediaPage(q: String, variables: JsonObject): AnimePage {
+        val page = query(q, variables).obj("Page") ?: return AnimePage(emptyList(), false)
+        val items = (page["media"] as? JsonArray).orEmpty().map { parseMedia(it.jsonObject) }
+        return AnimePage(items, page.obj("pageInfo")?.bool("hasNextPage") ?: false)
+    }
+
+    internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false): JsonObject {
+        val token = tokenProvider()
+        if (auth && token == null) throw AniListAuthException("Not logged in")
+        val body = buildJsonObject {
+            put("query", query)
+            put("variables", variables)
+        }.toString().toRequestBody(JSON)
+        val request = Request.Builder().url(endpoint).post(body)
+            .header("Accept", "application/json")
+            .apply { if (token != null) header("Authorization", "Bearer $token") }
+            .build()
+        http.newCall(request).await().use { response ->
+            val text = response.body.string()
+            if (response.code == 429) {
+                throw AniListRateLimitException(response.header("Retry-After")?.toLongOrNull() ?: 60)
+            }
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+            val errors = root?.get("errors") as? JsonArray
+            val message = errors?.firstOrNull()?.jsonObject?.string("message")
+            if (response.code == 401 || message?.contains("Invalid token", ignoreCase = true) == true ||
+                message == "Unauthorized."
+            ) {
+                throw AniListAuthException(message ?: "Unauthorized")
+            }
+            if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}")
+            if (message != null && root["data"].isNullish()) throw AniListException(message)
+            return root.obj("data") ?: throw AniListException(message ?: "Empty response")
+        }
+    }
+
+    internal fun parseListEntry(o: JsonObject): RemoteListEntry? {
+        val anime = o.obj("media")?.let(::parseMedia) ?: return null
+        val status = ListStatus.parse(o.string("status")) ?: return null
+        return RemoteListEntry(
+            remoteId = o.long("id") ?: return null,
+            entry = LibraryEntry(
+                anilistId = anime.id,
+                status = status,
+                progress = o.int("progress") ?: 0,
+                score = o.double("score")?.takeIf { it > 0 },
+                updatedAt = (o.long("updatedAt") ?: 0) * 1000,
+            ),
+            anime = anime,
+        )
+    }
+
+    internal fun parseMedia(m: JsonObject): Anime {
+        val title = m.obj("title")
+        val cover = m.obj("coverImage")
+        val next = m.obj("nextAiringEpisode")
+        return Anime(
+            id = m.int("id")!!,
+            title = AnimeTitle(title?.string("romaji"), title?.string("english"), title?.string("native")),
+            coverUrl = cover?.string("extraLarge") ?: cover?.string("large"),
+            bannerUrl = m.string("bannerImage"),
+            color = cover?.string("color"),
+            description = m.string("description"),
+            format = AnimeFormat.parse(m.string("format")),
+            status = AiringStatus.parse(m.string("status")),
+            episodes = m.int("episodes"),
+            durationMinutes = m.int("duration"),
+            season = m.string("season"),
+            seasonYear = m.int("seasonYear"),
+            genres = (m["genres"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+            averageScore = m.int("averageScore"),
+            malId = m.int("idMal"),
+            nextAiringEpisode = next?.int("episode"),
+            nextAiringAtEpochSec = next?.long("airingAt"),
+        )
+    }
+
+    private inline fun vars(block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildJsonObject(block)
+
+    companion object {
+        private val JSON = "application/json".toMediaType()
+
+        internal const val MEDIA_FRAGMENT = "fragment media on Media { id idMal title { romaji english native } " +
+            "coverImage { extraLarge large color } bannerImage description(asHtml: false) format status episodes " +
+            "duration season seasonYear genres averageScore nextAiringEpisode { episode airingAt } }"
+    }
+}
+
+private fun JsonElement?.isNullish() = this == null || this is JsonNull
+
+private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
+private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+
+private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { runCatching { cancel() } }
+    enqueue(object : Callback {
+        override fun onResponse(call: Call, response: Response) = cont.resume(response) { _, _, _ -> response.close() }
+        override fun onFailure(call: Call, e: IOException) {
+            if (!cont.isCancelled) cont.resumeWithException(e)
+        }
+    })
+}
