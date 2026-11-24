@@ -12,3 +12,5 @@ build/
 *.keystore
 !debug.keystore
 /dist/
+*.base64.txt
+*.password.txt

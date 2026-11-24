@@ -25,12 +25,13 @@ import kotlin.random.Random
 class TorrentEngineIntegrationTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val seeder = SessionManager(false)
+    // Created only after the native library is known to load, so the test is skipped (not failed) without it.
+    private var seeder: SessionManager? = null
     private var engine: TorrentEngine? = null
 
     @After fun tearDown() {
         engine?.stop()
-        if (seeder.isRunning) seeder.stop()
+        seeder?.takeIf { it.isRunning }?.stop()
     }
 
     @Test
@@ -48,6 +49,7 @@ class TorrentEngineIntegrationTest {
         val result = TorrentBuilder().path(batch).pieceSize(64 * 1024).generate()
         val info = TorrentInfo.bdecode(result.entry().bencode())
 
+        val seeder = SessionManager(false).also { this@TorrentEngineIntegrationTest.seeder = it }
         seeder.start(SessionParams(SettingsPack().listenInterfaces("127.0.0.1:0").apply { setEnableDht(false); setEnableLsd(false) }))
         seeder.download(info, seedRoot)
         val seedHandle = seeder.find(info.infoHash())!!

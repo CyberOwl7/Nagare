@@ -11,3 +11,29 @@
 - AniList sync: login (OAuth), offline-safe outbox pushed by WorkManager, periodic pull and per-entry merge.
 - One-click scripts for SDK setup, debug/release builds, tests, device install/run, signing key and releases
   (`.sh` and `.ps1`), plus CI and tag-triggered GitHub Releases.
+
+### Changed
+
+- Windows scripts work like Slimstream's: double-click files with plain names in `scripts\`.
+  - `Build Nagare (debug)` and `Build Nagare (release)` set up a missing JDK and Android SDK, build, and install
+    the app on a USB-connected phone, or offer to send it over Wi-Fi.
+  - The other files: `Send APK to phone`, `Pick branch and build`, `Make new release key`, `Run tests`,
+    `Run all checks (like CI)`, `Publish release`, `Set up Android SDK`.
+  - The release build uses `%USERPROFILE%\.android\nagare-release.jks` and a saved password by default, and checks
+    the key and password before it builds.
+- Linux/macOS: `scripts/send-apk.sh` and `scripts/pick-branch.sh` do the same as the Windows send and branch-picker
+  files.
+- CI also runs the Windows scripts (SDK setup, tests, lint, debug build) on a Windows runner.
+
+### Fixed
+
+- Windows scripts:
+  - SDK licenses weren't accepted.
+  - `local.properties` got a malformed `sdk.dir`.
+  - Windows PowerShell 5.1 stopped as soon as Java, Gradle or git printed to stderr.
+  - Failed `node`, `git` and `adb` steps didn't stop the script.
+  - `release` wrote `gradle.properties` with Windows line endings.
+- `gradlew.bat` showed as modified in every fresh clone (stored with CRLF), which made the branch picker and the
+  release script refuse to run.
+- The torrent engine test now runs on Windows (x64) and macOS (Apple silicon) with libtorrent's native library for
+  that OS. On other platforms it is skipped instead of failing.

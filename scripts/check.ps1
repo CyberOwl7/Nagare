@@ -1,4 +1,6 @@
-# What CI runs: unit tests, Android lint and a debug build.
+# What CI runs: unit tests, Android lint and a debug build. Double-click "Run all checks (like CI).cmd".
 . "$PSScriptRoot\lib.ps1"
-Require-Java; Require-Sdk
-Invoke-Gradle test lintDebug assembleDebug
+Step 'Checking Java'; Require-Java
+Step 'Checking the Android SDK'; Require-Sdk
+Step 'Tests, lint and debug build'; Invoke-Gradle test lintDebug assembleDebug
+Write-Host "`nAll checks passed." -ForegroundColor Green
