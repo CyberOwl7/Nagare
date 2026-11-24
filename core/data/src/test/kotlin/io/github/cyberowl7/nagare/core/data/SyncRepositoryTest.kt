@@ -9,6 +9,7 @@ import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
@@ -43,6 +44,7 @@ class SyncRepositoryTest {
     private lateinit var accounts: AccountStore
     private lateinit var library: LibraryRepository
     private lateinit var sync: SyncRepository
+    private lateinit var activity: ActivityRepository
     private var syncRequests = 0
 
     /** Remote list state the fake AniList serves; saves update it. */
@@ -100,6 +102,7 @@ class SyncRepositoryTest {
         val catalog = CatalogRepository(aniList, db.animeDao())
         library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog) { syncRequests++ }
         sync = SyncRepository(aniList, accounts, db.libraryDao(), db.syncDao(), catalog)
+        activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog)
     }
 
     @After fun tearDown() {
@@ -170,15 +173,19 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun `continue watching resumes unfinished and offers next episodes`() = runBlocking {
+    fun `activity resumes unfinished episodes and offers the next one with how far behind`() = runBlocking {
         library.savePlayback(show, 3, positionMs = 600_000, durationMs = 1_440_000, streamKey = null)
         val other = Anime(2, AnimeTitle("Other"), episodes = 12)
         library.savePlayback(other, 5, positionMs = 1_430_000, durationMs = 1_440_000, streamKey = null)
-        val items = library.continueWatching.first().associate { it.anime.id to it }
-        assertThat(items[1]!!.episode).isEqualTo(3)
+        val feed = activity.feed.first()
+        val items = feed.unfinished.associateBy { it.anime.id }
+        assertThat(items[1]!!.nextEpisode).isEqualTo(3)
         assertThat(items[1]!!.progress!!.positionMs).isEqualTo(600_000)
-        assertThat(items[2]!!.episode).isEqualTo(6)
+        assertThat(items[2]!!.nextEpisode).isEqualTo(6)
         assertThat(items[2]!!.progress).isNull()
+        assertThat(items[2]!!.behind).isEqualTo(7)
         assertThat(db.libraryDao().get(2)!!.progress).isEqualTo(5)
+        // Finishing episode 5 shows up in the history.
+        assertThat(feed.timeline.single().events.map { it.anime.id }).contains(2)
     }
 }

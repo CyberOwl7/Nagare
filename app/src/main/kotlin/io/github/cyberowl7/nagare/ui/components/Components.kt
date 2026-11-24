@@ -1,19 +1,12 @@
 package io.github.cyberowl7.nagare.ui.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,61 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import io.github.cyberowl7.nagare.core.model.Anime
-import io.github.cyberowl7.nagare.core.model.TitleLanguage
-
-/** Poster card used in rows and grids. */
-@Composable
-fun AnimePoster(
-    anime: Anime,
-    titleLanguage: TitleLanguage,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-) {
-    Column(modifier.clickable(onClick = onClick)) {
-        AsyncImage(
-            model = anime.coverUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp)),
-        )
-        Text(
-            anime.title.preferred(titleLanguage),
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        if (subtitle != null) {
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.titleMedium, modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-}
-
-@Composable
-fun PosterRow(items: List<Anime>, titleLanguage: TitleLanguage, onClick: (Anime) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(items, key = { it.id }) { anime ->
-            AnimePoster(anime, titleLanguage, onClick = { onClick(anime) }, modifier = Modifier.width(120.dp))
-        }
-    }
-}
 
 @Composable
 fun LoadingBox(modifier: Modifier = Modifier) {
@@ -141,4 +82,3 @@ fun stripHtml(html: String?): String =
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
 
-val Spacer8 = Modifier.height(8.dp)

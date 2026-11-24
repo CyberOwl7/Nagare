@@ -133,6 +133,7 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.hilt.android.testing)
     testImplementation(libs.coil.test)
+    testImplementation(libs.androidx.work.testing)
     kspTest(libs.hilt.compiler)
 }
 

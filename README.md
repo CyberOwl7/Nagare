@@ -4,16 +4,42 @@ Nagare (流れ, "flow") is an Android app for watching anime from torrents while
 Stremio does with Torrentio, and for keeping track of what you've watched, locally and on AniList.
 
 <p>
-<img src="docs/screenshots/01-home.png" width="200" alt="Home">
-<img src="docs/screenshots/02-search.png" width="200" alt="Search">
-<img src="docs/screenshots/04-settings.png" width="200" alt="Settings">
-<img src="docs/screenshots/05-addons.png" width="200" alt="Stream sources">
+<img src="docs/screenshots/01-activity.png" width="200" alt="Activity">
+<img src="docs/screenshots/02-discover.png" width="200" alt="Discover">
+<img src="docs/screenshots/04-show.png" width="200" alt="Show page">
+<img src="docs/screenshots/05-show-more.png" width="200" alt="Episodes and recommendations">
 </p>
+
+<sub>Screenshots come from the UI test, with made-up shows and plain colours in place of artwork.</sub>
 
 ## Features
 
-- **Browse and search** anime from AniList: trending, this season and all-time popular, with episode titles and
-  thumbnails.
+- **A dark-first UI built for watching**, with three tabs (at the bottom, or at the top if you prefer):
+  - **Activity:**
+    - Shows you're in the middle of always come first, each with how many episodes behind you are and how much
+      of a started episode is left.
+    - Then upcoming episodes of shows in your library.
+    - Then a day-by-day history of what you watched and finished.
+  - **Discover:**
+    - Search.
+    - A trending hero, and suggestions based on what you've watched.
+    - Rows for trending, this season, next season, top rated and all-time popular.
+    - Genres.
+    - Rows leave out what's already in your library.
+  - **Library:**
+    - Your list by status, sortable.
+    - Badges for new episodes.
+- **Show pages:**
+  - A full-bleed backdrop.
+  - Seasons grouped into one show, with movies and OVAs as extras.
+  - Episode cards with thumbnails, titles, synopses, progress and "new" marks.
+  - The next episode's air time.
+  - Related shows and "more like this".
+- **Artwork and metadata:**
+  - Shows, covers, banners, airing schedules and recommendations come from AniList.
+  - Episode titles, synopses and thumbnails come from ani.zip.
+  - With your own free TMDB key (Settings → Artwork), show pages also get TMDB's sharper backdrops.
+- **Light and "follow system" themes**, and optional wallpaper colours (Android 12+), in Settings → Appearance.
 - **Streams from the sources you choose.** Nagare speaks the Stremio addon protocol, so any addon that serves
   `stream` resources works (Torrentio, Comet, MediaFusion, self-hosted ones…). Paste the addon's manifest URL, or
   open a `stremio://` link. Configured addon URLs work as they are, including debrid setups: cached debrid
@@ -32,7 +58,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 - **Progress tracking.**
   - Positions save every few seconds, and an episode counts as watched at 85% (configurable).
   - The list entry then moves forward: watching, then completed on the last episode.
-  - Continue Watching on the home screen.
+  - Activity lists what to continue.
   - Everything works offline.
 - **AniList sync.**
   - Changes are saved locally and queued, then pushed when you're online.
@@ -45,11 +71,11 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 
 1. Install the APK for your device from the [Releases](../../releases) page. `arm64-v8a` fits nearly all phones,
    and `universal` works everywhere.
-2. **Add a stream source:** Settings → Stream sources, then paste a Stremio addon manifest URL
+2. **Add a stream source:** the gear icon → Stream sources, then paste a Stremio addon manifest URL
    (`https://…/manifest.json`).
 3. **Optional: connect AniList.**
    - If your build includes a client ID (release builds do once the `ANILIST_CLIENT_ID` secret is set), tap
-     Settings → Log in with AniList.
+     the gear icon → Log in with AniList.
    - Otherwise, create a client at <https://anilist.co/settings/developer> with the redirect URL
      `nagare://anilist-auth`. Then build with `ANILIST_CLIENT_ID=<id>`, or paste the ID into Settings.
 
@@ -131,9 +157,10 @@ app             Compose UI (Material 3), navigation, ExoPlayer + libass player, 
 core:data       Room (library, progress, sync outbox, addons, metadata cache), DataStore settings,
                 Keystore-encrypted account, repositories, AniList sync worker (WorkManager), Hilt modules
 core:torrent    libtorrent4j engine: magnet → metadata → file pick → piece deadlines; loopback HTTP range server
-core:sources    Stremio addon protocol client, parallel stream aggregation, ani.zip / Kitsu id mapping
-core:anilist    AniList GraphQL client (catalog, list read/write) and OAuth implicit-grant helper
-core:model      Pure Kotlin domain: models, stream parsing/ranking, batch file selection, progress and merge rules
+core:sources    Stremio addon protocol client, parallel stream aggregation, ani.zip / Kitsu id mapping, TMDB artwork
+core:anilist    AniList GraphQL client (catalog, details, relations, recommendations, list read/write), OAuth helper
+core:model      Pure Kotlin domain: models, stream parsing/ranking, batch file selection, progress and merge rules,
+                season chains, the Activity feed
 ```
 
 **How playback works:**

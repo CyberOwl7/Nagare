@@ -13,19 +13,13 @@ import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /** A row in the library screen. */
 data class LibraryItem(val entry: LibraryEntry, val anime: Anime?)
-
-/** A "continue watching" card: resume [episode] at [progress], or start it fresh when [progress] is null. */
-data class ContinueItem(val anime: Anime, val episode: Int, val progress: EpisodeProgress?)
 
 /** Receives list changes that should reach the tracker. Implemented by the sync scheduler. */
 fun interface SyncRequester {
@@ -58,41 +52,6 @@ class LibraryRepository @Inject constructor(
     suspend fun progressFor(anilistId: Int, episode: Int): EpisodeProgress? = progressDao.get(anilistId, episode)?.toModel()
 
     suspend fun lastStreamKey(anilistId: Int, episode: Int): String? = progressDao.get(anilistId, episode)?.streamKey
-
-    /**
-     * Recently played shows first (resume the unfinished episode, or offer the next one), then shows marked as
-     * watching on the tracker that haven't been played on this device.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val continueWatching: Flow<List<ContinueItem>> =
-        combine(progressDao.observeLatestPerAnime(), libraryDao.observeAll()) { latest, library -> latest to library }
-            .mapLatest { (latest, library) ->
-                val entries = library.associate { it.entry.anilistId to it.entry.toModel() }
-                val animeById = animeDao.getAll((latest.map { it.anilistId } + entries.keys).distinct())
-                    .associate { it.id to it.toModel() }
-                val items = mutableListOf<ContinueItem>()
-                for (p in latest) {
-                    val anime = animeById[p.anilistId] ?: continue
-                    val entry = entries[p.anilistId]
-                    if (entry?.status == ListStatus.DROPPED) continue
-                    if (!p.watched) {
-                        items += ContinueItem(anime, p.episode, p.toModel())
-                    } else {
-                        val listProgress = maxOf(p.episode, entry?.progress ?: 0)
-                        val next = ProgressRules.nextEpisode(listProgress, anime.availableEpisodes) ?: continue
-                        items += ContinueItem(anime, next, progressDao.get(anime.id, next)?.toModel()?.takeIf { !it.watched })
-                    }
-                }
-                val shown = items.map { it.anime.id }.toSet()
-                library.filter { it.entry.status == "CURRENT" || it.entry.status == "REPEATING" }
-                    .filter { it.entry.anilistId !in shown }
-                    .forEach { row ->
-                        val anime = animeById[row.entry.anilistId] ?: return@forEach
-                        val next = ProgressRules.nextEpisode(row.entry.progress, anime.availableEpisodes) ?: return@forEach
-                        items += ContinueItem(anime, next, null)
-                    }
-                items
-            }
 
     /** Records playback position; finishing an episode advances the list entry. Returns true if just finished. */
     suspend fun savePlayback(anime: Anime, episode: Int, positionMs: Long, durationMs: Long, streamKey: String?): Boolean {

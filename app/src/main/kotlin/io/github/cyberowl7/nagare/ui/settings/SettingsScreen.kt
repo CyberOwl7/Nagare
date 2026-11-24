@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import android.os.Build
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.clickable
@@ -7,13 +8,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,15 +45,17 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.BuildConfig
 import io.github.cyberowl7.nagare.core.data.SubtitleRenderMode
+import io.github.cyberowl7.nagare.core.data.TabBarPosition
+import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.components.formatBytes
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val cacheSize by vm.cacheSize.collectAsStateWithLifecycle()
     val message by vm.messages.collectAsStateWithLifecycle()
@@ -62,8 +70,33 @@ fun SettingsScreen(onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewMod
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Settings") })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TopAppBar(
+            title = { Text("Settings") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+        )
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            Section("Appearance")
+            ChoiceRow("Theme", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                SwitchRow("Use wallpaper colours", s.dynamicColor) { v -> vm.update { setDynamicColor(v) } }
+            }
+            ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, { if (it == TabBarPosition.BOTTOM) "Bottom" else "Top" }) { p ->
+                vm.update { setTabBarPosition(p) }
+            }
+            ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
+                vm.update { setTitleLanguage(l) }
+            }
+
+            Section("Artwork")
+            Text(
+                "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
+                    "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
+
             Section("AniList")
             val account = state.account
             if (account == null || account.needsReauth) {
@@ -158,11 +191,6 @@ fun SettingsScreen(onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewMod
                 OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
             }
 
-            Section("Display")
-            ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
-                vm.update { setTitleLanguage(l) }
-            }
-
             Section("Data")
             var confirm by remember { mutableStateOf(false) }
             TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
@@ -187,6 +215,12 @@ fun SettingsScreen(onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewMod
             )
         }
     }
+}
+
+private fun themeLabel(m: ThemeMode) = when (m) {
+    ThemeMode.DARK -> "Dark"
+    ThemeMode.LIGHT -> "Light"
+    ThemeMode.SYSTEM -> "Follow system"
 }
 
 private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {

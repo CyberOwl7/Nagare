@@ -2,16 +2,20 @@ package io.github.cyberowl7.nagare
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -19,6 +23,14 @@ import coil3.test.FakeImageLoaderEngine
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.model.AiringStatus
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.di.FakeApis
+import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -27,10 +39,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import javax.inject.Inject
 
 /**
- * Launches the real app (real Hilt graph, Room, DataStore) and walks through the main screens, saving a
- * screenshot of each to build/screenshots.
+ * Launches the real app (real Hilt graph, Room, DataStore; AniList and ani.zip from [FakeApis]) with a seeded watch
+ * history, walks through every main screen and saves a screenshot of each to build/screenshots.
  */
 @OptIn(ExperimentalTestApi::class)
 @HiltAndroidTest
@@ -40,22 +53,61 @@ import java.io.File
 class AppSmokeTest {
     @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
 
-    // Before the activity starts: images come from a fake engine, never from Robolectric's native ImageDecoder,
-    // which aborts the JVM when Coil decodes on its background threads ("Using JNIEnv in the wrong thread").
+    // Before the activity starts: images come from a fake engine (one colour per show), never from Robolectric's
+    // native ImageDecoder, which aborts the JVM when Coil decodes on its threads ("Using JNIEnv in the wrong thread").
     @get:Rule(order = 1) val fakeImages = object : ExternalResource() {
         override fun before() {
             val context = ApplicationProvider.getApplicationContext<Context>()
-            val engine = FakeImageLoaderEngine.Builder().default(ColorImage(0xFF2A2A35.toInt())).build()
+            WorkManagerTestInitHelper.initializeTestWorkManager(context)
+            val engine = FakeImageLoaderEngine.Builder().apply {
+                FakeApis.shows.forEach { show ->
+                    val color = android.graphics.Color.parseColor(show.color)
+                    intercept({ it is String && it.contains("/${show.id}") }, ColorImage(color))
+                }
+            }.default(ColorImage(androidx.compose.ui.graphics.Color.DarkGray.toArgb())).build()
             SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(engine) }.build())
         }
     }
 
     @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
 
-    // Screens fill in from Room and DataStore in the background, so wait for their text instead of asserting
-    // at once: on a cold, busy JVM (CI) the first frame comes before the data.
-    private fun waitForText(text: String, timeoutMs: Long = 15_000) {
-        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
+    @Inject lateinit var library: LibraryRepository
+
+    private fun show(id: Int): Anime {
+        val s = FakeApis.shows.first { it.id == id }
+        return Anime(
+            id = id,
+            title = AnimeTitle(romaji = s.title),
+            coverUrl = "https://img.test/cover/$id.jpg",
+            bannerUrl = "https://img.test/banner/$id.jpg",
+            status = if (s.airing) AiringStatus.RELEASING else AiringStatus.FINISHED,
+            episodes = s.episodes,
+            nextAiringEpisode = if (s.airing) FakeApis.AIRED + 1 else null,
+            nextAiringAtEpochSec = if (s.airing) System.currentTimeMillis() / 1000 + 2 * 86_400 else null,
+        )
+    }
+
+    /** Behind on an airing show with a half-watched episode, behind on a finished one, one completed, one planned. */
+    @Before fun seed() = runBlocking {
+        hilt.inject()
+        val minutes = 24 * 60_000L
+        (1..5).forEach { library.savePlayback(show(1), it, minutes, minutes, null) }
+        library.savePlayback(show(1), 6, minutes * 4 / 10, minutes, null)
+        (1..10).forEach { library.savePlayback(show(2), it, minutes, minutes, null) }
+        (11..12).forEach { library.savePlayback(show(3), it, minutes, minutes, null) }
+        library.setStatus(show(3), ListStatus.COMPLETED)
+        library.setStatus(show(4), ListStatus.PLANNING)
+    }
+
+    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 15_000) {
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Scrolls the page's list until [text] is on screen (lazy lists only compose what's visible). */
+    private fun scrollTo(text: String, timeoutMs: Long = 15_000) {
+        compose.waitUntil(timeoutMs) {
+            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)) }.isSuccess
+        }
     }
 
     private fun screenshot(name: String) {
@@ -66,28 +118,49 @@ class AppSmokeTest {
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun tab(label: String) = compose.onAllNodes(hasText(label)).onFirst().performClick()
+
     @Test
     fun `main screens render and navigate`() {
-        waitForText("Nagare")
-        // No addons installed yet: the home screen explains how to add one.
-        waitForText("Add a stream source")
-        screenshot("01-home")
+        try {
+            walkThroughScreens()
+        } catch (e: Throwable) {
+            runCatching { screenshot("failure") } // what was on screen, next to the other screenshots
+            throw e
+        }
+    }
 
-        compose.onNodeWithText("Search").performClick()
-        waitForText("Search anime")
-        screenshot("02-search")
+    private fun walkThroughScreens() {
+        // Activity: unfinished shows first, with how far behind; then upcoming and history.
+        waitForText("Continue watching")
+        waitForText("3 episodes behind")
+        waitForText("2 episodes behind")
+        waitForText("Episode 6 · ", substring = true)
+        screenshot("01-activity")
 
-        compose.onAllNodesWithText("Library")[0].performClick()
-        waitForText("Watching")
+        tab("Discover")
+        waitForText("Trending now")
+        waitForText("For you")
+        screenshot("02-discover")
+
+        tab("Library")
+        waitForText("3 new")
         screenshot("03-library")
 
-        compose.onNodeWithText("Settings").performClick()
-        waitForText("Log in with AniList")
-        screenshot("04-settings")
+        // The show page: hero, seasons from the relation chain, episodes with metadata, recommendations.
+        compose.onAllNodes(hasText("Skyward Garden")).onFirst().performClick()
+        waitForText("Resume episode 6", substring = true)
+        waitForText("Season 2", substring = true)
+        screenshot("04-show")
+        scrollTo("6. Chapter 6") // ani.zip titles and thumbnails, further down the page
+        scrollTo("Quiet Orbit") // "More like this", at the bottom
+        screenshot("05-show-more")
+        compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
 
-        waitForText("0 addon(s) installed")
-        compose.onNodeWithText("0 addon(s) installed").performClick()
-        waitForText("Addon URL")
-        screenshot("05-addons")
+        tab("Activity")
+        compose.onAllNodes(hasContentDescription("Settings")).onFirst().performClick()
+        waitForText("Appearance")
+        waitForText("Dark")
+        screenshot("06-settings")
     }
 }

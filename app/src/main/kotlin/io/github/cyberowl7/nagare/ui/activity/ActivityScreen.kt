@@ -1,0 +1,330 @@
+package io.github.cyberowl7.nagare.ui.activity
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
+import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
+import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
+import io.github.cyberowl7.nagare.core.model.ActivityFeed
+import io.github.cyberowl7.nagare.core.model.TimelineEvent
+import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.UnfinishedShow
+import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
+import io.github.cyberowl7.nagare.ui.TabHeader
+import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.InfoCard
+import io.github.cyberowl7.nagare.ui.components.Pill
+import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.SectionHeader
+import io.github.cyberowl7.nagare.ui.components.WatchProgress
+import io.github.cyberowl7.nagare.ui.components.airingLabel
+import io.github.cyberowl7.nagare.ui.components.behindLabel
+import io.github.cyberowl7.nagare.ui.components.dayLabel
+import io.github.cyberowl7.nagare.ui.components.episodeRange
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import javax.inject.Inject
+
+data class ActivityState(
+    val feed: ActivityFeed = ActivityFeed(),
+    /** Next-episode thumbnails (from cached ani.zip metadata) by anime id. */
+    val thumbnails: Map<Int, String> = emptyMap(),
+    val loaded: Boolean = false,
+    val refreshing: Boolean = false,
+    val hasAddons: Boolean = true,
+    val needsReauth: Boolean = false,
+    val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class ActivityViewModel @Inject constructor(
+    private val activity: ActivityRepository,
+    metadata: MetadataRepository,
+    addons: AddonRepository,
+    accounts: AccountRepository,
+    settings: SettingsRepository,
+) : ViewModel() {
+    private val refreshing = MutableStateFlow(false)
+
+    private val feedWithThumbs = activity.feed.mapLatest { feed ->
+        val thumbs = feed.unfinished.mapNotNull { show ->
+            metadata.cachedEpisodes(show.anime.id).firstOrNull { it.number == show.nextEpisode }?.thumbnailUrl
+                ?.let { show.anime.id to it }
+        }.toMap()
+        feed to thumbs
+    }
+
+    val state: StateFlow<ActivityState> = combine(
+        feedWithThumbs,
+        refreshing,
+        addons.addons.map { it.isNotEmpty() },
+        accounts.account.map { it?.needsReauth == true },
+        settings.settings.map { it.titleLanguage },
+    ) { (feed, thumbs), busy, hasAddons, reauth, lang ->
+        ActivityState(feed, thumbs, loaded = true, refreshing = busy, hasAddons = hasAddons, needsReauth = reauth, titleLanguage = lang)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityState())
+
+    init {
+        refresh()
+    }
+
+    /** Fresh airing times and episode counts; the feed itself is local and always current. */
+    fun refresh() {
+        viewModelScope.launch {
+            refreshing.value = true
+            try {
+                activity.refresh()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Offline: the cached schedule is still shown.
+            } finally {
+                refreshing.value = false
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ActivityScreen(
+    onOpen: (Int) -> Unit,
+    onPlay: (Int, Int) -> Unit,
+    onAddSources: () -> Unit,
+    onDiscover: () -> Unit,
+    onOpenSettings: () -> Unit,
+    vm: ActivityViewModel = hiltViewModel(),
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val feed = state.feed
+    PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { TabHeader("Activity", onOpenSettings) }
+            if (!state.hasAddons) {
+                item {
+                    InfoCard(
+                        "Add a stream source",
+                        "Nagare finds streams through Stremio addons you choose. Paste an addon's manifest URL to start watching.",
+                        "Add source",
+                        onAddSources,
+                    )
+                }
+            }
+            if (state.needsReauth) {
+                item { InfoCard("Log in to AniList again", "Your progress is saved and syncs after you log in.", "Settings", onOpenSettings) }
+            }
+
+            // Unfinished shows always come first.
+            if (feed.unfinished.isNotEmpty()) {
+                item {
+                    SectionHeader(
+                        "Continue watching",
+                        subtitle = feed.unfinished.sumOf { it.behind }.let { if (it > 0) "$it episodes waiting" else null },
+                    )
+                }
+                items(feed.unfinished, key = { "u${it.anime.id}" }) { show ->
+                    UnfinishedRow(
+                        show,
+                        thumbnail = state.thumbnails[show.anime.id],
+                        lang = state.titleLanguage,
+                        onPlay = { onPlay(show.anime.id, show.nextEpisode) },
+                        onOpen = { onOpen(show.anime.id) },
+                    )
+                }
+            }
+
+            if (feed.upcoming.isNotEmpty()) {
+                item { SectionHeader("Upcoming", subtitle = "New episodes of shows in your library") }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(feed.upcoming, key = { "c${it.anime.id}" }) { up -> UpcomingCard(up, state.titleLanguage) { onOpen(up.anime.id) } }
+                    }
+                }
+            }
+
+            if (feed.timeline.isNotEmpty()) {
+                item { SectionHeader("History") }
+                feed.timeline.forEach { day ->
+                    item(key = "d${day.day}") {
+                        Text(
+                            dayLabel(day.day),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                    items(day.events, key = { "e${day.day}-${it.anime.id}-${it.at}-${it is TimelineEvent.Finished}" }) { event ->
+                        TimelineRow(event, state.titleLanguage) { onOpen(event.anime.id) }
+                    }
+                }
+            }
+
+            if (state.loaded && feed.unfinished.isEmpty() && feed.upcoming.isEmpty() && feed.timeline.isEmpty()) {
+                item { EmptyActivity(onDiscover) }
+            }
+        }
+    }
+}
+
+/** One show with episodes waiting: tap to play the next one, or the text to open the show. */
+@Composable
+private fun UnfinishedRow(show: UnfinishedShow, thumbnail: String?, lang: TitleLanguage, onPlay: () -> Unit, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(150.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).clickable(onClick = onPlay),
+        ) {
+            Artwork(
+                thumbnail ?: show.anime.bannerUrl ?: show.anime.coverUrl,
+                Modifier.fillMaxSize(),
+                show.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+            )
+            Surface(
+                color = Color.Black.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.align(Alignment.Center).size(36.dp),
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}", tint = Color.White, modifier = Modifier.padding(6.dp))
+            }
+            show.progress?.let { WatchProgress(it.fraction, Modifier.align(Alignment.BottomCenter)) }
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull("Episode ${show.nextEpisode}", timeLeftLabel(show.progress)).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            if (show.behind > 0) {
+                Pill(
+                    behindLabel(show.behind),
+                    Modifier.padding(top = 6.dp),
+                    container = MaterialTheme.colorScheme.primaryContainer,
+                    content = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingCard(up: UpcomingEpisode, lang: TitleLanguage, onClick: () -> Unit) {
+    PosterCard(
+        up.anime,
+        lang,
+        onClick,
+        modifier = Modifier.width(124.dp),
+        subtitle = "Ep ${up.episode} · ${airingLabel(up.airingAtEpochSec)}",
+    )
+}
+
+@Composable
+private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -> Unit) {
+    val time = Instant.ofEpochMilli(event.at).atZone(ZoneId.systemDefault()).toLocalTime()
+        .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(
+            event.anime.coverUrl,
+            Modifier.width(44.dp).height(62.dp).clip(MaterialTheme.shapes.small),
+            event.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(event.anime.title.preferred(lang), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when (event) {
+                is TimelineEvent.Watched -> Text(
+                    "Watched ${episodeRange(event.from, event.to).replaceFirstChar { it.lowercase() }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                is TimelineEvent.Finished -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+                    Text(
+                        "Finished the show",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
+        }
+        Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun EmptyActivity(onDiscover: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Nothing here yet", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Shows you're watching, new episodes and what you've finished show up here.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Button(onClick = onDiscover, modifier = Modifier.padding(top = 20.dp)) { Text("Find something to watch") }
+    }
+}
