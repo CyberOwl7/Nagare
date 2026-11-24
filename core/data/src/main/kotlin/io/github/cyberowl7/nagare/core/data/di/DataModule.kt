@@ -27,6 +27,7 @@ import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
 import io.github.cyberowl7.nagare.core.sources.StreamAggregator
 import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
+import io.github.cyberowl7.nagare.core.sources.TmdbClient
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,9 @@ object DataModule {
 
     @Provides @Singleton
     fun mappingClient(http: OkHttpClient) = AnimeMappingClient(http)
+
+    @Provides @Singleton
+    fun tmdbClient(http: OkHttpClient) = TmdbClient(http)
 
     @Provides @Singleton
     fun streamServer() = LocalStreamServer()

@@ -2,11 +2,15 @@ package io.github.cyberowl7.nagare.core.anilist
 
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeDetails
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.AnimePage
+import io.github.cyberowl7.nagare.core.model.AnimeRelation
 import io.github.cyberowl7.nagare.core.model.AnimeTitle
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.Recommendation
+import io.github.cyberowl7.nagare.core.model.RelationType
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +25,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -55,6 +60,9 @@ enum class Season {
     companion object {
         /** Anime seasons follow the broadcast cours that start in January, April, July and October. */
         fun of(date: LocalDate): Pair<Season, Int> = entries[(date.monthValue - 1) / 3] to date.year
+
+        /** The season after [date]'s, for "coming soon". */
+        fun next(date: LocalDate): Pair<Season, Int> = of(date.plusMonths(3))
     }
 }
 
@@ -96,6 +104,75 @@ class AniListClient(
             "media(type: ANIME, search: \$search, sort: SEARCH_MATCH, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
         vars { put("page", page); put("search", query) },
     )
+
+    suspend fun nextSeason(page: Int = 1): AnimePage {
+        val (season, year) = Season.next(LocalDate.now(ZoneOffset.UTC))
+        return seasonal(season, year, page)
+    }
+
+    /** Highest rated, among shows enough people have seen for the score to mean something. */
+    suspend fun topRated(page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, sort: SCORE_DESC, popularity_greater: 20000, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page) },
+    )
+
+    suspend fun byGenre(genre: String, page: Int = 1): AnimePage = mediaPage(
+        "query (\$page: Int, \$genre: String) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
+            "media(type: ANIME, genre: \$genre, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page); put("genre", genre) },
+    )
+
+    /** AniList's genre names, for browsing. */
+    suspend fun genres(): List<String> {
+        val data = query("query { GenreCollection }", JsonObject(emptyMap()))
+        return (data["GenreCollection"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            .filter { it != "Hentai" }
+    }
+
+    /** Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library. */
+    suspend fun byIds(ids: List<Int>): List<Anime> = ids.distinct().chunked(50).flatMap { chunk ->
+        mediaPage(
+            "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
+                "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
+            vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
+        ).items
+    }
+
+    /** The show page: [anime] plus related anime (seasons, movies, side stories), recommendations and studios. */
+    suspend fun details(id: Int): AnimeDetails {
+        val data = query(
+            "query (\$id: Int) { Media(id: \$id, type: ANIME) { ...media " +
+                "relations { edges { relationType(version: 2) node { type isAdult ...media } } } " +
+                "recommendations(perPage: 15, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } " +
+                "studios(isMain: true) { nodes { name } } } } $MEDIA_FRAGMENT",
+            vars { put("id", id) },
+        )
+        val m = data.obj("Media") ?: throw AniListException("Anime $id not found")
+        val relations = (m.obj("relations")?.get("edges") as? JsonArray).orEmpty().mapNotNull { edge ->
+            val e = edge.jsonObject
+            val node = e.obj("node") ?: return@mapNotNull null
+            if (node.string("type") != "ANIME" || node.bool("isAdult") == true) return@mapNotNull null
+            AnimeRelation(RelationType.parse(e.string("relationType")), parseMedia(node))
+        }
+        val studios = (m.obj("studios")?.get("nodes") as? JsonArray).orEmpty().mapNotNull { it.jsonObject.string("name") }
+        return AnimeDetails(parseMedia(m), relations, parseRecommendations(m), studios)
+    }
+
+    /** Recommendations for each of [ids] (at most 25), keyed by the anime they were recommended for. */
+    suspend fun recommendationsFor(ids: List<Int>): Map<Int, List<Recommendation>> {
+        if (ids.isEmpty()) return emptyMap()
+        val data = query(
+            "query (\$ids: [Int]) { Page(perPage: 25) { media(id_in: \$ids, type: ANIME) { id " +
+                "recommendations(perPage: 10, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } } } } " +
+                MEDIA_FRAGMENT,
+            vars { putJsonArray("ids") { ids.distinct().take(25).forEach { add(JsonPrimitive(it)) } } },
+        )
+        return (data.obj("Page")?.get("media") as? JsonArray).orEmpty().associate { item ->
+            val o = item.jsonObject
+            o.int("id")!! to parseRecommendations(o)
+        }
+    }
 
     suspend fun anime(id: Int): Anime {
         val data = query(
@@ -150,6 +227,14 @@ class AniListClient(
             auth = true,
         )
     }
+
+    private fun parseRecommendations(m: JsonObject): List<Recommendation> =
+        (m.obj("recommendations")?.get("nodes") as? JsonArray).orEmpty().mapNotNull { node ->
+            val n = node.jsonObject
+            val rec = n.obj("mediaRecommendation") ?: return@mapNotNull null
+            if (rec.bool("isAdult") == true) return@mapNotNull null
+            Recommendation(parseMedia(rec), n.int("rating") ?: 0)
+        }
 
     // --- plumbing ---
 

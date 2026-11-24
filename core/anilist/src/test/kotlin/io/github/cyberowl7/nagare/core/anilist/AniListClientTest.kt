@@ -5,6 +5,7 @@ import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.RelationType
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -113,5 +114,42 @@ class AniListClientTest {
         assertThat(t).isEqualTo(AniListAuth.Token("abc.def", 101_000))
         assertThat(AniListAuth.parseRedirect("nagare://anilist-auth#error=access_denied", 0)).isNull()
         assertThat(AniListAuth.parseRedirect("https://evil/#access_token=x", 0)).isNull()
+    }
+
+    private fun mediaWith(id: Int, format: String, extra: String = "") =
+        """{"id":$id,"title":{"romaji":"T$id"},"format":"$format","status":"FINISHED"$extra}"""
+
+    @Test
+    fun `details keep anime relations only and parse recommendations and studios`() = runTest {
+        val body = """{"data":{"Media":${media.dropLast(1)},
+            "relations":{"edges":[
+              {"relationType":"SEQUEL","node":${mediaWith(2, "TV", ""","type":"ANIME","isAdult":false""")}},
+              {"relationType":"ADAPTATION","node":${mediaWith(3, "MANGA", ""","type":"MANGA","isAdult":false""")}},
+              {"relationType":"SIDE_STORY","node":${mediaWith(4, "OVA", ""","type":"ANIME","isAdult":true""")}},
+              {"relationType":"SOMETHING_NEW","node":${mediaWith(5, "MOVIE", ""","type":"ANIME","isAdult":false""")}}]},
+            "recommendations":{"nodes":[
+              {"rating":120,"mediaRecommendation":${mediaWith(6, "TV", ""","isAdult":false""")}},
+              {"rating":80,"mediaRecommendation":null},
+              {"rating":50,"mediaRecommendation":${mediaWith(7, "TV", ""","isAdult":true""")}}]},
+            "studios":{"nodes":[{"name":"Madhouse"}]}}}}"""
+        server.enqueue(MockResponse(body = body))
+        val d = client.details(154587)
+        assertThat(d.anime.id).isEqualTo(154587)
+        assertThat(d.relations.map { it.anime.id to it.type })
+            .containsExactly(2 to RelationType.SEQUEL, 5 to RelationType.OTHER).inOrder()
+        assertThat(d.recommendations.map { it.anime.id to it.rating }).containsExactly(6 to 120)
+        assertThat(d.studios).containsExactly("Madhouse")
+    }
+
+    @Test
+    fun `recommendations for several anime are keyed by anime`() = runTest {
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"media":[
+            {"id":1,"recommendations":{"nodes":[{"rating":9,"mediaRecommendation":${mediaWith(10, "TV")}}]}},
+            {"id":2,"recommendations":{"nodes":[]}}]}}}"""))
+        val recs = client.recommendationsFor(listOf(1, 2, 2))
+        val ids = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["variables"]!!.jsonObject["ids"].toString()
+        assertThat(ids).isEqualTo("[1,2]")
+        assertThat(recs.getValue(1).single().anime.id).isEqualTo(10)
+        assertThat(recs.getValue(2)).isEmpty()
     }
 }

@@ -21,6 +21,10 @@ import javax.inject.Singleton
 /** How ASS/SSA subtitles are drawn; mirrors ass-media's render types the app offers. */
 enum class SubtitleRenderMode { OVERLAY_OPEN_GL, OVERLAY_CANVAS, EFFECTS_OPEN_GL, CUES }
 
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
+
+enum class TabBarPosition { BOTTOM, TOP }
+
 data class AppSettings(
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val stream: StreamPreferences = StreamPreferences(),
@@ -35,6 +39,13 @@ data class AppSettings(
     /** Overrides the AniList client id baked into the build. */
     val aniListClientId: String = "",
     val syncEnabled: Boolean = true,
+    /** Dark is the default: the app is made for watching. */
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    /** Android 12+ wallpaper colours instead of Nagare's own palette. */
+    val dynamicColor: Boolean = false,
+    val tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
+    /** Optional TMDB API key (v3) or read access token (v4) for higher-resolution backdrops. */
+    val tmdbApiKey: String = "",
 )
 
 @Singleton
@@ -57,6 +68,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val wifiOnly = booleanPreferencesKey("wifi_only")
         val aniListClientId = stringPreferencesKey("anilist_client_id")
         val syncEnabled = booleanPreferencesKey("sync_enabled")
+        val themeMode = stringPreferencesKey("theme_mode")
+        val dynamicColor = booleanPreferencesKey("dynamic_color")
+        val tabBarPosition = stringPreferencesKey("tab_bar_position")
+        val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -84,6 +99,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
             syncEnabled = p[K.syncEnabled] ?: d.syncEnabled,
+            themeMode = enumOr(p[K.themeMode], d.themeMode),
+            dynamicColor = p[K.dynamicColor] ?: d.dynamicColor,
+            tabBarPosition = enumOr(p[K.tabBarPosition], d.tabBarPosition),
+            tmdbApiKey = p[K.tmdbApiKey] ?: d.tmdbApiKey,
         )
     }
 
@@ -106,6 +125,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setWifiOnly(v: Boolean) = store.edit { it[K.wifiOnly] = v }
     suspend fun setAniListClientId(v: String) = store.edit { it[K.aniListClientId] = v.trim() }
     suspend fun setSyncEnabled(v: Boolean) = store.edit { it[K.syncEnabled] = v }
+    suspend fun setThemeMode(v: ThemeMode) = store.edit { it[K.themeMode] = v.name }
+    suspend fun setDynamicColor(v: Boolean) = store.edit { it[K.dynamicColor] = v }
+    suspend fun setTabBarPosition(v: TabBarPosition) = store.edit { it[K.tabBarPosition] = v.name }
+    suspend fun setTmdbApiKey(v: String) = store.edit { it[K.tmdbApiKey] = v.trim() }
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default
