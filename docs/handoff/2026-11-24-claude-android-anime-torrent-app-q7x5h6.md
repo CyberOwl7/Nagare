@@ -62,6 +62,15 @@ This branch adds the first version of the whole app.
   `git ls-files --eol | grep i/crlf` (expect nothing).
 - **Desktop libtorrent for tests:** the jars exist for Windows x64, Linux x64 and macOS arm64. The Linux jar's
   `lib/arm` build is 32-bit, so there's none for Linux arm64.
+- **App tests run offline.**
+  - `app/src/test/.../di/OfflineNetworkModule.kt` replaces `NetworkModule`'s OkHttpClient with one that fails
+    every request.
+  - `AppSmokeTest` gives Coil a `FakeImageLoaderEngine`. If Coil decodes real images under Robolectric's native
+    graphics, the test JVM aborts ("Using JNIEnv in the wrong thread" in `ImageDecoder.nCreate`). That shows up as
+    `JniConstants: Class not found: java/nio/FloatBuffer`, SIGABRT.
+  - This only happened on CI runners, which have internet access.
+  - Keep new UI tests offline, with fake images.
+  - For another test-JVM crash, pass `-PnagareTestJvmArgs="-Xcheck:jni ..."`. That's how this one was found.
 - **`URLEncoder.encode(String, Charset)` is API 33.** Use the `"UTF-8"` overload; lint doesn't scan the JVM
   modules.
 

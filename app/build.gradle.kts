@@ -132,6 +132,7 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.hilt.android.testing)
+    testImplementation(libs.coil.test)
     kspTest(libs.hilt.compiler)
 }
 

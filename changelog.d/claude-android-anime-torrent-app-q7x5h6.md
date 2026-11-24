@@ -39,3 +39,5 @@
   that OS. On other platforms it is skipped instead of failing.
 - Windows: the torrent engine could pick the wrong file name from a batch torrent, because libtorrent gives
   Windows paths with backslashes.
+- The app crashed on the Home screen without a connection (or when AniList was down) instead of showing its
+  "couldn't reach AniList" message.
