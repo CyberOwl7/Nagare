@@ -1,9 +1,10 @@
 # Publishes a release: bumps the version, rolls changelog fragments into CHANGELOG.md, commits, tags vX.Y.Z and
 # pushes. The tag triggers .github\workflows\release.yml, which builds signed APKs and creates the GitHub Release.
-# Usage: scripts\release.cmd 0.2.0
+# Double-click "Publish release.cmd" (it asks for the version), or pass it: scripts\release.ps1 0.2.0
 param([string]$Version)
 . "$PSScriptRoot\lib.ps1"
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { Die 'Usage: scripts\release.cmd X.Y.Z' }
+if (-not $Version) { $Version = Read-Host "Version to publish (now $(Get-Version), e.g. 0.2.0)" }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { Die "Not a version number like 0.2.0: $Version" }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Die 'git is required' }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Die 'node is required (for scripts/changelog.js)' }
 if (Invoke-Native git status --porcelain) { Die 'Working tree not clean' }

@@ -59,31 +59,54 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 
 ## Building
 
-You need JDK 17+ (21 recommended). Everything else comes from scripts, and each one checks its prerequisites and
-stops with a clear message if one is missing.
+### Windows: double-click
 
-- **Linux/macOS:** run `scripts/<name>.sh`.
-- **Windows:** double-click `scripts\<name>.cmd` in Explorer, or run it from cmd or PowerShell
-  (`scripts\release.cmd 0.2.0`).
-  - The `.cmd` launcher runs the `.ps1` script of the same name with PowerShell 7 if it's installed, otherwise
-    with the Windows PowerShell that comes with Windows. It bypasses the execution policy for that run only, so
-    nothing needs to be changed in Windows settings.
-  - A double-clicked script keeps its window open at the end. Set `NAGARE_NO_PAUSE=1` to turn that off.
-  - Without a JDK on `PATH` or in `JAVA_HOME`, the scripts use the one that comes with Android Studio.
-  - `setup-sdk` installs the SDK into Android Studio's default location, `%LOCALAPPDATA%\Android\Sdk`, unless
-    `ANDROID_HOME` is set.
+Everything is a double-click on a file in the `scripts` folder. On the first run, the build sets up what's missing
+by itself: a JDK (Temurin 21 through winget, unless a JDK 17+ or Android Studio is already installed) and the
+Android SDK (in `%LOCALAPPDATA%\Android\Sdk`, Android Studio's default). Running these files changes no Windows
+settings.
+
+| Double-click | What it does |
+|---|---|
+| `Build Nagare (debug).cmd` | Builds the debug APKs into `dist\`. Then it installs the app on a phone connected over USB (with USB debugging on) and opens it. Without one, it offers to send the APK over Wi-Fi. The debug app installs as a second Nagare app, next to the release one. |
+| `Build Nagare (release).cmd` | The same with the signed release build, which updates the app from GitHub Releases. Uses the key from `Make new release key.cmd`. |
+| `Send APK to phone.cmd` | Sends the newest built APK to a phone on the same Wi-Fi: open the link it prints in the phone's browser. Needs [Node.js](https://nodejs.org). |
+| `Pick branch and build.cmd` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it. |
+| `Make new release key.cmd` | Creates the release signing key in `%USERPROFILE%\.android\nagare-release.jks`, with a random password saved next to it. It keeps an old key as a backup, copies the key for GitHub to the clipboard, and opens the GitHub secrets page. **Back up the `.jks` file:** without it, installed apps can't be updated. |
+| `Run tests.cmd` | All unit tests |
+| `Run all checks (like CI).cmd` | Tests, Android lint and a debug build, as CI runs them |
+| `Publish release.cmd` | Asks for the version, then publishes the release (see `release` below). Run it on `main`. |
+| `Set up Android SDK.cmd` | Only the SDK setup. The other files do this by themselves when needed. |
+
+Notes:
+- Each `.cmd` runs the `.ps1` script it names with Windows PowerShell, and bypasses the execution policy for that
+  run only.
+- The window stays open at the end so you can read the output. Set `NAGARE_NO_PAUSE=1` to turn that off.
+- The release build reads the key's password from `%USERPROFILE%\.android\nagare-release.password.txt`:
+  - Line 1 is the store password.
+  - Line 2 is the key password, only if it differs.
+  - Without the file, the build asks for the password and offers to save it.
+  - The `NAGARE_*` variables below override the file.
+- If Windows asks about the firewall while sending over Wi-Fi, allow Node.js on private networks.
+
+### Linux and macOS
+
+You need JDK 17+ (21 recommended). Each script checks its prerequisites and stops with a clear message if one is
+missing.
 
 | Script | What it does |
 |---|---|
-| `scripts/setup-sdk` | Installs the Android SDK pieces (command-line tools, platform 37.2, build tools) and writes `local.properties`. Safe to run again. |
-| `scripts/build-debug` | Debug APKs (one per ABI plus universal) → `dist/` |
-| `scripts/build-release` | Signed, minified release APKs → `dist/`. Needs `NAGARE_KEYSTORE`, `NAGARE_KEYSTORE_PASSWORD`, `NAGARE_KEY_ALIAS`, `NAGARE_KEY_PASSWORD`. `ANILIST_CLIENT_ID` is optional. |
-| `scripts/run` | Builds, installs and launches the debug app on the connected device or emulator |
-| `scripts/install-release` | Installs the release APK from `dist/` on the connected device |
-| `scripts/test` | All unit tests (JVM, Robolectric UI smoke test, torrent engine against a local seeder) |
-| `scripts/check` | What CI runs: tests, Android lint, debug build |
-| `scripts/make-keystore` | One-time: creates the release signing key and prints the GitHub secrets to set |
-| `scripts/release X.Y.Z` | Bumps the version, rolls changelog fragments into `CHANGELOG.md`, tags `vX.Y.Z` and pushes. GitHub Actions then builds signed APKs and publishes the release. |
+| `scripts/setup-sdk.sh` | Installs the Android SDK pieces (command-line tools, platform 37.2, build tools) and writes `local.properties`. Safe to run again. |
+| `scripts/build-debug.sh` | Debug APKs (one per ABI plus universal) → `dist/` |
+| `scripts/build-release.sh` | Signed, minified release APKs → `dist/`. Needs `NAGARE_KEYSTORE`, `NAGARE_KEYSTORE_PASSWORD`, `NAGARE_KEY_ALIAS` and `NAGARE_KEY_PASSWORD`. `ANILIST_CLIENT_ID` is optional. |
+| `scripts/run.sh` | Builds, installs and launches the debug app on the connected device or emulator |
+| `scripts/install-release.sh` | Installs the release APK from `dist/` on the connected device |
+| `scripts/send-apk.sh [apk]` | Sends the newest universal APK in `dist/` (or the given one) to a phone over Wi-Fi. Needs Node.js. |
+| `scripts/pick-branch.sh` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it |
+| `scripts/test.sh` | All unit tests (JVM, Robolectric UI smoke test, torrent engine against a local seeder) |
+| `scripts/check.sh` | What CI runs: tests, Android lint, debug build |
+| `scripts/make-keystore.sh` | One-time: creates the release signing key and prints the GitHub secrets to set |
+| `scripts/release.sh X.Y.Z` | Bumps the version, rolls changelog fragments into `CHANGELOG.md`, tags `vX.Y.Z` and pushes. GitHub Actions then builds signed APKs and publishes the release. |
 
 Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.gradle/gradle.properties`
 (`nagare.keystore`, `nagare.keystorePassword`, `nagare.keyAlias`, `nagare.keyPassword`,
@@ -91,7 +114,8 @@ Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.grad
 
 **Deployment:**
 - CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` on every push and pull request, and uploads the debug
-  APKs. A Windows job runs `scripts\setup-sdk.cmd` and `scripts\check.cmd`, so the Windows scripts stay working.
+  APKs. A Windows job runs `Set up Android SDK.cmd` and `Run all checks (like CI).cmd`, so the Windows scripts
+  stay working.
 - Pushing a `v*` tag runs `.github/workflows/release.yml`, which needs these repository secrets:
   - `NAGARE_KEYSTORE_BASE64`
   - `NAGARE_KEYSTORE_PASSWORD`

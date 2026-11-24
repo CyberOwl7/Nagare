@@ -39,13 +39,11 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
-  # Keeps the Windows launchers (scripts\*.cmd -> *.ps1) working. Runs them with Windows PowerShell 5.1, which is
-  # what most Windows machines have and the stricter of the two, plus a quick pass with PowerShell 7.
+  # Keeps the Windows double-click scripts working: runs them the way a double-click does (cmd -> Windows PowerShell
+  # 5.1). CI is set, so they don't pause or ask questions.
   windows-scripts:
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      NAGARE_POWERSHELL: powershell
     defaults:
       run:
         shell: cmd
@@ -56,14 +54,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install Android SDK packages
-        run: scripts\setup-sdk.cmd
-      - name: Tests, lint, debug build
-        run: scripts\check.cmd
-      - name: Launchers under PowerShell 7
-        env:
-          NAGARE_POWERSHELL: pwsh
-        run: scripts\test.cmd --dry-run
+      - name: Set up Android SDK
+        run: call "scripts\Set up Android SDK.cmd"
+      - name: Run all checks (like CI)
+        run: call "scripts\Run all checks (like CI).cmd"
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v4

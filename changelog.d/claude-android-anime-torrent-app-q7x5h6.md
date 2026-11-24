@@ -14,10 +14,15 @@
 
 ### Changed
 
-- Windows: every script has a `.cmd` launcher (`scripts\<name>.cmd`) that you can double-click or run from cmd or
-  PowerShell. It works without changing the execution policy and keeps a double-clicked window open at the end.
-- Windows: the scripts find Android Studio's bundled JDK when no other JDK is set up, and `setup-sdk` reuses an
-  SDK already named in `local.properties`.
+- Windows scripts work like Slimstream's: double-click files with plain names in `scripts\`.
+  - `Build Nagare (debug)` and `Build Nagare (release)` set up a missing JDK and Android SDK, build, and install
+    the app on a USB-connected phone, or offer to send it over Wi-Fi.
+  - The other files: `Send APK to phone`, `Pick branch and build`, `Make new release key`, `Run tests`,
+    `Run all checks (like CI)`, `Publish release`, `Set up Android SDK`.
+  - The release build uses `%USERPROFILE%\.android\nagare-release.jks` and a saved password by default, and checks
+    the key and password before it builds.
+- Linux/macOS: `scripts/send-apk.sh` and `scripts/pick-branch.sh` do the same as the Windows send and branch-picker
+  files.
 - CI also runs the Windows scripts (SDK setup, tests, lint, debug build) on a Windows runner.
 
 ### Fixed
@@ -28,5 +33,7 @@
   - Windows PowerShell 5.1 stopped as soon as Java, Gradle or git printed to stderr.
   - Failed `node`, `git` and `adb` steps didn't stop the script.
   - `release` wrote `gradle.properties` with Windows line endings.
+- `gradlew.bat` showed as modified in every fresh clone (stored with CRLF), which made the branch picker and the
+  release script refuse to run.
 - The torrent engine test now runs on Windows (x64) and macOS (Apple silicon) with libtorrent's native library for
   that OS. On other platforms it is skipped instead of failing.
