@@ -48,6 +48,7 @@ import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PosterRow
 import io.github.cyberowl7.nagare.ui.components.SectionTitle
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -101,10 +102,14 @@ class HomeViewModel @Inject constructor(
         catalog.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val trending = async { catalogRepo.trending() }
-                val season = async { catalogRepo.currentSeason() }
-                val popular = async { catalogRepo.popular() }
-                catalog.value = Catalog(trending.await().items, season.await().items, popular.await().items, loading = false)
+                // coroutineScope: a failed request is rethrown here and caught below. A bare async in launch would
+                // also cancel the launch and crash the app (offline, AniList down).
+                catalog.value = coroutineScope {
+                    val trending = async { catalogRepo.trending() }
+                    val season = async { catalogRepo.currentSeason() }
+                    val popular = async { catalogRepo.popular() }
+                    Catalog(trending.await().items, season.await().items, popular.await().items, loading = false)
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 catalog.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") }

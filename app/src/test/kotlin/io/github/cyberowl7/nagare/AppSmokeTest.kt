@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -10,11 +11,17 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import coil3.ColorImage
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.test.FakeImageLoaderEngine
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -33,7 +40,17 @@ import java.io.File
 class AppSmokeTest {
     @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
 
-    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+    // Before the activity starts: images come from a fake engine, never from Robolectric's native ImageDecoder,
+    // which aborts the JVM when Coil decodes on its background threads ("Using JNIEnv in the wrong thread").
+    @get:Rule(order = 1) val fakeImages = object : ExternalResource() {
+        override fun before() {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val engine = FakeImageLoaderEngine.Builder().default(ColorImage(0xFF2A2A35.toInt())).build()
+            SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(engine) }.build())
+        }
+    }
+
+    @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
 
     // Screens fill in from Room and DataStore in the background, so wait for their text instead of asserting
     // at once: on a cold, busy JVM (CI) the first frame comes before the data.

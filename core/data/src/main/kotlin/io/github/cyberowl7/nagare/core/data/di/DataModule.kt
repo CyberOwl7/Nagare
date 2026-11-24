@@ -32,10 +32,8 @@ import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.inject.Qualifier
 import javax.inject.Singleton
 
@@ -52,13 +50,6 @@ annotation class AccountPrefs
 @Module
 @InstallIn(SingletonComponent::class)
 object DataModule {
-    @Provides @Singleton
-    fun okHttp(@ApplicationContext context: Context): OkHttpClient = OkHttpClient.Builder()
-        .cache(Cache(File(context.cacheDir, "http"), 50L shl 20))
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
-
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): NagareDatabase =
         Room.databaseBuilder(context, NagareDatabase::class.java, "nagare.db").build()
