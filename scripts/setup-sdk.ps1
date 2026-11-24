@@ -1,7 +1,10 @@
-# Installs the Android SDK pieces Nagare needs. Idempotent. Uses $env:ANDROID_HOME or %LOCALAPPDATA%\Android\Sdk.
+# Installs the Android SDK pieces Nagare needs (command-line tools, platform, build tools, platform-tools).
+# Idempotent. Uses ANDROID_HOME, else sdk.dir from local.properties, else %LOCALAPPDATA%\Android\Sdk (Android
+# Studio's default), and writes local.properties.
 . "$PSScriptRoot\lib.ps1"
 Require-Java
-$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+$sdk = Get-SdkDir
+if (-not $sdk) { $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
 $sdkmanager = Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'
 if (-not (Test-Path $sdkmanager)) {
     Write-Host "Downloading Android command-line tools into $sdk ..."
@@ -17,9 +20,15 @@ if (-not (Test-Path $sdkmanager)) {
     Move-Item "$tmp\cmdline-tools" "$sdk\cmdline-tools\latest"
     Remove-Item -Recurse -Force $tmp
 }
-'y`n' * 20 | & $sdkmanager --licenses | Out-Null
-& $sdkmanager 'platform-tools' 'platforms;android-37.2' 'build-tools;37.0.0'
-if (-not ((Test-Path local.properties) -and (Select-String -Path local.properties -Pattern '^sdk.dir=' -Quiet))) {
-    Add-Content local.properties ("sdk.dir=" + ($sdk -replace '\\', '\\\\' -replace ':', '\:'))
+
+# Accept the licenses (one "y" per prompt; already accepted ones don't prompt), then install.
+$ErrorActionPreference = 'Continue'
+1..50 | ForEach-Object { 'y' } | & $sdkmanager --licenses *> $null
+$ErrorActionPreference = 'Stop'
+Invoke-Native $sdkmanager 'platform-tools' 'platforms;android-37.2' 'build-tools;37.0.0'
+
+if (-not (Get-Property local.properties 'sdk.dir')) {
+    $lines = @(if (Test-Path local.properties) { Get-Content local.properties })
+    Write-LfFile local.properties ($lines + "sdk.dir=$(ConvertTo-PropertyValue $sdk)")
 }
 Write-Host "Android SDK ready at $sdk"

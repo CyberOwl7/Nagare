@@ -30,8 +30,9 @@ This branch adds the first version of the whole app.
   - the external-player hand-off
 - R8-minified release behaviour at runtime: the keep rules are in place but untested on a device.
 - AniList OAuth end to end, which needs a registered client ID (redirect `nagare://anilist-auth`).
-- The `.ps1` scripts. They were written to mirror the `.sh` ones, but PowerShell wasn't available here to run
-  them.
+- The Windows scripts (`scripts\*.cmd` → `*.ps1`) haven't been run here: PowerShell isn't available on the
+  build machine. The `windows-scripts` CI job runs `setup-sdk`, `check` and `test` on a Windows runner, so its first
+  run is the real check.
 
 ## Gotchas
 
@@ -44,6 +45,16 @@ This branch adds the first version of the whole app.
 - **`compileSdk` is 37.2** because current AndroidX needs it. `targetSdk` stays at 36.
 - **Unit tests:** AGP strips the `.so` from the libtorrent4j-linux jar on the test classpath. The torrent module
   extracts it itself and passes `-Dlibtorrent4j.jni.path`.
+- **Windows scripts:**
+  - Run them through the `.cmd` launchers. By default Windows blocks `.ps1` files from running, and
+    double-clicking one opens it in Notepad.
+  - In the `.ps1` files, call native programs (gradlew, git, adb, node, keytool, sdkmanager) through
+    `Invoke-Native`. Windows PowerShell 5.1 with `$ErrorActionPreference = 'Stop'` turns a native program's stderr
+    output into a fatal error. A direct `&` call also ignores a failing exit code.
+  - CI forces Windows PowerShell 5.1 with `NAGARE_POWERSHELL=powershell`, because the runners also have
+    PowerShell 7, which the launchers would otherwise prefer.
+- **Desktop libtorrent for tests:** the jars exist for Windows x64, Linux x64 and macOS arm64. The Linux jar's
+  `lib/arm` build is 32-bit, so there's none for Linux arm64.
 - **`URLEncoder.encode(String, Charset)` is API 33.** Use the `"UTF-8"` overload; lint doesn't scan the JVM
   modules.
 

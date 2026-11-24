@@ -59,9 +59,19 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 
 ## Building
 
-You need JDK 17+ (21 recommended). Everything else comes from scripts. Each script has a `.sh` version
-(Linux/macOS) and a `.ps1` version (Windows PowerShell), and each checks its prerequisites and stops with a clear
-message if one is missing.
+You need JDK 17+ (21 recommended). Everything else comes from scripts, and each one checks its prerequisites and
+stops with a clear message if one is missing.
+
+- **Linux/macOS:** run `scripts/<name>.sh`.
+- **Windows:** double-click `scripts\<name>.cmd` in Explorer, or run it from cmd or PowerShell
+  (`scripts\release.cmd 0.2.0`).
+  - The `.cmd` launcher runs the `.ps1` script of the same name with PowerShell 7 if it's installed, otherwise
+    with the Windows PowerShell that comes with Windows. It bypasses the execution policy for that run only, so
+    nothing needs to be changed in Windows settings.
+  - A double-clicked script keeps its window open at the end. Set `NAGARE_NO_PAUSE=1` to turn that off.
+  - Without a JDK on `PATH` or in `JAVA_HOME`, the scripts use the one that comes with Android Studio.
+  - `setup-sdk` installs the SDK into Android Studio's default location, `%LOCALAPPDATA%\Android\Sdk`, unless
+    `ANDROID_HOME` is set.
 
 | Script | What it does |
 |---|---|
@@ -81,7 +91,7 @@ Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.grad
 
 **Deployment:**
 - CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` on every push and pull request, and uploads the debug
-  APKs.
+  APKs. A Windows job runs `scripts\setup-sdk.cmd` and `scripts\check.cmd`, so the Windows scripts stay working.
 - Pushing a `v*` tag runs `.github/workflows/release.yml`, which needs these repository secrets:
   - `NAGARE_KEYSTORE_BASE64`
   - `NAGARE_KEYSTORE_PASSWORD`
