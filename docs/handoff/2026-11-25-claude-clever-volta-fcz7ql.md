@@ -36,9 +36,36 @@ seconds with "The stream stopped delivering data. The torrent may have too few p
   a session-only init script (`gradle -I <script>`) that puts
   `https://maven-central.storage-download.googleapis.com/maven2/` first got around it.
 
-## Seen in passing, not fixed
+## Follow-up: reopen race and error labels (same branch)
 
-- `TorrentEngine.open`'s metadata `catch (e: Exception)` reports *any* failure, including a torrent error alert or a
-  cancellation, as "no reachable peers".
-- `TorrentEngine.close` deletes `saveDir/<hash>` 2 s later on a coroutine. Reopening the same torrent within that
-  window (Retry, or the next episode from the same batch) races the delete and the asynchronous `session.remove`.
+The owner asked to fix both problems found while tracking this down.
+
+- **Reopening a torrent right after closing it** (Retry, the next episode of the same batch):
+  - Before: `close()` removed the torrent with `delete_files`, which is asynchronous, and deleted `saveDir/<hash>`
+    2 s later. A reopen could pick up the handle that was being removed, or have its files deleted under it. The new
+    integration test read corrupted data with the old code.
+  - Now `close()` schedules a `Teardown` that runs after `REOPEN_GRACE_MS` (3 s). `open()` of the same hash either
+    reclaims it (an `AtomicBoolean` decides who wins) and reuses the live handle, or waits for the removal to finish.
+  - `removeTorrent()` waits for libtorrent's `torrent_removed_alert`, or `torrent_deleted_alert` /
+    `torrent_delete_failed_alert` when deleting files, with a 15 s fallback.
+  - `stop()` finishes pending teardowns before it stops the session.
+  - `trimCache`/`clearCache` skip torrents that are still leaving the session.
+- **`close_redundant_connections` is off.** Once the single wanted file was complete, libtorrent dropped seeds as
+  redundant and waited about 60 s before reconnecting, so a reused batch torrent stalled on the next episode.
+- **Metadata errors:**
+  - Only `TimeoutCancellationException` gives "no reachable peers".
+  - Torrent error alerts show their own message.
+  - Cancellation is rethrown and clears the stats; before, it was wrapped in an `IOException` and shown as an error.
+- **Tests:** in `TorrentEngineIntegrationTest`, with a shared `seedBatch()` helper:
+  - reopen right after close, past the grace period;
+  - a closed torrent leaves the session and its folder is deleted;
+  - timeout vs cancellation labels.
+
+  The old engine fails the reopen and cancellation tests.
+
+## More gotchas
+
+- **libtorrent4j `InfoHash.getV1()` on an alert returns garbage:** a reference into freed alert memory. Use
+  `getBest()`, which copies and matches `TorrentHandle.infoHash()`.
+- **Hybrid v1/v2 torrents (not verified):** if one is opened from a v1 `btih`, the engine's "best" hash keys may stop
+  matching the magnet's hash once metadata arrives. Worth a test with a hybrid torrent.

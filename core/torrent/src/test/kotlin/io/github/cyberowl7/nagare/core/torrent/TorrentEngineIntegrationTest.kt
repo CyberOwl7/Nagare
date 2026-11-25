@@ -2,6 +2,8 @@ package io.github.cyberowl7.nagare.core.torrent
 
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assume.assumeTrue
@@ -34,8 +36,10 @@ class TorrentEngineIntegrationTest {
         seeder?.takeIf { it.isRunning }?.stop()
     }
 
-    @Test
-    fun `streams the requested episode from a batch torrent`() = runBlocking {
+    private class Seeded(val info: TorrentInfo, val port: Int, val ep1: File, val ep2: File)
+
+    /** Seeds a two-episode batch from localhost; skips the test where libtorrent's native library can't load. */
+    private fun seedBatch(): Seeded {
         val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
         assumeTrue("libtorrent native library unavailable: ${nativeError?.cause ?: nativeError}", nativeError == null)
 
@@ -49,17 +53,32 @@ class TorrentEngineIntegrationTest {
         val result = TorrentBuilder().path(batch).pieceSize(64 * 1024).generate()
         val info = TorrentInfo.bdecode(result.entry().bencode())
 
-        val seeder = SessionManager(false).also { this@TorrentEngineIntegrationTest.seeder = it }
+        val seeder = SessionManager(false).also { this.seeder = it }
         seeder.start(SessionParams(SettingsPack().listenInterfaces("127.0.0.1:0").apply { setEnableDht(false); setEnableLsd(false) }))
         seeder.download(info, seedRoot)
         val seedHandle = seeder.find(info.infoHash())!!
         val deadline = System.currentTimeMillis() + 20_000
         while (!seedHandle.status().isSeeding && System.currentTimeMillis() < deadline) Thread.sleep(100)
         assertThat(seedHandle.status().isSeeding).isTrue()
-        val port = seeder.swig().listen_port()
+        return Seeded(info, seeder.swig().listen_port(), ep1, ep2)
+    }
 
-        val e = TorrentEngine(tmp.newFolder("cache")).also { engine = it }
-        e.extraPeers = listOf("127.0.0.1:$port")
+    private fun engine(seeded: Seeded? = null, cache: File = tmp.newFolder("cache")): TorrentEngine =
+        TorrentEngine(cache).also { e ->
+            engine = e
+            seeded?.let { e.extraPeers = listOf("127.0.0.1:${it.port}") }
+        }
+
+    private fun readAll(url: String): ByteArray =
+        (URL(url).openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }.inputStream.readBytes()
+
+    @Test
+    fun `streams the requested episode from a batch torrent`() = runBlocking {
+        val seeded = seedBatch()
+        val info = seeded.info
+        val ep1 = seeded.ep1
+        val ep2 = seeded.ep2
+        val e = engine(seeded)
         val stream = e.open(StreamSource.Torrent(info.infoHash().toHex()), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(stream.file.name).isEqualTo(ep2.name)
 
@@ -81,6 +100,64 @@ class TorrentEngineIntegrationTest {
         assertThat(priorities[ep2.name]).isEqualTo(org.libtorrent4j.Priority.DEFAULT)
 
         e.close(stream)
+        assertThat(e.stats.value).isNull()
+    }
+
+    @Test
+    fun `reopening a torrent right after closing it reuses it`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val first = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(readAll(first.url)).isEqualTo(seeded.ep2.readBytes())
+
+        // Like Retry or the next episode of the same batch: close, then open the same torrent at once.
+        e.close(first)
+        val second = e.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(second.file.name).isEqualTo(seeded.ep1.name)
+        // Outlive the grace period: the old stream's removal must not take the new one's files with it.
+        Thread.sleep(4_000)
+        assertThat(second.handle.isValid).isTrue()
+        assertThat(readAll(second.url)).isEqualTo(seeded.ep1.readBytes())
+        assertThat(File(cache, source.infoHash).exists()).isTrue()
+        e.close(second)
+    }
+
+    @Test
+    fun `a closed torrent leaves the session and its files are deleted`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val stream = e.open(StreamSource.Torrent(seeded.info.infoHash().toHex()), 2, "Show", metadataTimeoutMs = 30_000)
+        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        e.close(stream)
+        val deadline = System.currentTimeMillis() + 20_000
+        while ((stream.handle.isValid || File(cache, stream.infoHash).exists()) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        assertThat(stream.handle.isValid).isFalse()
+        assertThat(File(cache, stream.infoHash).exists()).isFalse()
+    }
+
+    @Test
+    fun `metadata timeout says no peers, cancellation stays a cancellation`() = runBlocking {
+        val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
+        assumeTrue("libtorrent native library unavailable", nativeError == null)
+        val e = engine()
+        val nobody = StreamSource.Torrent("0123456789abcdef0123456789abcdef01234567")
+
+        val timeout = runCatching { e.open(nobody, 1, "Nobody", metadataTimeoutMs = 1_000) }.exceptionOrNull()
+        assertThat(timeout).isInstanceOf(java.io.IOException::class.java)
+        assertThat(timeout!!.message).contains("no reachable peers")
+        assertThat(e.stats.value?.error).isEqualTo("Couldn't find peers for this torrent")
+
+        val job = launch(Dispatchers.IO) { e.open(nobody, 1, "Nobody", metadataTimeoutMs = 30_000) }
+        Thread.sleep(500)
+        job.cancel()
+        job.join()
+        assertThat(job.isCancelled).isTrue()
+        // Not turned into a "no peers" error.
         assertThat(e.stats.value).isNull()
     }
 }
