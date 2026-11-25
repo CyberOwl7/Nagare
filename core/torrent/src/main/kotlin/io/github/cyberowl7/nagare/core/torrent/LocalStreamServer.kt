@@ -4,6 +4,7 @@ import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -20,7 +21,7 @@ import java.util.concurrent.Executors
  *
  * URLs carry an unguessable token; only GET and HEAD are supported.
  */
-class LocalStreamServer(private val bindAddress: InetAddress = InetAddress.getLoopbackAddress()) {
+class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
     private val sources = ConcurrentHashMap<String, RangeSource>()
     private val random = SecureRandom()
     private var server: ServerSocket? = null
@@ -65,7 +66,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = InetAddress.getLo
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         sources[token] = source
         val name = URLEncoder.encode(source.fileName, "UTF-8").replace("+", "%20")
-        return "http://${bindAddress.hostAddress}:$port/stream/$token/$name"
+        return "http://${urlHost(bindAddress)}:$port/stream/$token/$name"
     }
 
     fun unregister(url: String) {
@@ -154,6 +155,18 @@ class LocalStreamServer(private val bindAddress: InetAddress = InetAddress.getLo
     }
 
     companion object {
+        /**
+         * 127.0.0.1, not [InetAddress.getLoopbackAddress]: on Android that returns the IPv6 loopback `::1`, and the
+         * player then failed every request (the URL wasn't valid, and cleartext is only allowed for 127.0.0.1).
+         */
+        val IPV4_LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
+
+        /** The address as a URL host: IPv6 literals need brackets (`[::1]`). */
+        internal fun urlHost(address: InetAddress): String {
+            val host = address.hostAddress.substringBefore('%')
+            return if (address is Inet6Address) "[$host]" else host
+        }
+
         /** Parses a single `bytes=` range. Returns null when unsatisfiable or malformed. */
         fun parseRange(header: String, total: Long): LongRange? {
             if (total <= 0) return null

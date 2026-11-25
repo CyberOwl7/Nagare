@@ -2,8 +2,11 @@ package io.github.cyberowl7.nagare.core.torrent
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.net.Inet6Address
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
 
 class LocalStreamServerTest {
@@ -41,6 +44,37 @@ class LocalStreamServerTest {
         assertThat(c.getHeaderField("Accept-Ranges")).isEqualTo("bytes")
         assertThat(c.contentType).isEqualTo("video/x-matroska")
         assertThat(c.inputStream.readBytes()).isEqualTo(data)
+    }
+
+    @Test
+    fun `urls use 127_0_0_1 whatever the platform's default loopback`() {
+        // Android's InetAddress.getLoopbackAddress() is ::1, which the player couldn't use; the network security
+        // config only allows cleartext to 127.0.0.1 and localhost.
+        assertThat(server.register(source)).startsWith("http://127.0.0.1:")
+    }
+
+    @Test
+    fun `ipv6 hosts are bracketed`() {
+        val v6 = InetAddress.getByName("::1") as Inet6Address
+        assertThat(LocalStreamServer.urlHost(v6)).isEqualTo("[0:0:0:0:0:0:0:1]")
+        assertThat(LocalStreamServer.urlHost(LocalStreamServer.IPV4_LOOPBACK)).isEqualTo("127.0.0.1")
+    }
+
+    @Test
+    fun `serves over ipv6 when bound to it`() {
+        val v6 = InetAddress.getByName("::1")
+        val v6Server = LocalStreamServer(v6)
+        try {
+            val url = try {
+                v6Server.register(source)
+            } catch (e: java.io.IOException) {
+                assumeTrue("no IPv6 loopback here: $e", false)
+                return
+            }
+            assertThat(get(url, "bytes=0-9").inputStream.readBytes()).isEqualTo(data.copyOf(10))
+        } finally {
+            v6Server.stop()
+        }
     }
 
     @Test
