@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.util.Rational
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -183,6 +184,8 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // The on-screen message is a guess from the error code; keep the real cause in logcat.
+                Log.w(TAG, "Playback failed: ${error.errorCodeName}", error)
                 vm.onPlayerError(playbackErrorMessage(error))
             }
         })
@@ -336,6 +339,7 @@ class PlayerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_REQUEST = "request"
+        private const val TAG = "NagarePlayer"
 
         fun intent(context: Context, request: PlaybackRequest): Intent =
             Intent(context, PlayerActivity::class.java).putExtra(EXTRA_REQUEST, request.encode())
