@@ -6,6 +6,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
@@ -138,6 +142,15 @@ class AppSmokeTest {
         waitForText("Episode 6 · ", substring = true)
         screenshot("01-activity")
 
+        // The schedule: library shows' next episodes by day, projected weekly.
+        scrollTo("Schedule")
+        compose.onAllNodes(hasText("Schedule")).onFirst().performClick()
+        waitForText("Episode ${FakeApis.AIRED + 1}")
+        waitForText("expected", substring = true)
+        screenshot("07-schedule")
+        compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
+        waitForText("Continue watching")
+
         tab("Discover")
         waitForText("Trending now")
         waitForText("For you")
@@ -146,6 +159,15 @@ class AppSmokeTest {
         tab("Library")
         waitForText("3 new")
         screenshot("03-library")
+        // A side swipe moves to the next list, and its chip follows.
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Planning", substring = true) and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(hasText("Watching", substring = true)).onFirst().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Watching", substring = true) and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
 
         // The show page: hero, seasons from the relation chain, episodes with metadata, recommendations.
         compose.onAllNodes(hasText("Skyward Garden")).onFirst().performClick()
@@ -162,5 +184,9 @@ class AppSmokeTest {
         waitForText("Appearance")
         waitForText("Dark")
         screenshot("06-settings")
+        // Settings is a plain scrolling column, not a lazy list.
+        compose.onAllNodes(hasText("When a good stream is up")).onFirst().performScrollTo()
+        waitForText("Episode cache limit", substring = true)
+        screenshot("08-settings-notifications")
     }
 }

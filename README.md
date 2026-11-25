@@ -14,7 +14,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 
 ## Features
 
-- **A dark-first UI built for watching**, with three tabs (at the bottom, or at the top if you prefer):
+- **A dark-first UI built for watching**, with three tabs (docked at the bottom, floating, or at the top):
   - **Activity:**
     - Shows you're in the middle of always come first, each with how many episodes behind you are and how much
       of a started episode is left.
@@ -27,8 +27,12 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - Genres.
     - Rows leave out what's already in your library.
   - **Library:**
-    - Your list by status, sortable.
+    - Your list by status, sortable; swipe sideways between statuses.
     - Badges for new episodes.
+  - A floating **Continue watching** bar on Discover and Library: one tap plays the next episode.
+  - **Customizable Discover feed** (the tune button): show, hide and reorder rows, pin genre rows, and choose
+    whether shows already in your library appear.
+  - **Size options** (Compact, Standard, Comfy) in Settings → Appearance.
 - **Show pages:**
   - A full-bleed backdrop.
   - Seasons grouped into one show, with movies and OVAs as extras.
@@ -40,17 +44,34 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - Episode titles, synopses and thumbnails come from ani.zip.
   - With your own free TMDB key (Settings → Artwork), show pages also get TMDB's sharper backdrops.
 - **Light and "follow system" themes**, and optional wallpaper colours (Android 12+), in Settings → Appearance.
+- **Region overrides** (Settings → Region): 12- or 24-hour clock and the date format, independent of the language.
+  "Like the phone" follows Android's own 24-hour switch.
+- **Cache limits** (Settings → Storage): presets or any number for kept episodes (or no limit) and for artwork.
+- **New-episode notifications** (Settings → Notifications), for airing shows you're watching or planning:
+  - when an episode airs, from AniList's schedule, and optionally a reminder before it airs;
+  - when a stream for it meets your thresholds (lowest quality, fewest seeders, optionally only preferred release
+    groups); cached debrid and direct links always count;
+  - a bell on each show page (and in the schedule) mutes one show; a **Schedule** screen lists what airs over the
+    next two weeks.
 - **Streams from the sources you choose.** Nagare speaks the Stremio addon protocol, so any addon that serves
   `stream` resources works (Torrentio, Comet, MediaFusion, self-hosted ones…). Paste the addon's manifest URL, or
   open a `stremio://` link. Configured addon URLs work as they are, including debrid setups: cached debrid
   links play directly, without torrenting. Nagare ships with **no** sources built in.
 - **Torrent streaming.** libtorrent downloads only the episode you picked, even from a whole-season batch
   torrent. The pieces around the playback position are downloaded first, so you can start right away and seek
-  anywhere. Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any
+  anywhere.
+  - Tuned to fill fast lines (Gigabit included): up to 400 connections by default (1000 in Settings), fast connect
+    bursts, deep request queues, and a read-ahead window that grows with the download rate (24–192 MB).
+  - Peers are found sooner: every tracker is asked at once, well-known public trackers are added (can be turned
+    off), the DHT routing table is kept between runs, and the session starts when you open a show page. Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any
   other player.
-- **Ranked stream list:** cached and direct links first, then the best quality up to your maximum
+- **Ranked streams, picked for you:** cached and direct links first, then the best quality up to your maximum
   (1080p by default), then the healthiest torrents. You can prefer release groups or dual-audio releases, or
-  avoid HEVC. The stream you used last for an episode is offered again.
+  avoid HEVC.
+  - Tapping an episode starts the best stream at once (the one you used last for it, if still listed). Hold the
+    episode, the play button's sources button, or a Continue watching thumbnail to choose the source yourself.
+  - If a stream loads too slowly for its bitrate, or finds no peers, the player offers the next best one; the
+    sources button in the player switches any time, resuming where you were. Both can be turned off.
 - **Player built for anime:** ExoPlayer with **libass**, which renders ASS/SSA subtitles with their styling,
   positioning and animation, plus an **FFmpeg** audio decoder for AC-3, E-AC-3, DTS and TrueHD. It picks your
   preferred audio and subtitle languages, resumes where you stopped, offers the next episode near the end

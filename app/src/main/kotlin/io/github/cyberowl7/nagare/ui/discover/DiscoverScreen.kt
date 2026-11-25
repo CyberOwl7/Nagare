@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -22,8 +24,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +42,9 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,8 +64,11 @@ import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.Suggestion
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimePage
+import io.github.cyberowl7.nagare.core.model.FeedLayout
+import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.TabHeader
+import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PlaceholderRail
@@ -99,6 +115,8 @@ enum class BrowseKind(val title: String) {
 
 data class DiscoverRows(
     val rows: Map<BrowseKind, List<Anime>> = emptyMap(),
+    /** Rows of the genres the user pinned to the feed. */
+    val genreRows: Map<String, List<Anime>> = emptyMap(),
     val suggestions: List<Suggestion> = emptyList(),
     val genres: List<String> = emptyList(),
     val loading: Boolean = true,
@@ -113,6 +131,7 @@ data class DiscoverState(
     val search: SearchResults = SearchResults(),
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    val feed: FeedLayout = FeedLayout(),
 )
 
 @OptIn(FlowPreview::class)
@@ -121,7 +140,7 @@ class DiscoverViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val discover: DiscoverRepository,
     private val library: LibraryRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
     private val rows = MutableStateFlow(DiscoverRows())
     private val query = MutableStateFlow("")
@@ -132,12 +151,18 @@ class DiscoverViewModel @Inject constructor(
         query,
         search,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
-        settings.settings.map { it.titleLanguage },
-    ) { r, q, s, ids, lang -> DiscoverState(r, q, s, ids, lang) }
+        settings.settings.map { it.titleLanguage to it.discoverFeed },
+    ) { r, q, s, ids, (lang, feed) -> DiscoverState(r, q, s, ids, lang, feed) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
     init {
         refresh()
+        // Pinned genres load when added, without reloading the rest of the feed.
+        viewModelScope.launch {
+            settings.settings.map { s -> s.discoverFeed.rows.mapNotNull { it.genre } }.distinctUntilChanged().collectLatest { genres ->
+                loadGenreRows(genres.filter { it !in rows.value.genreRows })
+            }
+        }
         viewModelScope.launch {
             query.debounce(350).map { it.trim() }.distinctUntilChanged().collectLatest { q ->
                 if (q.length < 2) {
@@ -159,6 +184,22 @@ class DiscoverViewModel @Inject constructor(
         query.value = q
     }
 
+    fun editFeed(change: (FeedLayout) -> FeedLayout) {
+        viewModelScope.launch { settings.setDiscoverFeed(change(settings.current().discoverFeed)) }
+    }
+
+    fun resetFeed() {
+        viewModelScope.launch { settings.resetDiscoverFeed() }
+    }
+
+    private suspend fun loadGenreRows(genres: List<String>) {
+        if (genres.isEmpty()) return
+        val loaded = coroutineScope {
+            genres.map { g -> async { g to runCatching { catalog.byGenre(g, 1).items }.getOrDefault(emptyList()) } }.map { it.await() }
+        }
+        rows.update { it.copy(genreRows = it.genreRows + loaded.filter { (_, list) -> list.isNotEmpty() }) }
+    }
+
     fun refresh() {
         rows.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -168,15 +209,16 @@ class DiscoverViewModel @Inject constructor(
                     val kinds = BrowseKind.entries.filter { it != BrowseKind.GENRE }
                         .associateWith { kind -> async { kind.load(catalog, 1, null).items } }
                     val genres = async { runCatching { catalog.genres() }.getOrDefault(emptyList()) }
-                    DiscoverRows(kinds.mapValues { it.value.await() }, emptyList(), genres.await(), loading = false)
+                    DiscoverRows(kinds.mapValues { it.value.await() }, emptyMap(), emptyList(), genres.await(), loading = false)
                 }
                 rows.value = loaded
+                loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre })
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") }
             }
             // Suggestions come second: they need the library and are a separate, optional request.
-            try {
+            if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) try {
                 val items = library.library.first()
                 rows.update { it.copy(suggestions = discover.suggestions(items)) }
             } catch (e: Exception) {
@@ -194,61 +236,152 @@ fun DiscoverScreen(
     vm: DiscoverViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed) { editing = false }
     Column(Modifier.fillMaxSize()) {
-        TabHeader("Discover", onOpenSettings)
+        TabHeader("Discover", onOpenSettings) {
+            IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Tune, contentDescription = "Customize feed") }
+        }
         SearchField(state.query, vm::setQuery)
         if (state.query.isNotBlank()) {
             SearchResultsGrid(state, onOpen)
             return@Column
         }
         val r = state.rows
-        // "Not yet in the library": rows leave out what's already there.
-        fun fresh(list: List<Anime>?) = list.orEmpty().filter { it.id !in state.inLibrary }
+        val feed = state.feed
+        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them).
+        fun fresh(list: List<Anime>?) = list.orEmpty().filter { !feed.hideInLibrary || it.id !in state.inLibrary }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (r.error != null && r.rows.isEmpty()) {
                 item { MessageBox(r.error, Modifier.padding(top = 48.dp), "Retry", vm::refresh) }
             }
-            // The hero and "For you" load after the rows below them. Their slots always exist, so the list stays
-            // anchored at the top instead of keeping the first row in view and hiding them above it.
-            val hero = fresh(r.rows[BrowseKind.TRENDING]).filter { it.bannerUrl != null }.take(6)
-            item(key = "hero") {
-                when {
-                    hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen)
-                    // Same size as the hero, so the list anchors on this slot from the first frame.
-                    r.loading -> Box(
-                        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().aspectRatio(16f / 10f)
-                            .clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer),
-                    )
+            for (row in feed.visibleRows) {
+                val genre = row.genre
+                if (genre != null) {
+                    val list = fresh(r.genreRows[genre])
+                    if (list.isNotEmpty()) {
+                        item(key = "hg$genre") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
+                        item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine) }
+                    } else if (r.loading || genre !in r.genreRows) {
+                        item(key = "hg$genre") { SectionHeader(genre) }
+                        item(key = "pg$genre") { PlaceholderRail() }
+                    }
+                    continue
                 }
-            }
-            item(key = "for-you") {
-                if (r.suggestions.isNotEmpty()) {
-                    Column {
-                        SectionHeader("For you", subtitle = "Based on what you've watched")
-                        PosterRail(r.suggestions.map { it.anime }, state.titleLanguage, { onOpen(it.id) }) { anime ->
-                            r.suggestions.firstOrNull { it.anime.id == anime.id }?.let { "Like ${it.because.title.preferred(state.titleLanguage)}" }
+                when (val section = row.section!!) {
+                    // The hero and "For you" load after the rows below them. Their slots always exist, so the list
+                    // stays anchored at the top instead of keeping the first row in view and hiding them above it.
+                    FeedSection.HERO -> {
+                        val hero = fresh(r.rows[BrowseKind.TRENDING]).filter { it.bannerUrl != null }.take(6)
+                        item(key = "hero") {
+                            when {
+                                hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen)
+                                // Same size as the hero, so the list anchors on this slot from the first frame.
+                                r.loading -> Box(
+                                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().aspectRatio(16f / 10f)
+                                        .clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer),
+                                )
+                            }
+                        }
+                    }
+                    FeedSection.FOR_YOU -> item(key = "for-you") {
+                        if (r.suggestions.isNotEmpty()) {
+                            Column {
+                                SectionHeader("For you", subtitle = "Based on what you've watched")
+                                PosterRail(r.suggestions.map { it.anime }, state.titleLanguage, { onOpen(it.id) }) { anime ->
+                                    r.suggestions.firstOrNull { it.anime.id == anime.id }?.let { "Like ${it.because.title.preferred(state.titleLanguage)}" }
+                                }
+                            }
+                        }
+                    }
+                    FeedSection.GENRES -> if (r.genres.isNotEmpty()) {
+                        item(key = "genres-h") { SectionHeader("Genres") }
+                        item(key = "genres") {
+                            FlowRow(
+                                Modifier.padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                r.genres.forEach { g -> AssistChip(onClick = { onBrowse(BrowseKind.GENRE, g) }, label = { Text(g) }) }
+                            }
+                        }
+                    }
+                    else -> {
+                        val kind = section.browseKind
+                        val list = fresh(r.rows[kind])
+                        if (r.loading && list.isEmpty()) {
+                            item(key = "h$kind") { SectionHeader(kind.title) }
+                            item(key = "p$kind") { PlaceholderRail() }
+                        } else if (list.isNotEmpty()) {
+                            item(key = "h$kind") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
+                            item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine) }
                         }
                     }
                 }
             }
-            for (kind in listOf(BrowseKind.TRENDING, BrowseKind.SEASON, BrowseKind.NEXT_SEASON, BrowseKind.TOP_RATED, BrowseKind.POPULAR)) {
-                val list = fresh(r.rows[kind])
-                if (r.loading && list.isEmpty()) {
-                    item(key = "h$kind") { SectionHeader(kind.title) }
-                    item(key = "p$kind") { PlaceholderRail() }
-                } else if (list.isNotEmpty()) {
-                    item(key = "h$kind") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
-                    item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine) }
+        }
+    }
+}
+
+private val FeedSection.browseKind: BrowseKind
+    get() = when (this) {
+        FeedSection.SEASON -> BrowseKind.SEASON
+        FeedSection.NEXT_SEASON -> BrowseKind.NEXT_SEASON
+        FeedSection.TOP_RATED -> BrowseKind.TOP_RATED
+        FeedSection.POPULAR -> BrowseKind.POPULAR
+        else -> BrowseKind.TRENDING
+    }
+
+/** Show, hide and reorder the feed's rows, and pin genre rows. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FeedEditor(
+    feed: FeedLayout,
+    genres: List<String>,
+    onChange: ((FeedLayout) -> FeedLayout) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Customize Discover", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onReset) { Text("Reset") }
                 }
             }
-            if (r.genres.isNotEmpty()) {
-                item { SectionHeader("Genres") }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().clickable { onChange { it.copy(hideInLibrary = !it.hideInLibrary) } }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Hide shows already in my library", modifier = Modifier.weight(1f))
+                    Switch(checked = feed.hideInLibrary, onCheckedChange = { v -> onChange { it.copy(hideInLibrary = v) } })
+                }
+            }
+            item { SectionHeader("Rows", subtitle = "Tick to show; arrows to reorder") }
+            itemsIndexed(feed.rows, key = { _, row -> row.key }) { i, row ->
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = row.visible, onCheckedChange = { onChange { it.toggle(row.key) } })
+                    Text(
+                        row.title + if (row.genre != null) " (genre)" else "",
+                        modifier = Modifier.weight(1f),
+                        color = if (row.visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconButton(onClick = { onChange { it.move(row.key, -1) } }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
+                    IconButton(onClick = { onChange { it.move(row.key, 1) } }, enabled = i < feed.rows.lastIndex) {
+                        Icon(Icons.Filled.KeyboardArrowDown, "Move down")
+                    }
+                    if (row.genre != null) {
+                        IconButton(onClick = { onChange { it.removeGenre(row.genre!!) } }) { Icon(Icons.Filled.Close, "Remove") }
+                    }
+                }
+            }
+            val unpinned = genres.filter { g -> feed.rows.none { it.genre == g } }
+            if (unpinned.isNotEmpty()) {
+                item { SectionHeader("Add a genre row") }
                 item {
-                    FlowRow(
-                        Modifier.padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        r.genres.forEach { g -> AssistChip(onClick = { onBrowse(BrowseKind.GENRE, g) }, label = { Text(g) }) }
+                    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        unpinned.forEach { g -> AssistChip(onClick = { onChange { it.addGenre(g) } }, label = { Text("+ $g") }) }
                     }
                 }
             }
@@ -293,7 +426,7 @@ private fun SearchResultsGrid(state: DiscoverState, onOpen: (Int) -> Unit) {
         s.error != null -> MessageBox(s.error)
         state.query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${state.query.trim()}\"")
         else -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(112.dp),
+            columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
             contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

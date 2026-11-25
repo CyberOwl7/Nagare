@@ -4,4 +4,7 @@
     <string name="streaming_channel">Streaming</string>
     <string name="streaming_notification">Streaming %1$s</string>
     <string name="stop">Stop</string>
+    <string name="play">Play</string>
+    <string name="releases_channel">New episodes</string>
+    <string name="releases_channel_description">When an episode of a show in your library airs, is about to, or has a good stream</string>
 </resources>

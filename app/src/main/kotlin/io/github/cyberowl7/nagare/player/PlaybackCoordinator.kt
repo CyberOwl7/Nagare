@@ -58,6 +58,13 @@ class PlaybackCoordinator @Inject constructor(
 
     suspend fun release() = mutex.withLock { releaseLocked() }
 
+    /** Starts the torrent session early (on a show page), so DHT already knows peers when playback starts. */
+    suspend fun warmUp() {
+        val s = settings.current()
+        if (s.wifiOnly && isMetered()) return
+        engine.warmUp(s.torrent)
+    }
+
     private fun releaseLocked() {
         current?.let { engine.close(it) }
         if (current != null) StreamingService.stop(context)

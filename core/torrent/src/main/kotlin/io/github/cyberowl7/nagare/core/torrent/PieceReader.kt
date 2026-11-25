@@ -13,9 +13,9 @@ interface PieceAccess {
 
     /**
      * Asks the engine to fetch [pieces] urgently, earliest first. [seek] is true when the read position jumped,
-     * so stale deadlines can be dropped.
+     * so stale deadlines can be dropped. Deadlines are counted from [urgentFrom], the piece being read now.
      */
-    fun prioritize(pieces: IntRange, seek: Boolean)
+    fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int = pieces.first)
 }
 
 /**
@@ -31,8 +31,8 @@ class PieceReader(
     private val numPieces: Int,
     private val access: PieceAccess,
     override val fileName: String = file.name,
-    /** How far ahead of the read position to request pieces. */
-    private val readAheadBytes: Long = 24L shl 20,
+    /** How far ahead of the read position to request pieces; asked again as the read position moves. */
+    private val readAhead: () -> Long = { Swarm.MIN_READ_AHEAD_BYTES },
     private val readTimeoutMs: Long = 120_000,
 ) : RangeSource {
     override val mimeType: String = RangeSource.mimeTypeFor(fileName)
@@ -45,6 +45,10 @@ class PieceReader(
 
     @Volatile
     private var lastPiece = -1
+
+    /** Last piece already requested with a deadline; the window is topped up past it as playback advances. */
+    @Volatile
+    private var requestedUpTo = -1
 
     private var raf: RandomAccessFile? = null
 
@@ -80,9 +84,13 @@ class PieceReader(
         lastPiece = piece
         if (previous == piece) return
         val seek = previous == -1 || piece < previous || piece > previous + 1
-        val windowPieces = maxOf(4L, readAheadBytes / pieceLength).toInt()
+        val windowPieces = maxOf(4L, readAhead() / pieceLength).toInt()
         val end = minOf(lastPieceOfFile, piece + windowPieces)
-        access.prioritize(piece..end, seek)
+        // Moving forward one piece only needs the pieces that entered the window (and refreshed deadlines for the
+        // next few), not the whole window again: a 192 MB window is hundreds of pieces.
+        val from = if (seek || requestedUpTo < piece) piece else minOf(piece + 3, requestedUpTo + 1)
+        if (from <= end) access.prioritize(from..end, seek, urgentFrom = piece)
+        requestedUpTo = if (seek) end else maxOf(end, requestedUpTo)
     }
 
     private fun awaitPiece(piece: Int) {

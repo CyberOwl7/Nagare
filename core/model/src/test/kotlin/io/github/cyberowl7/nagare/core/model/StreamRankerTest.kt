@@ -45,4 +45,19 @@ class StreamRankerTest {
         val dual = torrent("3", Quality.P1080, 1, tags = setOf(StreamTag.DUAL_AUDIO))
         assertThat(StreamRanker.rank(listOf(avc, dual), StreamPreferences(preferDualAudio = true)).first()).isEqualTo(dual)
     }
+
+    @Test
+    fun `auto pick prefers the last used stream, then the best live one`() {
+        fun t(hash: String, seeders: Int) = Stream("a", "A", StreamSource.Torrent(hash), "", "", quality = Quality.P1080, seeders = seeders)
+        val dead = t("dead", 0)
+        val good = t("good", 50)
+        val ok = t("ok", 5)
+        val ranked = listOf(dead, good, ok)
+        assertThat(StreamRanker.pickBest(ranked)).isEqualTo(good)
+        assertThat(StreamRanker.pickBest(ranked, lastKey = ok.key)).isEqualTo(ok)
+        assertThat(StreamRanker.pickBest(ranked, lastKey = "gone")).isEqualTo(good)
+        assertThat(StreamRanker.pickBest(ranked, exclude = setOf(good.key))).isEqualTo(ok)
+        assertThat(StreamRanker.pickBest(listOf(dead))).isEqualTo(dead)
+        assertThat(StreamRanker.pickBest(emptyList())).isNull()
+    }
 }

@@ -15,16 +15,16 @@ class PieceReaderTest {
         val have = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val requests = CopyOnWriteArrayList<Pair<IntRange, Boolean>>()
         override fun havePiece(piece: Int) = piece in have
-        override fun prioritize(pieces: IntRange, seek: Boolean) { requests += pieces to seek }
+        override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) { requests += pieces to seek }
     }
 
     // A 3-file torrent with 100-byte pieces; our file starts at offset 250 and is 1000 bytes long.
-    private fun reader(access: FakeAccess, timeoutMs: Long = 2_000): Pair<PieceReader, ByteArray> {
+    private fun reader(access: FakeAccess, timeoutMs: Long = 2_000, readAhead: () -> Long = { 300 }): Pair<PieceReader, ByteArray> {
         val bytes = ByteArray(1000) { it.toByte() }
         val f = tmp.newFile("ep.mkv").apply { writeBytes(bytes) }
         return PieceReader(
             f, fileOffset = 250, length = 1000, pieceLength = 100, numPieces = 20, access = access,
-            readAheadBytes = 300, readTimeoutMs = timeoutMs,
+            readAhead = readAhead, readTimeoutMs = timeoutMs,
         ) to bytes
     }
 
@@ -79,6 +79,19 @@ class PieceReaderTest {
         val (r, _) = reader(FakeAccess(), timeoutMs = 10_000)
         thread { Thread.sleep(200); r.close() }
         r.read(0, ByteArray(10), 0, 10)
+    }
+
+    @Test
+    fun `moving forward only requests pieces that entered the window, and the window follows the rate`() {
+        val access = FakeAccess().apply { addAll(2..12) }
+        var ahead = 300L
+        val (r, _) = reader(access, readAhead = { ahead })
+        val buf = ByteArray(100)
+        r.read(0, buf, 0, 100) // piece 2: window 2..6
+        r.read(50, buf, 0, 100) // piece 3: window 3..7, only 6..7 asked again
+        ahead = 700 // the swarm got faster
+        r.read(150, buf, 0, 100) // piece 4: window 4..11
+        assertThat(access.requests.map { it.first }).containsExactly(2..6, 6..7, 7..11).inOrder()
     }
 
     private fun FakeAccess.addAll(range: IntRange) = range.forEach { have += it }

@@ -30,6 +30,17 @@ object StreamRanker {
                     .thenBy { it.sizeBytes ?: Long.MAX_VALUE },
             )
 
+    /**
+     * The stream to start without asking: the one used last time for this episode when it's still listed, else the
+     * best-ranked one that isn't a dead torrent. [ranked] must already be in [rank] order.
+     */
+    fun pickBest(ranked: List<Stream>, lastKey: String? = null, exclude: Set<String> = emptySet()): Stream? {
+        val candidates = ranked.filter { it.key !in exclude }
+        return candidates.firstOrNull { lastKey != null && it.key == lastKey }
+            ?: candidates.firstOrNull { !it.isDead() }
+            ?: candidates.firstOrNull()
+    }
+
     private fun Stream.isInstant() = source is StreamSource.Http || StreamTag.CACHED in tags
 
     private fun Stream.isDead() = source is StreamSource.Torrent && seeders == 0

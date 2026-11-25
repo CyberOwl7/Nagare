@@ -197,7 +197,7 @@ fun PosterRail(
     items: List<Anime>,
     titleLanguage: TitleLanguage,
     onClick: (Anime) -> Unit,
-    width: Dp = 124.dp,
+    width: Dp = LocalUiDims.current.posterWidth,
     subtitle: (Anime) -> String? = { null },
 ) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -209,7 +209,7 @@ fun PosterRail(
 
 /** Pulsing placeholder blocks shown while a row loads. */
 @Composable
-fun PlaceholderRail(width: Dp = 124.dp, count: Int = 4, aspect: Float = 2f / 3f) {
+fun PlaceholderRail(width: Dp = LocalUiDims.current.posterWidth, count: Int = 4, aspect: Float = 2f / 3f) {
     val alpha by rememberInfiniteTransition(label = "placeholder").animateFloat(
         initialValue = 0.4f,
         targetValue = 0.9f,
