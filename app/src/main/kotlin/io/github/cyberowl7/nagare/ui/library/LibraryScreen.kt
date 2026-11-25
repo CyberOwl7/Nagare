@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
@@ -27,7 +30,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,11 +57,13 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.TabHeader
+import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class LibraryState(
@@ -123,75 +130,90 @@ fun LibraryScreen(onOpen: (Int) -> Unit, onDiscover: () -> Unit, onOpenSettings:
                 IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.CloudOff, contentDescription = "Not syncing: log in to AniList in Settings") }
             }
         }
+        // Swipe sideways between statuses; the chips follow, and tapping a chip scrolls the pager.
+        val pager = rememberPagerState(initialPage = tab) { statusTabs.size }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(pager.currentPage) { tab = pager.currentPage }
+        val chips = rememberLazyListState()
+        LaunchedEffect(pager.currentPage) { chips.animateScrollToItem(pager.currentPage) }
         LazyRow(
+            state = chips,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(statusTabs) { i, (status, label) ->
                 val count = state.items.count { it.entry.status == status }
                 FilterChip(
-                    selected = tab == i,
-                    onClick = { tab = i },
+                    selected = pager.currentPage == i,
+                    onClick = { scope.launch { pager.animateScrollToPage(i) } },
                     label = { Text(if (count > 0) "$label  $count" else label) },
                 )
             }
         }
-        val status = statusTabs[tab].first
-        val items = state.items.filter { it.entry.status == status && it.anime != null }.let { list ->
-            when (sort) {
-                LibrarySort.UPDATED -> list.sortedByDescending { it.entry.updatedAt }
-                LibrarySort.TITLE -> list.sortedBy { it.anime!!.title.preferred(state.titleLanguage).lowercase() }
-                LibrarySort.SCORE -> list.sortedByDescending { it.entry.score ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
-                LibrarySort.AIRING -> list.sortedBy { it.anime!!.nextAiringAtEpochSec ?: Long.MAX_VALUE }
-            }
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { statusTabs[it].first.name }) { page ->
+            StatusPage(state, page, sort, onOpen, onDiscover)
         }
-        if (items.isEmpty()) {
-            Column(
-                Modifier.fillMaxSize().padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    if (state.items.isEmpty()) "Your library is empty" else "Nothing ${statusTabs[tab].second.lowercase()} yet",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    if (state.account == null && state.items.isEmpty()) {
-                        "Shows you watch or add land here. Or log in to AniList in Settings to bring your list over."
-                    } else {
-                        "Shows you add from Discover land here."
+    }
+}
+
+@Composable
+private fun StatusPage(state: LibraryState, page: Int, sort: LibrarySort, onOpen: (Int) -> Unit, onDiscover: () -> Unit) {
+    val status = statusTabs[page].first
+    val items = state.items.filter { it.entry.status == status && it.anime != null }.let { list ->
+        when (sort) {
+            LibrarySort.UPDATED -> list.sortedByDescending { it.entry.updatedAt }
+            LibrarySort.TITLE -> list.sortedBy { it.anime!!.title.preferred(state.titleLanguage).lowercase() }
+            LibrarySort.SCORE -> list.sortedByDescending { it.entry.score ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
+            LibrarySort.AIRING -> list.sortedBy { it.anime!!.nextAiringAtEpochSec ?: Long.MAX_VALUE }
+        }
+    }
+    if (items.isEmpty()) {
+        Column(
+            Modifier.fillMaxSize().padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${statusTabs[page].second.lowercase()} yet",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                if (state.account == null && state.items.isEmpty()) {
+                    "Shows you watch or add land here. Or log in to AniList in Settings to bring your list over."
+                } else {
+                    "Shows you add from Discover land here. Swipe sideways for the other lists."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
+        }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(items, key = { it.entry.anilistId }) { item ->
+                val anime = item.anime!!
+                val watched = item.entry.progress
+                val behind = ((anime.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
+                val total = anime.episodes
+                PosterCard(
+                    anime,
+                    state.titleLanguage,
+                    onClick = { onOpen(anime.id) },
+                    subtitle = when {
+                        total != null -> "$watched / $total episodes"
+                        else -> "$watched watched"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 6.dp),
+                    badge = if (behind > 0 && status != ListStatus.COMPLETED) "$behind new" else null,
+                    progress = total?.takeIf { it > 0 }?.let { watched.toFloat() / it },
                 )
-                Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(112.dp),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(items, key = { it.entry.anilistId }) { item ->
-                    val anime = item.anime!!
-                    val watched = item.entry.progress
-                    val behind = ((anime.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
-                    val total = anime.episodes
-                    PosterCard(
-                        anime,
-                        state.titleLanguage,
-                        onClick = { onOpen(anime.id) },
-                        subtitle = when {
-                            total != null -> "$watched / $total episodes"
-                            else -> "$watched watched"
-                        },
-                        badge = if (behind > 0 && status != ListStatus.COMPLETED) "$behind new" else null,
-                        progress = total?.takeIf { it > 0 }?.let { watched.toFloat() / it },
-                    )
-                }
             }
         }
     }

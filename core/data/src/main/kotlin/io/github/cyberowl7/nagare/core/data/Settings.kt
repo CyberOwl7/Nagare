@@ -7,8 +7,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import io.github.cyberowl7.nagare.core.model.FeedLayout
+import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Quality
+import io.github.cyberowl7.nagare.core.model.ReleaseAlertSettings
 import io.github.cyberowl7.nagare.core.model.StreamPreferences
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.torrent.TorrentSettings
@@ -23,7 +27,17 @@ enum class SubtitleRenderMode { OVERLAY_OPEN_GL, OVERLAY_CANVAS, EFFECTS_OPEN_GL
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
-enum class TabBarPosition { BOTTOM, TOP }
+/** Where the Activity / Discover / Library tabs sit: docked at the bottom, floating above content, or at the top. */
+enum class TabBarPosition { BOTTOM, FLOATING, TOP }
+
+/** 12- or 24-hour times; SYSTEM follows the phone's own setting (not just the language's habit). */
+enum class ClockFormat { SYSTEM, H12, H24 }
+
+/** How dates are written. */
+enum class DateStyle { SYSTEM, ISO, DAY_MONTH_YEAR, MONTH_DAY_YEAR }
+
+/** How big and dense the interface is. */
+enum class UiSize(val scale: Float) { COMPACT(0.88f), STANDARD(1f), COMFY(1.12f) }
 
 data class AppSettings(
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
@@ -46,7 +60,26 @@ data class AppSettings(
     val tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
     /** Optional TMDB API key (v3) or read access token (v4) for higher-resolution backdrops. */
     val tmdbApiKey: String = "",
+    /** Start the best stream right away when an episode is tapped; a long press still shows the list. */
+    val autoPickStream: Boolean = true,
+    /** Offer other sources in the player when a stream loads too slowly. */
+    val slowStreamPrompt: Boolean = true,
+    val clockFormat: ClockFormat = ClockFormat.SYSTEM,
+    val dateStyle: DateStyle = DateStyle.SYSTEM,
+    val uiSize: UiSize = UiSize.STANDARD,
+    /** A floating "continue watching" bar above Discover and Library. */
+    val floatingContinue: Boolean = true,
+    val discoverFeed: FeedLayout = FeedLayout(),
+    /** Disk cache for artwork, in MiB; applies after a restart. */
+    val imageCacheMb: Int = 512,
+    val alerts: ReleaseAlertSettings = ReleaseAlertSettings(),
 )
+
+/** Presets offered for the torrent cache, in MiB; 0 = no limit. */
+val TORRENT_CACHE_PRESETS_MB = listOf(1024, 2048, 4096, 8192, 16384, 32768, 65536, 0)
+
+/** Presets offered for the artwork cache, in MiB. */
+val IMAGE_CACHE_PRESETS_MB = listOf(128, 256, 512, 1024, 2048)
 
 @Singleton
 class SettingsRepository @Inject constructor(private val store: DataStore<Preferences>) {
@@ -72,6 +105,25 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val dynamicColor = booleanPreferencesKey("dynamic_color")
         val tabBarPosition = stringPreferencesKey("tab_bar_position")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
+        val publicTrackers = booleanPreferencesKey("public_trackers")
+        val autoPickStream = booleanPreferencesKey("auto_pick_stream")
+        val slowStreamPrompt = booleanPreferencesKey("slow_stream_prompt")
+        val clockFormat = stringPreferencesKey("clock_format")
+        val dateStyle = stringPreferencesKey("date_style")
+        val uiSize = stringPreferencesKey("ui_size")
+        val floatingContinue = booleanPreferencesKey("floating_continue")
+        val discoverFeed = stringPreferencesKey("discover_feed")
+        val discoverHideInLibrary = booleanPreferencesKey("discover_hide_in_library")
+        val imageCacheMb = intPreferencesKey("image_cache_mb")
+        val alertOnAir = booleanPreferencesKey("alert_on_air")
+        val alertRemindBefore = intPreferencesKey("alert_remind_before_min")
+        val alertStreamable = booleanPreferencesKey("alert_streamable")
+        val alertMinQuality = stringPreferencesKey("alert_min_quality")
+        val alertMinSeeders = intPreferencesKey("alert_min_seeders")
+        val alertGroupsOnly = booleanPreferencesKey("alert_groups_only")
+        val alertStatuses = stringPreferencesKey("alert_statuses")
+        val alertInterval = intPreferencesKey("alert_interval_min")
+        val mutedAlerts = stringSetPreferencesKey("muted_alerts")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -94,7 +146,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 maxConnections = p[K.maxConnections] ?: d.torrent.maxConnections,
                 uploadLimitKiBps = p[K.uploadLimit] ?: d.torrent.uploadLimitKiBps,
                 keepFiles = p[K.keepFiles] ?: d.torrent.keepFiles,
-                cacheLimitBytes = (p[K.cacheLimitMb]?.toLong()?.shl(20)) ?: d.torrent.cacheLimitBytes,
+                cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
+                publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
             ),
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
@@ -103,8 +156,29 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             dynamicColor = p[K.dynamicColor] ?: d.dynamicColor,
             tabBarPosition = enumOr(p[K.tabBarPosition], d.tabBarPosition),
             tmdbApiKey = p[K.tmdbApiKey] ?: d.tmdbApiKey,
+            autoPickStream = p[K.autoPickStream] ?: d.autoPickStream,
+            slowStreamPrompt = p[K.slowStreamPrompt] ?: d.slowStreamPrompt,
+            clockFormat = enumOr(p[K.clockFormat], d.clockFormat),
+            dateStyle = enumOr(p[K.dateStyle], d.dateStyle),
+            uiSize = enumOr(p[K.uiSize], d.uiSize),
+            floatingContinue = p[K.floatingContinue] ?: d.floatingContinue,
+            discoverFeed = FeedLayout.parse(p[K.discoverFeed], p[K.discoverHideInLibrary] ?: d.discoverFeed.hideInLibrary),
+            imageCacheMb = p[K.imageCacheMb] ?: d.imageCacheMb,
+            alerts = ReleaseAlertSettings(
+                onAir = p[K.alertOnAir] ?: d.alerts.onAir,
+                remindBeforeMinutes = p[K.alertRemindBefore] ?: d.alerts.remindBeforeMinutes,
+                whenStreamable = p[K.alertStreamable] ?: d.alerts.whenStreamable,
+                minQuality = enumOr(p[K.alertMinQuality], d.alerts.minQuality),
+                minSeeders = p[K.alertMinSeeders] ?: d.alerts.minSeeders,
+                preferredGroupsOnly = p[K.alertGroupsOnly] ?: d.alerts.preferredGroupsOnly,
+                statuses = p[K.alertStatuses]?.split(',')?.mapNotNull { ListStatus.parse(it) }?.toSet() ?: d.alerts.statuses,
+                checkIntervalMinutes = p[K.alertInterval] ?: d.alerts.checkIntervalMinutes,
+            ),
         )
     }
+
+    /** Shows whose release notifications the user turned off on their page. */
+    val mutedAlerts: Flow<Set<Int>> = store.data.map { p -> p[K.mutedAlerts].orEmpty().mapNotNull { it.toIntOrNull() }.toSet() }
 
     suspend fun current(): AppSettings = settings.first()
 
@@ -121,7 +195,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setMaxConnections(v: Int) = store.edit { it[K.maxConnections] = v.coerceIn(20, 1000) }
     suspend fun setUploadLimit(v: Int) = store.edit { it[K.uploadLimit] = v.coerceAtLeast(0) }
     suspend fun setKeepFiles(v: Boolean) = store.edit { it[K.keepFiles] = v }
-    suspend fun setCacheLimitMb(v: Int) = store.edit { it[K.cacheLimitMb] = v.coerceAtLeast(256) }
+    /** 0 = no limit. */
+    suspend fun setCacheLimitMb(v: Int) = store.edit { it[K.cacheLimitMb] = if (v <= 0) 0 else v.coerceAtLeast(256) }
     suspend fun setWifiOnly(v: Boolean) = store.edit { it[K.wifiOnly] = v }
     suspend fun setAniListClientId(v: String) = store.edit { it[K.aniListClientId] = v.trim() }
     suspend fun setSyncEnabled(v: Boolean) = store.edit { it[K.syncEnabled] = v }
@@ -129,6 +204,34 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setDynamicColor(v: Boolean) = store.edit { it[K.dynamicColor] = v }
     suspend fun setTabBarPosition(v: TabBarPosition) = store.edit { it[K.tabBarPosition] = v.name }
     suspend fun setTmdbApiKey(v: String) = store.edit { it[K.tmdbApiKey] = v.trim() }
+    suspend fun setPublicTrackers(v: Boolean) = store.edit { it[K.publicTrackers] = v }
+    suspend fun setAutoPickStream(v: Boolean) = store.edit { it[K.autoPickStream] = v }
+    suspend fun setSlowStreamPrompt(v: Boolean) = store.edit { it[K.slowStreamPrompt] = v }
+    suspend fun setClockFormat(v: ClockFormat) = store.edit { it[K.clockFormat] = v.name }
+    suspend fun setDateStyle(v: DateStyle) = store.edit { it[K.dateStyle] = v.name }
+    suspend fun setUiSize(v: UiSize) = store.edit { it[K.uiSize] = v.name }
+    suspend fun setFloatingContinue(v: Boolean) = store.edit { it[K.floatingContinue] = v }
+    suspend fun setDiscoverFeed(v: FeedLayout) = store.edit {
+        it[K.discoverFeed] = v.serialize()
+        it[K.discoverHideInLibrary] = v.hideInLibrary
+    }
+    suspend fun resetDiscoverFeed() = store.edit {
+        it.remove(K.discoverFeed)
+        it.remove(K.discoverHideInLibrary)
+    }
+    suspend fun setImageCacheMb(v: Int) = store.edit { it[K.imageCacheMb] = v.coerceIn(64, 16384) }
+    suspend fun setAlertOnAir(v: Boolean) = store.edit { it[K.alertOnAir] = v }
+    suspend fun setAlertRemindBefore(minutes: Int) = store.edit { it[K.alertRemindBefore] = minutes.coerceIn(0, 24 * 60) }
+    suspend fun setAlertStreamable(v: Boolean) = store.edit { it[K.alertStreamable] = v }
+    suspend fun setAlertMinQuality(v: Quality) = store.edit { it[K.alertMinQuality] = v.name }
+    suspend fun setAlertMinSeeders(v: Int) = store.edit { it[K.alertMinSeeders] = v.coerceIn(0, 10_000) }
+    suspend fun setAlertGroupsOnly(v: Boolean) = store.edit { it[K.alertGroupsOnly] = v }
+    suspend fun setAlertStatuses(v: Set<ListStatus>) = store.edit { it[K.alertStatuses] = v.joinToString(",") { s -> s.name } }
+    suspend fun setAlertInterval(minutes: Int) = store.edit { it[K.alertInterval] = minutes.coerceIn(15, 24 * 60) }
+    suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
+        val current = it[K.mutedAlerts].orEmpty()
+        it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()
+    }
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default

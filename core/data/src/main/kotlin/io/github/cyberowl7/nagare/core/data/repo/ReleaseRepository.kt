@@ -1,0 +1,90 @@
+package io.github.cyberowl7.nagare.core.data.repo
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.db.LibraryDao
+import io.github.cyberowl7.nagare.core.model.AiredSnapshot
+import io.github.cyberowl7.nagare.core.model.ReleaseAlert
+import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * The release watcher's data side: refreshes airing schedules of library shows, decides what to announce with
+ * [ReleaseAlerts], asks the stream sources about new episodes, and remembers what was already announced.
+ */
+@Singleton
+class ReleaseRepository @Inject constructor(
+    private val libraryDao: LibraryDao,
+    private val catalog: CatalogRepository,
+    private val streams: StreamRepository,
+    private val addons: AddonRepository,
+    private val settings: SettingsRepository,
+    private val store: DataStore<Preferences>,
+) {
+    private object K {
+        val snapshots = stringPreferencesKey("release_snapshots")
+        val posted = stringSetPreferencesKey("release_posted")
+    }
+
+    /** Runs one check and returns the alerts to post; they count as posted once this returns. */
+    suspend fun check(nowSec: Long = System.currentTimeMillis() / 1000): List<ReleaseAlert> {
+        val s = settings.current()
+        if (!s.alerts.enabled) return emptyList()
+        val rows = libraryDao.observeAll().first()
+        val ids = rows.filter { it.entry.toModel().status in s.alerts.statuses }.map { it.entry.anilistId }
+        // Fresh schedules; offline, the cached ones still produce "aired" alerts from their airing times.
+        runCatching { catalog.refreshAll(ids) }.onFailure { if (it is CancellationException) throw it }
+        val shows = libraryDao.observeAll().first().mapNotNull { row -> row.anime?.let { row.entry.toModel() to it.toModel() } }
+
+        val prefs = store.data.first()
+        val snapshots = decodeSnapshots(prefs[K.snapshots])
+        val posted = prefs[K.posted].orEmpty()
+        val muted = settings.mutedAlerts.first()
+        val plan = ReleaseAlerts.plan(shows, muted, snapshots, posted, nowSec, s.alerts)
+
+        val alerts = plan.alerts.toMutableList()
+        if (plan.streamChecks.isNotEmpty() && addons.enabledAddons().isNotEmpty()) {
+            for (check in plan.streamChecks) {
+                val found = try {
+                    withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    null
+                }
+                val good = found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
+                if (good != null) alerts += ReleaseAlert.Streamable(check.anime, check.episode, good)
+            }
+        }
+
+        // Keep only keys of shows still watched, so the set doesn't grow forever.
+        val liveIds = plan.snapshots.keys.map { it.toString() }.toSet()
+        store.edit { p ->
+            p[K.snapshots] = encodeSnapshots(plan.snapshots)
+            p[K.posted] = (posted + alerts.map { it.key }).filter { it.split(':').getOrNull(1) in liveIds }.toSet()
+        }
+        return alerts
+    }
+
+    internal companion object {
+        const val STREAM_CHECK_TIMEOUT_MS = 45_000L
+
+        fun encodeSnapshots(map: Map<Int, AiredSnapshot>): String =
+            map.entries.joinToString(";") { (id, s) -> "$id:${s.episode}:${s.seenAtSec}" }
+
+        fun decodeSnapshots(value: String?): Map<Int, AiredSnapshot> =
+            value.orEmpty().split(';').mapNotNull { part ->
+                val f = part.split(':')
+                val id = f.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+                val ep = f.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+                id to AiredSnapshot(ep, f.getOrNull(2)?.toLongOrNull() ?: 0)
+            }.toMap()
+    }
+}

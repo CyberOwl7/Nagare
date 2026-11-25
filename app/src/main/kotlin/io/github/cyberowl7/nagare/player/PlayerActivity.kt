@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,18 +24,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +74,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -71,6 +83,8 @@ import androidx.media3.ui.PlayerView
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -105,6 +119,7 @@ class PlayerActivity : ComponentActivity() {
     private var positionMs by mutableLongStateOf(0L)
     private var durationMs by mutableLongStateOf(0L)
     private var loadedGeneration = -1
+    private var showSources by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -155,7 +170,16 @@ class PlayerActivity : ComponentActivity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val dataSources = DefaultDataSource.Factory(this, httpFactory)
+        // Bigger buffers than the defaults (50 s): the torrent fills them as fast as the swarm allows, which rides
+        // out slow patches. Playback starts after 1.5 s of data instead of 2.5 s.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 150_000, 1_500, 3_000)
+            .setTargetBufferBytes(256 shl 20)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(30_000, true)
+            .build()
         val p = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -175,6 +199,7 @@ class PlayerActivity : ComponentActivity() {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, p.duration.takeIf { it != C.TIME_UNSET } ?: 0)
                 if (state == Player.STATE_ENDED) vm.onEnded(p.duration.coerceAtLeast(0))
             }
 
@@ -277,15 +302,32 @@ class PlayerActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-                    Text(state.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(state.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        state.current?.let {
+                            Text(PlayerViewModel.describe(it), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    if (state.candidates.size > 1) {
+                        IconButton(onClick = { showSources = true }) { Icon(Icons.Filled.Layers, "Sources", tint = Color.White) }
+                    }
                 }
             }
 
             val showStats = state.isTorrent && (buffering || controlsVisible)
             when {
-                state.error != null -> ErrorOverlay(state.error!!)
-                state.resolving -> Status(if (state.loadingNext) "Loading next episode…" else stats.describe(resolving = true))
+                state.error != null -> ErrorOverlay(state.error!!, state.nextBest, hasOthers = state.candidates.size > 1)
+                state.resolving -> Status(
+                    when {
+                        state.loadingNext -> "Loading next episode…"
+                        state.resolvingText != null && stats == null -> state.resolvingText!!
+                        else -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
+                    },
+                )
                 buffering && state.isTorrent -> Status(stats.describe(resolving = false))
+            }
+            if (state.slow && state.error == null) {
+                SlowBanner(state, stats, Modifier.align(Alignment.BottomCenter))
             }
             val current = stats
             if (showStats && !buffering && current != null) {
@@ -309,6 +351,80 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+        if (showSources && state.candidates.isNotEmpty() && !inPip) SourcesSheet(state)
+    }
+
+    /** The stream can't keep up: offer the next best one, or the whole list. */
+    @Composable
+    private fun SlowBanner(state: PlayerUiState, stats: StreamStats?, modifier: Modifier) {
+        Surface(
+            color = Color.Black.copy(alpha = 0.8f),
+            shape = RoundedCornerShape(16.dp),
+            modifier = modifier.safeDrawingPadding().padding(16.dp).widthIn(max = 560.dp),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    "This stream is loading slowly" + (stats?.takeIf { it.state != StreamStats.State.FETCHING_METADATA }?.let { " (${formatRate(it.downloadRate)})" } ?: ""),
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                val next = state.nextBest
+                Text(
+                    if (next != null) "Try ${PlayerViewModel.describe(next)}?" else "Pick another source, or keep waiting.",
+                    color = Color.White.copy(alpha = 0.8f),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (next != null) Button(onClick = vm::tryNextBest) { Text("Switch") }
+                    if (state.candidates.size > 1) OutlinedButton(onClick = { showSources = true }) { Text("All sources") }
+                    TextButton(onClick = vm::dismissSlow) { Text("Keep waiting") }
+                }
+            }
+        }
+    }
+
+    @kotlin.OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun SourcesSheet(state: PlayerUiState) {
+        ModalBottomSheet(onDismissRequest = { showSources = false }) {
+            Text("Sources", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+                items(state.candidates, key = { it.key }) { stream ->
+                    SourceRow(stream, current = stream.key == state.currentKey, tried = stream.key in state.tried) {
+                        showSources = false
+                        if (stream.key != state.currentKey) vm.switchTo(stream)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SourceRow(stream: Stream, current: Boolean, tried: Boolean, onClick: () -> Unit) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            supportingContent = {
+                Text(
+                    listOfNotNull(
+                        PlayerViewModel.describe(stream),
+                        stream.sizeBytes?.let { formatBytes(it) },
+                        "Direct".takeIf { stream.source is StreamSource.Http },
+                        "tried".takeIf { tried },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            },
+            trailingContent = { if (current) Icon(Icons.Filled.Check, "Playing") },
+            modifier = Modifier.clickable(onClick = onClick),
+        )
     }
 
     @Composable
@@ -325,13 +441,22 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ErrorOverlay(message: String) {
+    private fun ErrorOverlay(message: String, next: Stream?, hasOthers: Boolean) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                 Text(message, color = Color.White, textAlign = TextAlign.Center)
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { finish() }) { Text("Pick another stream") }
-                    Button(onClick = vm::retry) { Text("Retry") }
+                if (next != null) {
+                    Button(onClick = vm::tryNextBest, modifier = Modifier.padding(top = 16.dp)) {
+                        Text("Try ${PlayerViewModel.describe(next)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (hasOthers) {
+                        OutlinedButton(onClick = { showSources = true }) { Text("All sources") }
+                    } else {
+                        OutlinedButton(onClick = { finish() }) { Text("Pick another stream") }
+                    }
+                    OutlinedButton(onClick = vm::retry) { Text("Retry") }
                 }
             }
         }
@@ -349,11 +474,15 @@ class PlayerActivity : ComponentActivity() {
 private fun StreamStats?.describe(resolving: Boolean): String {
     if (this == null) return if (resolving) "Starting…" else "Buffering…"
     return when (state) {
-        StreamStats.State.FETCHING_METADATA -> "Finding peers…"
+        StreamStats.State.FETCHING_METADATA -> "Finding peers…" + swarm().let { if (it.isNotEmpty()) "\n$it" else "" }
         StreamStats.State.ERROR -> error ?: "Torrent error"
-        else -> "Buffering · ${formatBytes(bufferedAheadBytes)} ready\n$peers peers · ${formatRate(downloadRate)}"
+        else -> "Buffering · ${formatBytes(bufferedAheadBytes)} ready\n${swarm()} · ${formatRate(downloadRate)}"
     }
 }
 
+/** "24 of 310 peers" when the trackers told us the swarm's size. */
+private fun StreamStats.swarm(): String =
+    if (swarmPeers > peers) "$peers of $swarmPeers peers" else "$peers peers"
+
 private fun StreamStats.short(): String =
-    "$peers peers · ${formatRate(downloadRate)} · ${(fileProgress * 100).toInt()}%"
+    "${swarm()} · ${formatRate(downloadRate)} · ${(fileProgress * 100).toInt()}%"

@@ -46,7 +46,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class TorrentSettings(
-    val maxConnections: Int = 200,
+    /** Enough for a Gigabit line: a fast swarm needs a few hundred peers to fill it. */
+    val maxConnections: Int = 400,
     /** KiB/s; 0 = unlimited. */
     val uploadLimitKiBps: Int = 0,
     val downloadLimitKiBps: Int = 0,
@@ -54,6 +55,8 @@ data class TorrentSettings(
     val keepFiles: Boolean = false,
     /** Total size of kept torrent data before the oldest is deleted. */
     val cacheLimitBytes: Long = 4L shl 30,
+    /** Also announce to [Swarm.PUBLIC_TRACKERS], to find more peers sooner. */
+    val publicTrackers: Boolean = true,
 )
 
 /** Live numbers for the player overlay. */
@@ -67,6 +70,14 @@ data class StreamStats(
     val fileProgress: Float = 0f,
     val bufferedAheadBytes: Long = 0,
     val error: String? = null,
+    /** Peers and seeds the trackers and DHT know of, connected or not (-1 = unknown). */
+    val swarmPeers: Int = -1,
+    val swarmSeeds: Int = -1,
+    /** Milliseconds since the stream was opened. */
+    val elapsedMs: Long = 0,
+    /** Bytes of the selected file on disk. */
+    val fileDoneBytes: Long = 0,
+    val fileSizeBytes: Long = 0,
 ) {
     enum class State { FETCHING_METADATA, BUFFERING, STREAMING, FINISHED, ERROR }
 }
@@ -89,6 +100,8 @@ class TorrentStream internal constructor(
 class TorrentEngine(
     private val saveDir: File,
     private val server: LocalStreamServer = LocalStreamServer(),
+    /** Where the DHT routing table is kept between runs, so peers are found in seconds instead of a minute. */
+    private val stateFile: File? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Created on first use so that merely injecting the engine (e.g. for cache size) loads no native code.
@@ -109,6 +122,10 @@ class TorrentEngine(
 
     @Volatile
     private var active: TorrentStream? = null
+
+    /** The active stream's download rate, which sizes the read-ahead window. */
+    @Volatile
+    private var currentRate = 0L
 
     /** Peers ("host:port") added to every magnet; lets tests connect to a local seeder. */
     internal var extraPeers: List<String> = emptyList()
@@ -156,7 +173,9 @@ class TorrentEngine(
         if (session.isRunning) return applySettings(settings)
         saveDir.mkdirs()
         session.addListener(listener)
-        val params = SessionParams(buildSettings(settings))
+        // A saved DHT routing table means the first peers come from nodes we already know, not a fresh bootstrap.
+        val saved = stateFile?.takeIf { it.isFile && it.length() > 0 }?.let { f -> runCatching { SessionParams(f.readBytes()) }.getOrNull() }
+        val params = saved?.apply { setSettings(buildSettings(settings)) } ?: SessionParams(buildSettings(settings))
         // POSIX file I/O instead of mmap: safer on 32-bit devices and with large files.
         params.setPosixDiskIO()
         session.start(params)
@@ -166,6 +185,11 @@ class TorrentEngine(
     fun applySettings(settings: TorrentSettings) {
         this.settings = settings
         sessionOrNull?.takeIf { it.isRunning }?.applySettings(buildSettings(settings))
+    }
+
+    /** Starts the session ahead of time (e.g. when a show page opens) so DHT has peers ready when playback starts. */
+    fun warmUp(settings: TorrentSettings = this.settings) {
+        scope.launch { runCatching { start(settings) } }
     }
 
     private fun buildSettings(s: TorrentSettings) = SettingsPack()
@@ -178,7 +202,38 @@ class TorrentEngine(
         // Once the one wanted file is done, libtorrent would drop seeds as "redundant" and wait about a minute
         // before reconnecting. Keep them, so the next episode of a batch (same torrent, reused) starts at once.
         .setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false)
+        // Find the swarm fast: ask every tracker at once, connect to many peers right after adding the torrent
+        // and don't spread connection attempts out.
+        .setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+        .setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+        .setBoolean(settings_pack.bool_types.smooth_connects.swigValue(), false)
+        .setInteger(settings_pack.int_types.connection_speed.swigValue(), 200)
+        .setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 200)
+        .setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+        .setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 20)
+        // Keep fast peers busy: deep request pipelines and a disk queue big enough for 100+ MB/s. The defaults
+        // (500 requests, 1 MiB queued for disk) cap a single torrent well below Gigabit.
+        .setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+        .setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 2000)
+        .setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 32 shl 20)
+        .setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 2 shl 20)
+        .setInteger(settings_pack.int_types.hashing_threads.swigValue(), Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+        .setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)
+        .setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), Swarm.DHT_BOOTSTRAP_NODES)
         .apply { setEnableDht(true); setEnableLsd(true) }
+
+    /** Saves the DHT routing table in the background; called once a swarm was found, when it's well filled. */
+    private fun saveState() {
+        val file = stateFile ?: return
+        scope.launch {
+            runCatching {
+                val bytes = sessionOrNull?.takeIf { it.isRunning }?.saveState() ?: return@runCatching
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeBytes(bytes)
+                tmp.renameTo(file)
+            }
+        }
+    }
 
     /**
      * Opens [source] for streaming [episode] and returns once the file is known and served.
@@ -190,6 +245,7 @@ class TorrentEngine(
         displayName: String?,
         metadataTimeoutMs: Long = 90_000,
     ): TorrentStream = withContext(Dispatchers.IO) {
+        val openedAt = System.currentTimeMillis()
         start()
         active?.let { close(it) }
         val hash = source.infoHash.lowercase()
@@ -203,7 +259,9 @@ class TorrentEngine(
         val handle = existingHandle(hash) ?: run {
             val waiter = CompletableDeferred<Unit>()
             metadataWaiters[hash] = waiter
-            val magnet = source.magnetUri(displayName) + extraPeers.joinToString("") { "&x.pe=$it" }
+            val trackers = if (settings.publicTrackers) Swarm.PUBLIC_TRACKERS.filter { it !in source.trackers } else emptyList()
+            val magnet = source.copy(trackers = source.trackers + trackers).magnetUri(displayName) +
+                extraPeers.joinToString("") { "&x.pe=$it" }
             val params = AddTorrentParams.parseMagnetUri(magnet)
             params.setSavePath(dir.absolutePath)
             // Not DEFAULT_DONT_DOWNLOAD: a torrent that wants nothing counts as finished and drops its seeds.
@@ -211,6 +269,7 @@ class TorrentEngine(
             session.swig().async_add_torrent(params.swig())
             try {
                 withTimeout(metadataTimeoutMs) { waiter.await() }
+                saveState()
                 findHandle(hash) ?: throw IOException("Torrent vanished from the session")
             } catch (e: Exception) {
                 metadataWaiters.remove(hash)
@@ -258,18 +317,18 @@ class TorrentEngine(
             numPieces = info.numPieces(),
             access = HandlePieceAccess(handle),
             fileName = file.name,
+            readAhead = { Swarm.readAheadBytes(currentRate) },
         )
-        val head = reader.firstPiece
-        val tail = reader.lastPieceOfFile
-        listOf(head, head + 1, tail - 1, tail).filter { it in head..tail }.distinct().forEachIndexed { i, p ->
+        Swarm.startupPieces(reader.firstPiece, reader.lastPieceOfFile, info.pieceLength()).forEachIndexed { i, p ->
             handle.piecePriority(p, Priority.TOP_PRIORITY)
-            handle.setPieceDeadline(p, i * 200)
+            handle.setPieceDeadline(p, i * 50)
         }
         readers[hash] = reader
         val url = server.register(reader)
         val stream = TorrentStream(hash, file, url, reader, handle)
         active = stream
-        startStats(stream)
+        currentRate = 0
+        startStats(stream, openedAt)
         stream
     }
 
@@ -299,7 +358,10 @@ class TorrentEngine(
         pending.forEach { it.now.complete(Unit) }
         runBlocking { pending.forEach { it.job?.join() } }
         server.stop()
-        sessionOrNull?.takeIf { it.isRunning }?.stop()
+        sessionOrNull?.takeIf { it.isRunning }?.let { session ->
+            stateFile?.let { file -> runCatching { session.saveState()?.let(file::writeBytes) } }
+            session.stop()
+        }
     }
 
     /**
@@ -385,7 +447,7 @@ class TorrentEngine(
     private fun findHandle(hash: String): TorrentHandle? =
         session.find(Sha1Hash.parseHex(hash))?.takeIf { it.isValid }
 
-    private fun startStats(stream: TorrentStream) {
+    private fun startStats(stream: TorrentStream, openedAt: Long) {
         statsJob?.cancel()
         statsJob = scope.launch {
             while (isActive && active === stream) {
@@ -399,14 +461,21 @@ class TorrentEngine(
                         buffered >= 2L shl 20 -> StreamStats.State.STREAMING
                         else -> StreamStats.State.BUFFERING
                     }
+                    val rate = st.downloadPayloadRate().toLong()
+                    currentRate = rate
                     _stats.value = StreamStats(
                         state = state,
-                        downloadRate = st.downloadPayloadRate().toLong(),
+                        downloadRate = rate,
                         uploadRate = st.uploadPayloadRate().toLong(),
                         peers = st.numPeers(),
                         seeds = st.numSeeds(),
                         fileProgress = if (stream.file.size > 0) fileDone.toFloat() / stream.file.size else 0f,
                         bufferedAheadBytes = buffered,
+                        swarmPeers = maxOf(st.listPeers(), st.numIncomplete() + st.numComplete()).takeIf { it > 0 } ?: -1,
+                        swarmSeeds = maxOf(st.listSeeds(), st.numComplete()).takeIf { it > 0 } ?: -1,
+                        elapsedMs = System.currentTimeMillis() - openedAt,
+                        fileDoneBytes = fileDone,
+                        fileSizeBytes = stream.file.size,
                     )
                 }
                 delay(1_000)
@@ -423,14 +492,15 @@ class TorrentEngine(
     private class HandlePieceAccess(private val handle: TorrentHandle) : PieceAccess {
         override fun havePiece(piece: Int): Boolean = handle.isValid && handle.havePiece(piece)
 
-        override fun prioritize(pieces: IntRange, seek: Boolean) {
+        override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) {
             if (!handle.isValid) return
             if (seek) handle.clearPieceDeadlines()
-            pieces.forEachIndexed { i, p ->
+            for (p in pieces) {
                 if (!handle.havePiece(p)) {
                     handle.piecePriority(p, Priority.TOP_PRIORITY)
                     // Tight deadlines for the next few pieces, looser for read-ahead.
-                    handle.setPieceDeadline(p, if (i < 3) i * 100 else 1_000 + i * 250)
+                    val i = (p - urgentFrom).coerceAtLeast(0)
+                    handle.setPieceDeadline(p, if (i < 3) i * 100 else 1_000 + i * 150)
                 }
             }
         }

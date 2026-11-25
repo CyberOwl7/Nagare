@@ -97,7 +97,11 @@ object DataModule {
 
     @Provides @Singleton
     fun torrentEngine(@ApplicationContext context: Context, server: LocalStreamServer): TorrentEngine =
-        TorrentEngine(File(context.externalCacheDir ?: context.cacheDir, "torrents"), server)
+        TorrentEngine(
+            File(context.externalCacheDir ?: context.cacheDir, "torrents"),
+            server,
+            stateFile = File(context.filesDir, "torrent-session.state"),
+        )
 
     @Provides @Singleton
     fun syncScheduler(@ApplicationContext context: Context) = SyncScheduler { WorkManager.getInstance(context) }

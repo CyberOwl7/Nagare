@@ -5,13 +5,16 @@ import io.github.cyberowl7.nagare.core.model.StreamSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** Everything the player needs to start one episode; passed between screens as JSON. */
+/**
+ * Everything the player needs to start one episode; passed between screens as JSON. Without a stream (see [auto])
+ * the player finds the streams itself and starts the best one.
+ */
 @Serializable
 data class PlaybackRequest(
     val anilistId: Int,
     val episode: Int,
     val title: String,
-    val streamKey: String,
+    val streamKey: String = "",
     val infoHash: String? = null,
     val fileIdx: Int? = null,
     val trackers: List<String> = emptyList(),
@@ -20,17 +23,26 @@ data class PlaybackRequest(
     val headers: Map<String, String> = emptyMap(),
     val bingeGroup: String? = null,
 ) {
+    /** True when no stream was picked yet: the player picks the best one. */
+    val isAuto: Boolean get() = infoHash == null && url == null
+
     val source: StreamSource
-        get() = if (infoHash != null) {
-            StreamSource.Torrent(infoHash, fileIdx, trackers, fileNameHint)
-        } else {
-            StreamSource.Http(url!!, headers)
+        get() = when {
+            infoHash != null -> StreamSource.Torrent(infoHash, fileIdx, trackers, fileNameHint)
+            url != null -> StreamSource.Http(url, headers)
+            else -> throw IllegalStateException("No stream picked yet")
         }
 
     fun encode(): String = Json.encodeToString(serializer(), this)
 
     companion object {
         fun decode(json: String): PlaybackRequest = Json.decodeFromString(serializer(), json)
+
+        /** A request the player resolves itself, starting the best stream for [episode]. */
+        fun auto(anilistId: Int, episode: Int, title: String) = PlaybackRequest(anilistId, episode, title)
+
+        /** "Show · Episode 3", or "Show · Movie". */
+        fun title(show: String, episode: Int, isMovie: Boolean) = "$show · " + if (isMovie) "Movie" else "Episode $episode"
 
         fun from(anilistId: Int, episode: Int, title: String, stream: Stream): PlaybackRequest = when (val s = stream.source) {
             is StreamSource.Torrent -> PlaybackRequest(

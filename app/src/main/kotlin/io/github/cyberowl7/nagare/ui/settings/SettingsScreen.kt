@@ -44,7 +44,20 @@ import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.BuildConfig
+import io.github.cyberowl7.nagare.core.data.ClockFormat
+import io.github.cyberowl7.nagare.core.data.DateStyle
+import io.github.cyberowl7.nagare.core.data.IMAGE_CACHE_PRESETS_MB
 import io.github.cyberowl7.nagare.core.data.SubtitleRenderMode
+import io.github.cyberowl7.nagare.core.data.TORRENT_CACHE_PRESETS_MB
+import io.github.cyberowl7.nagare.core.data.UiSize
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.ui.components.AppFormats
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.input.KeyboardType
 import io.github.cyberowl7.nagare.core.data.TabBarPosition
 import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.model.Quality
@@ -55,9 +68,10 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, onOpenSchedule: () -> Unit = {}, vm: SettingsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val cacheSize by vm.cacheSize.collectAsStateWithLifecycle()
+    val imageCacheSize by vm.imageCacheSize.collectAsStateWithLifecycle()
     val message by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -80,12 +94,46 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsVie
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SwitchRow("Use wallpaper colours", s.dynamicColor) { v -> vm.update { setDynamicColor(v) } }
             }
-            ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, { if (it == TabBarPosition.BOTTOM) "Bottom" else "Top" }) { p ->
+            ChoiceRow("Size", UiSize.entries, s.uiSize, ::sizeLabel) { v -> vm.update { setUiSize(v) } }
+            ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
                 vm.update { setTabBarPosition(p) }
+            }
+            SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
+                vm.update { setFloatingContinue(v) }
             }
             ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
                 vm.update { setTitleLanguage(l) }
             }
+
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Discover feed")
+                    Text(
+                        "Rows, order and genre rows: the tune button on Discover",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
+            }
+
+            Section("Region")
+            val formats = LocalFormats.current
+            val sample = java.time.LocalDateTime.of(2026, 11, 25, 18, 30)
+            ChoiceRow("Clock", ClockFormat.entries, s.clockFormat, { c ->
+                when (c) {
+                    ClockFormat.SYSTEM -> "Like the phone (now ${formats.time(sample.toLocalTime())})"
+                    ClockFormat.H12 -> "12-hour (6:30 PM)"
+                    ClockFormat.H24 -> "24-hour (18:30)"
+                }
+            }) { v -> vm.update { setClockFormat(v) } }
+            ChoiceRow("Dates", DateStyle.entries, s.dateStyle, { d ->
+                val example = AppFormats(use24h = true, dateStyle = d).date(sample.toLocalDate())
+                when (d) {
+                    DateStyle.SYSTEM -> "Language default ($example)"
+                    else -> example
+                }
+            }) { v -> vm.update { setDateStyle(v) } }
 
             Section("Artwork")
             Text(
@@ -160,6 +208,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsVie
             }
 
             Section("Playback")
+            SwitchRow(
+                "Start the best stream right away",
+                s.autoPickStream,
+                hint = "Tap an episode to play; hold it (or the sources button) to choose",
+            ) { v -> vm.update { setAutoPickStream(v) } }
+            SwitchRow("Suggest another source when a stream is slow", s.slowStreamPrompt) { v -> vm.update { setSlowStreamPrompt(v) } }
             SwitchRow("Play next episode automatically", s.autoPlayNext) { v -> vm.update { setAutoPlayNext(v) } }
             SliderRow(
                 "Count as watched after ${(s.completionThreshold * 100).roundToInt()}%",
@@ -173,22 +227,95 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsVie
 
             Section("Torrents")
             SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
-            SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..500f, steps = 8) { v ->
+            SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
                 vm.update { setMaxConnections(v.roundToInt()) }
             }
+            SwitchRow(
+                "Announce to public trackers too",
+                s.torrent.publicTrackers,
+                hint = "Finds more peers in the first seconds; turn off for private-tracker setups",
+            ) { v -> vm.update { setPublicTrackers(v) } }
             SliderRow(
                 "Upload limit: " + if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s",
                 s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
             ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
-            SwitchRow("Keep downloaded episodes", s.torrent.keepFiles) { v -> vm.update { setKeepFiles(v) } }
-            if (s.torrent.keepFiles) {
-                SliderRow("Cache limit: ${formatBytes(s.torrent.cacheLimitBytes)}", (s.torrent.cacheLimitBytes shr 20).toFloat(), 1024f..32768f, steps = 30) { v ->
-                    vm.update { setCacheLimitMb(v.roundToInt()) }
+            SwitchRow("Keep downloaded episodes", s.torrent.keepFiles, hint = "Watched episodes stay until the cache limit is reached") { v ->
+                vm.update { setKeepFiles(v) }
+            }
+
+            Section("Storage")
+            val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
+            PresetRow(
+                "Episode cache limit",
+                TORRENT_CACHE_PRESETS_MB,
+                torrentLimitMb,
+                format = { if (it == 0) "No limit" else formatBytes(it.toLong() shl 20) },
+                customUnit = "GB",
+                toCustom = { if (it == 0) "" else "%.1f".format(it / 1024.0) },
+                fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
+                hint = if (s.torrent.keepFiles) "Oldest episodes are deleted past this" else "Applies when \"Keep downloaded episodes\" is on",
+            ) { v -> vm.update { setCacheLimitMb(v) } }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Episodes on disk: ${formatBytes(cacheSize)}", modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
+            }
+            PresetRow(
+                "Artwork cache limit",
+                IMAGE_CACHE_PRESETS_MB,
+                s.imageCacheMb,
+                format = { formatBytes(it.toLong() shl 20) },
+                customUnit = "MB",
+                toCustom = { it.toString() },
+                fromCustom = { it.trim().toIntOrNull() },
+                hint = "Applies after restarting the app",
+            ) { v -> vm.update { setImageCacheMb(v) } }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Artwork on disk: ${formatBytes(imageCacheSize)}", modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { vm.clearImageCache() }) { Text("Clear") }
+            }
+
+            Section("Notifications")
+            val a = s.alerts
+            Text(
+                "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
+            ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
+                vm.update { setAlertRemindBefore(v) }
+            }
+            SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
+                vm.update { setAlertStreamable(v) }
+            }
+            if (a.whenStreamable) {
+                ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
+                    if (q == Quality.UNKNOWN) "Any" else q.label
+                }) { q -> vm.update { setAlertMinQuality(q) } }
+                PresetRow(
+                    "Fewest seeders",
+                    listOf(1, 5, 10, 25, 50, 100),
+                    a.minSeeders,
+                    format = { "$it" },
+                    customUnit = "seeders",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull() },
+                    hint = "Cached debrid and direct links always count",
+                ) { v -> vm.update { setAlertMinSeeders(v) } }
+                SwitchRow("Only my preferred release groups", a.preferredGroupsOnly, hint = "Set under Streams") { v ->
+                    vm.update { setAlertGroupsOnly(v) }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Cache: ${formatBytes(cacheSize)}", modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
+            MultiChoiceRow("Shows to watch", alertStatusLabels.keys.toList(), a.statuses, { alertStatusLabels.getValue(it) }) { v ->
+                vm.update { setAlertStatuses(v) }
+            }
+            ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
+                if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
+            }) { v -> vm.update { setAlertInterval(v) } }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
+                OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
             }
 
             Section("Data")
@@ -217,6 +344,32 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, vm: SettingsVie
     }
 }
 
+private fun sizeLabel(v: UiSize) = when (v) {
+    UiSize.COMPACT -> "Compact"
+    UiSize.STANDARD -> "Standard"
+    UiSize.COMFY -> "Comfy"
+}
+
+private fun tabBarLabel(p: TabBarPosition) = when (p) {
+    TabBarPosition.BOTTOM -> "Bottom"
+    TabBarPosition.FLOATING -> "Floating"
+    TabBarPosition.TOP -> "Top"
+}
+
+private fun leadLabel(minutes: Int) = when {
+    minutes == 0 -> "Don't remind"
+    minutes < 60 -> "$minutes minutes before"
+    minutes == 60 -> "1 hour before"
+    else -> "${minutes / 60} hours before"
+}
+
+private val alertStatusLabels = mapOf(
+    ListStatus.CURRENT to "Watching",
+    ListStatus.REPEATING to "Rewatching",
+    ListStatus.PLANNING to "Planning",
+    ListStatus.PAUSED to "Paused",
+)
+
 private fun themeLabel(m: ThemeMode) = when (m) {
     ThemeMode.DARK -> "Dark"
     ThemeMode.LIGHT -> "Light"
@@ -237,13 +390,83 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label)
+            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** Preset values as chips, plus "Custom…" for any number. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PresetRow(
+    label: String,
+    presets: List<Int>,
+    value: Int,
+    format: (Int) -> String,
+    customUnit: String,
+    toCustom: (Int) -> String,
+    fromCustom: (String) -> Int?,
+    hint: String? = null,
+    onSelect: (Int) -> Unit,
+) {
+    var custom by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("$label: ${format(value)}")
+        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        FlowRow(
+            Modifier.padding(top = 4.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            presets.forEach { p -> FilterChip(selected = p == value, onClick = { onSelect(p) }, label = { Text(format(p)) }) }
+            FilterChip(selected = value !in presets, onClick = { custom = true }, label = { Text(if (value in presets) "Custom…" else "Custom: ${format(value)}") })
+        }
+    }
+    if (custom) {
+        var text by remember { mutableStateOf(toCustom(value)) }
+        val parsed = fromCustom(text)
+        AlertDialog(
+            onDismissRequest = { custom = false },
+            title = { Text(label) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    suffix = { Text(customUnit) },
+                    isError = text.isNotBlank() && parsed == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = parsed != null, onClick = { custom = false; parsed?.let(onSelect) }) { Text("Set") }
+            },
+            dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> MultiChoiceRow(label: String, options: List<T>, selected: Set<T>, name: (T) -> String, onChange: (Set<T>) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label)
+        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            options.forEach { o ->
+                FilterChip(
+                    selected = o in selected,
+                    onClick = { onChange(if (o in selected) selected - o else selected + o) },
+                    label = { Text(name(o)) },
+                )
+            }
+        }
     }
 }
 

@@ -23,6 +23,7 @@ import io.github.cyberowl7.nagare.core.model.SeasonChain
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
+import io.github.cyberowl7.nagare.player.PlaybackCoordinator
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import kotlinx.coroutines.Job
@@ -64,6 +65,10 @@ data class DetailsState(
     val seasons: SeasonChain? = null,
     /** A TMDB backdrop when the user set a TMDB key and TMDB knows the show. */
     val backdrop: String? = null,
+    /** Tapping an episode starts the best stream; a long press shows the list. */
+    val autoPick: Boolean = true,
+    /** Release notifications are off for this show. */
+    val alertsMuted: Boolean = false,
 ) {
     /** The episode the big play button starts. */
     val nextEpisode: Int?
@@ -90,7 +95,8 @@ class DetailsViewModel @Inject constructor(
     private val streams: StreamRepository,
     private val addons: AddonRepository,
     private val artwork: ArtworkRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
+    coordinator: PlaybackCoordinator,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
     val animeId = route.id
@@ -105,12 +111,14 @@ class DetailsViewModel @Inject constructor(
         catalog.observe(animeId),
         library.entry(animeId),
         library.episodeProgress(animeId),
-        settings.settings.map { it.titleLanguage },
-    ) { l, anime, entry, progress, lang ->
-        l.copy(anime = anime ?: l.anime, entry = entry, progress = progress, titleLanguage = lang)
+        combine(settings.settings, settings.mutedAlerts) { s, muted -> Triple(s.titleLanguage, s.autoPickStream, route.id in muted) },
+    ) { l, anime, entry, progress, (lang, autoPick, muted) ->
+        l.copy(anime = anime ?: l.anime, entry = entry, progress = progress, titleLanguage = lang, autoPick = autoPick, alertsMuted = muted)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsState())
 
     init {
+        // Start the torrent session now, so DHT knows peers by the time an episode is picked.
+        viewModelScope.launch { runCatching { coordinator.warmUp() } }
         viewModelScope.launch {
             val fresh = runCatching { catalog.details(animeId) }
             if (fresh.isFailure && catalog.cached(animeId) == null) {
@@ -125,7 +133,7 @@ class DetailsViewModel @Inject constructor(
                 }
             }
             loadEpisodes()
-            route.playEpisode?.let { openStreams(it) }
+            route.playEpisode?.let { if (route.chooseSource) openStreams(it) else playEpisode(it) }
         }
     }
 
@@ -144,6 +152,19 @@ class DetailsViewModel @Inject constructor(
         return (1..count).map { byNumber[it] ?: Episode(it) }
     }
 
+    /** A tap on an episode: starts the best stream at once, or shows the list when auto-pick is off. */
+    fun playEpisode(episode: Int) {
+        viewModelScope.launch {
+            val anime = state.map { it.anime }.filterNotNull().first()
+            if (!settings.current().autoPickStream) return@launch openStreams(episode)
+            val title = PlaybackRequest.title(anime.title.preferred(state.value.titleLanguage), episode, anime.isMovie)
+            events.trySend(DetailsEvent.Play(PlaybackRequest.auto(anime.id, episode, title), external = false))
+        }
+    }
+
+    fun toggleAlerts() = viewModelScope.launch { settings.setAlertsMuted(animeId, !state.value.alertsMuted) }
+
+    /** Lists the streams for [episode] to pick from (a long press, or with auto-pick off). */
     fun openStreams(episode: Int) {
         streamJob?.cancel()
         local.update { it.copy(sheet = StreamSheet(episode)) }
@@ -175,7 +196,7 @@ class DetailsViewModel @Inject constructor(
         val s = state.value
         val anime = s.anime ?: return
         val episode = s.sheet?.episode ?: return
-        val title = "${anime.title.preferred(s.titleLanguage)} · " + if (anime.isMovie) "Movie" else "Episode $episode"
+        val title = PlaybackRequest.title(anime.title.preferred(s.titleLanguage), episode, anime.isMovie)
         events.trySend(DetailsEvent.Play(PlaybackRequest.from(anime.id, episode, title, stream), external))
         closeStreams()
     }

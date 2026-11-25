@@ -11,8 +11,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,7 +27,11 @@ import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
+import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
+import io.github.cyberowl7.nagare.ui.components.AppFormats
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.ProvideUiSize
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
 import kotlinx.coroutines.launch
@@ -37,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pendingAddonUrl: String? = null
+    private var pendingDetails: DetailsRoute? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -53,7 +61,10 @@ class MainActivity : ComponentActivity() {
             val app: AppViewModel = hiltViewModel()
             // Until settings load, draw the default (dark) theme so the first frame doesn't flash.
             val settings by app.settings.collectAsStateWithLifecycle()
+            val continueShow by app.continueShow.collectAsStateWithLifecycle()
             val current = settings ?: AppSettings()
+            val context = LocalContext.current
+            val formats = remember(current.clockFormat, current.dateStyle) { AppFormats.from(current, context) }
             val dark = isAppInDarkTheme(current.themeMode)
             LaunchedEffect(dark) {
                 val transparent = android.graphics.Color.TRANSPARENT
@@ -63,12 +74,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
             NagareTheme(mode = current.themeMode, dynamicColor = current.dynamicColor) {
-                val controller = rememberNavController()
-                nav = controller
-                NagareNavHost(controller, current)
-                pendingAddonUrl?.let {
-                    pendingAddonUrl = null
-                    controller.navigate(AddonsRoute(it))
+                ProvideUiSize(current.uiSize) {
+                    CompositionLocalProvider(LocalFormats provides formats) {
+                        val controller = rememberNavController()
+                        nav = controller
+                        NagareNavHost(controller, current, continueShow)
+                        pendingAddonUrl?.let {
+                            pendingAddonUrl = null
+                            controller.navigate(AddonsRoute(it))
+                        }
+                        pendingDetails?.let {
+                            pendingDetails = null
+                            controller.navigate(it)
+                        }
+                    }
                 }
             }
         }
@@ -80,6 +99,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // From a release notification: open the show, or start the episode.
+        val animeId = intent?.getIntExtra(EXTRA_OPEN_ANIME, -1) ?: -1
+        if (animeId > 0) {
+            val route = DetailsRoute(animeId, intent?.getIntExtra(EXTRA_PLAY_EPISODE, -1)?.takeIf { it > 0 })
+            intent?.removeExtra(EXTRA_OPEN_ANIME)
+            nav?.navigate(route) ?: run { pendingDetails = route }
+        }
         val data = intent?.data ?: return
         when (data.scheme) {
             "nagare" -> lifecycleScope.launch {
@@ -93,5 +119,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         intent.data = null
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ANIME = "io.github.cyberowl7.nagare.OPEN_ANIME"
+        const val EXTRA_PLAY_EPISODE = "io.github.cyberowl7.nagare.PLAY_EPISODE"
     }
 }

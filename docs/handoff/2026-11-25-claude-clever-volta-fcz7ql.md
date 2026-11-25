@@ -69,3 +69,55 @@ The owner asked to fix both problems found while tracking this down.
   `getBest()`, which copies and matches `TorrentHandle.infoHash()`.
 - **Hybrid v1/v2 torrents (not verified):** if one is opened from a v1 `btih`, the engine's "best" hash keys may stop
   matching the magnet's hash once metadata arrives. Worth a test with a hybrid torrent.
+
+## Follow-up: speed, auto-pick, notifications and UI options (same branch)
+
+The owner asked for: more responsive buffering and enough peers for Gigabit; auto-picking the best stream (long
+press to choose, a prompt when loading is slow); locale overrides such as a 24-hour clock; size options and more
+floating UI; a customizable Discover feed; side swipes; user-set cache limits; release notifications.
+
+- **"Prompt to select another episode if the loading seems slow"** was read as *another source*. If the owner
+  meant something else, revisit `PlayerViewModel.watchForSlowStreams`.
+- **Torrent engine** (`core:torrent`):
+  - `Swarm.kt` holds the tuning: public trackers, DHT bootstrap nodes, read-ahead sizing, startup pieces and the
+    "looks slow" rule. All unit-tested in `SwarmTest`.
+  - `TorrentEngine`: session settings for fast swarms, public trackers appended to magnets (`TorrentSettings.publicTrackers`),
+    DHT state saved to `filesDir/torrent-session.state` after metadata and on `stop()`, and `warmUp()`
+    (called by `DetailsViewModel` through `PlaybackCoordinator.warmUp`, skipped on metered Wi-Fi-only).
+  - `PieceReader` takes a `readAhead` provider and only re-requests pieces that entered the window.
+  - `StreamStats` gained swarm size, elapsed time and file sizes.
+- **Auto-pick:** `PlaybackRequest.auto(...)` has no stream. `PlayerViewModel` resolves it with
+  `StreamRanker.pickBest` (last used, then best non-dead), keeps all candidates for the sources sheet and
+  "Try next", and resumes from `lastPosition` when switching. `StreamRepository` caches results for 10 minutes;
+  the release watcher bypasses it (`fresh = true`).
+- **Notifications:** pure rules in `core:model` `ReleaseAlerts` (tested). `ReleaseRepository` (core:data) keeps
+  snapshots and posted keys in the settings DataStore. `notify/ReleaseWorker.kt` holds the worker, the scheduler
+  (re-applied from `NagareApp` whenever the alert settings change) and the notifier. Notification taps open
+  `MainActivity` with `EXTRA_OPEN_ANIME` / `EXTRA_PLAY_EPISODE`.
+  - The first run records each show without alerting, so turning it on doesn't announce a backlog.
+- **Settings:** all new keys are in `Settings.kt`. `FeedLayout` (core:model) is the Discover feed, stored as one
+  string. `AppFormats` / `LocalFormats` replace the old `airingLabel` / `dayLabel` helpers. `ProvideUiSize` scales
+  density and provides `LocalUiDims`.
+- **Artwork cache:** `NagareApp` is now Coil's `SingletonImageLoader.Factory`. It reads the size once, so a change
+  applies after a restart, and keeps Coil's default `image_cache` directory.
+
+### How it was checked
+
+- `./gradlew test lintDebug assembleDebug` passes, with the mirror init script from the gotchas above (Maven Central
+  answered 429 again).
+- New tests: `SwarmTest`, `PieceReaderTest` (window top-up), `FeedLayoutTest`, `ReleaseAlertsTest`,
+  `StreamRankerTest.pickBest`, `AppFormatsTest`.
+- `AppSmokeTest` now also walks the schedule, a Library swipe and the new settings sections, and writes
+  screenshots `07-schedule` and `08-settings-notifications`.
+- **Not verified on a device:** the real throughput gain on Gigabit, the slow-stream prompt's timing, notifications
+  firing in the background (Doze can delay WorkManager), the floating bars over real content, and the Compact and
+  Comfy scales.
+
+### Gotchas
+
+- `PlayerActivity` imports `androidx.annotation.OptIn` for Media3. Material 3 opt-ins there need
+  `@kotlin.OptIn(...)`.
+- `performScrollToNode` only works on lazy lists. Settings is a `verticalScroll` column, so the test uses
+  `performScrollTo()`.
+- `HorizontalPager` composes the neighbouring page (`beyondViewportPageCount = 1`), so "text exists" doesn't prove
+  a swipe worked. Assert on the selected chip.

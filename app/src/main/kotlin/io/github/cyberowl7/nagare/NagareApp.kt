@@ -1,17 +1,41 @@
 package io.github.cyberowl7.nagare
 
 import android.app.Application
+import android.content.Context
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
 import dagger.hilt.android.HiltAndroidApp
+import io.github.cyberowl7.nagare.core.data.AppSettings
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.notify.ReleaseNotifier
+import io.github.cyberowl7.nagare.notify.ReleaseScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 @HiltAndroidApp
-class NagareApp : Application(), Configuration.Provider {
+class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     @Inject lateinit var workerFactory: HiltWorkerFactory
 
     @Inject lateinit var syncScheduler: SyncScheduler
+
+    @Inject lateinit var releaseScheduler: ReleaseScheduler
+
+    @Inject lateinit var settings: SettingsRepository
+
+    @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -20,5 +44,31 @@ class NagareApp : Application(), Configuration.Provider {
         super.onCreate()
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSync()
+        ReleaseNotifier.ensureChannel(this)
+        // Keep the release watcher in line with Settings → Notifications; check at once after a change.
+        appScope.launch {
+            settings.settings.map { it.alerts }.distinctUntilChanged().collect { alerts -> releaseScheduler.apply(alerts) }
+        }
+        appScope.launch {
+            settings.settings.map { it.alerts }.distinctUntilChanged().drop(1).collect { if (it.enabled) releaseScheduler.checkNow() }
+        }
+    }
+
+    /** Coil with the artwork cache size from Settings → Storage (read once; a change applies after a restart). */
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val mb = runBlocking { withTimeoutOrNull(1_000) { settings.current().imageCacheMb } } ?: AppSettings().imageCacheMb
+        return ImageLoader.Builder(context)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(imageCacheDir(context))
+                    .maxSizeBytes(mb.toLong() shl 20)
+                    .build()
+            }
+            .build()
+    }
+
+    companion object {
+        /** Coil's default location, so artwork cached before this setting existed is kept. */
+        fun imageCacheDir(context: Context) = context.cacheDir.resolve("image_cache")
     }
 }

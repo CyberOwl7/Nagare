@@ -13,6 +13,10 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import io.github.cyberowl7.nagare.notify.ReleaseScheduler
+import android.content.Context
+import coil3.SingletonImageLoader
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,6 +42,8 @@ class SettingsViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val engine: TorrentEngine,
     private val syncRequester: SyncRequester,
+    private val releaseScheduler: ReleaseScheduler,
+    @param:ApplicationContext private val context: Context,
     sync: SyncRepository,
     addons: AddonRepository,
 ) : ViewModel() {
@@ -47,6 +53,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _cacheSize = MutableStateFlow(0L)
     val cacheSize: StateFlow<Long> = _cacheSize.asStateFlow()
+
+    private val _imageCacheSize = MutableStateFlow(0L)
+    val imageCacheSize: StateFlow<Long> = _imageCacheSize.asStateFlow()
 
     private val _messages = MutableStateFlow<String?>(null)
     val messages: StateFlow<String?> = _messages.asStateFlow()
@@ -59,6 +68,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             repo.block()
             engine.applySettings(repo.current().torrent)
+            // A lower cache limit applies right away.
+            withContext(Dispatchers.IO) { engine.trimCache() }
         }
     }
 
@@ -78,12 +89,29 @@ class SettingsViewModel @Inject constructor(
         refreshCacheSize()
     }
 
+    fun clearImageCache() = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            val loader = SingletonImageLoader.get(context)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        refreshCacheSize()
+    }
+
+    fun checkReleasesNow() {
+        releaseScheduler.checkNow()
+        _messages.value = "Checking for new episodes…"
+    }
+
     fun consumeMessage() {
         _messages.value = null
     }
 
     private fun refreshCacheSize() = viewModelScope.launch {
         _cacheSize.value = withContext(Dispatchers.IO) { engine.cacheSizeBytes() }
+        _imageCacheSize.value = withContext(Dispatchers.IO) {
+            runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull() ?: 0L
+        }
     }
 }
 

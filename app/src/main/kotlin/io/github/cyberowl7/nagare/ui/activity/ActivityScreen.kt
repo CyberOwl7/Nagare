@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.ui.activity
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,9 +59,9 @@ import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
-import io.github.cyberowl7.nagare.ui.components.airingLabel
 import io.github.cyberowl7.nagare.ui.components.behindLabel
-import io.github.cyberowl7.nagare.ui.components.dayLabel
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.episodeRange
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
@@ -73,10 +74,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import javax.inject.Inject
 
 data class ActivityState(
@@ -147,6 +144,8 @@ fun ActivityScreen(
     onAddSources: () -> Unit,
     onDiscover: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSchedule: () -> Unit = {},
+    onChooseSource: (Int, Int) -> Unit = { _, _ -> },
     vm: ActivityViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -182,13 +181,14 @@ fun ActivityScreen(
                         thumbnail = state.thumbnails[show.anime.id],
                         lang = state.titleLanguage,
                         onPlay = { onPlay(show.anime.id, show.nextEpisode) },
+                        onChooseSource = { onChooseSource(show.anime.id, show.nextEpisode) },
                         onOpen = { onOpen(show.anime.id) },
                     )
                 }
             }
 
             if (feed.upcoming.isNotEmpty()) {
-                item { SectionHeader("Upcoming", subtitle = "New episodes of shows in your library") }
+                item { SectionHeader("Upcoming", subtitle = "New episodes of shows in your library", action = "Schedule", onAction = onOpenSchedule) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(feed.upcoming, key = { "c${it.anime.id}" }) { up -> UpcomingCard(up, state.titleLanguage) { onOpen(up.anime.id) } }
@@ -201,7 +201,7 @@ fun ActivityScreen(
                 feed.timeline.forEach { day ->
                     item(key = "d${day.day}") {
                         Text(
-                            dayLabel(day.day),
+                            LocalFormats.current.day(day.day),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
@@ -222,13 +222,21 @@ fun ActivityScreen(
 
 /** One show with episodes waiting: tap to play the next one, or the text to open the show. */
 @Composable
-private fun UnfinishedRow(show: UnfinishedShow, thumbnail: String?, lang: TitleLanguage, onPlay: () -> Unit, onOpen: () -> Unit) {
+private fun UnfinishedRow(
+    show: UnfinishedShow,
+    thumbnail: String?,
+    lang: TitleLanguage,
+    onPlay: () -> Unit,
+    onChooseSource: () -> Unit,
+    onOpen: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.width(150.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).clickable(onClick = onPlay),
+            Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
+                .combinedClickable(onClick = onPlay, onLongClick = onChooseSource, onLongClickLabel = "Choose a source"),
         ) {
             Artwork(
                 thumbnail ?: show.anime.bannerUrl ?: show.anime.coverUrl,
@@ -271,14 +279,13 @@ private fun UpcomingCard(up: UpcomingEpisode, lang: TitleLanguage, onClick: () -
         lang,
         onClick,
         modifier = Modifier.width(124.dp),
-        subtitle = "Ep ${up.episode} · ${airingLabel(up.airingAtEpochSec)}",
+        subtitle = "Ep ${up.episode} · ${LocalFormats.current.airing(up.airingAtEpochSec)}",
     )
 }
 
 @Composable
 private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -> Unit) {
-    val time = Instant.ofEpochMilli(event.at).atZone(ZoneId.systemDefault()).toLocalTime()
-        .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+    val time = LocalFormats.current.time(event.at)
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
