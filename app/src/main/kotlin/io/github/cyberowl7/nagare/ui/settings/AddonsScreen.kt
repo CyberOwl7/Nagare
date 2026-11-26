@@ -74,7 +74,6 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
         LazyColumn {
             itemsIndexed(state.addons, key = { _, a -> a.transportUrl }) { i, addon ->
                 ListItem(
-                    headlineContent = { Text(addon.name) },
                     supportingContent = {
                         Text(
                             listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, addon.description).joinToString(" · "),
@@ -92,7 +91,7 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
                             IconButton(onClick = { vm.remove(addon) }) { Icon(Icons.Filled.Delete, "Remove") }
                         }
                     },
-                )
+                ) { Text(addon.name) }
             }
         }
     }

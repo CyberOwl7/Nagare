@@ -10,7 +10,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -23,6 +23,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
 import coil3.test.FakeImageLoaderEngine
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -60,6 +61,7 @@ class AppSmokeTest {
     // Before the activity starts: images come from a fake engine (one colour per show), never from Robolectric's
     // native ImageDecoder, which aborts the JVM when Coil decodes on its threads ("Using JNIEnv in the wrong thread").
     @get:Rule(order = 1) val fakeImages = object : ExternalResource() {
+        @OptIn(DelicateCoilApi::class) // setUnsafe: replacing the app's image loader is what this test wants
         override fun before() {
             val context = ApplicationProvider.getApplicationContext<Context>()
             WorkManagerTestInitHelper.initializeTestWorkManager(context)

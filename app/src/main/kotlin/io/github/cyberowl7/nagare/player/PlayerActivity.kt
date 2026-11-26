@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -261,11 +262,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** On Android 12+, the system enters PiP by itself when leaving while playing (smoother animation). */
-    private fun pipParams(autoEnter: Boolean): PictureInPictureParams =
-        PictureInPictureParams.Builder()
+    private fun pipParams(autoEnter: Boolean): PictureInPictureParams {
+        // Where the video is on screen: the system animates from there into the PiP window.
+        val videoBounds = Rect().takeIf { playerView.getGlobalVisibleRect(it) }
+        return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
+            .apply { videoBounds?.let(::setSourceRectHint) }
             .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(autoEnter) }
             .build()
+    }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
@@ -423,14 +428,6 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun SourceRow(stream: Stream, current: Boolean, tried: Boolean, onClick: () -> Unit) {
         ListItem(
-            headlineContent = {
-                Text(
-                    stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
             supportingContent = {
                 Text(
                     listOfNotNull(
@@ -444,7 +441,14 @@ class PlayerActivity : ComponentActivity() {
             },
             trailingContent = { if (current) Icon(Icons.Filled.Check, "Playing") },
             modifier = Modifier.clickable(onClick = onClick),
-        )
+        ) {
+            Text(
+                stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 
     @Composable

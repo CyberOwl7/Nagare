@@ -51,8 +51,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,12 +61,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,7 @@ import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.stripHtml
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 private val statusLabels = mapOf(
     ListStatus.CURRENT to "Watching",
@@ -226,15 +228,15 @@ private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewMod
         items(episodes, key = { it.number }) { ep ->
             val watched = state.isWatched(ep.number)
             // A side swipe marks the episode watched (or unwatched) and springs back.
-            val swipe = rememberSwipeToDismissBoxState(
-                confirmValueChange = { value ->
-                    if (value != SwipeToDismissBoxValue.Settled) vm.toggleWatched(ep.number)
-                    false
-                },
-            )
+            val swipe = rememberSwipeToDismissBoxState()
+            val swipeScope = rememberCoroutineScope()
             SwipeToDismissBox(
                 swipe,
                 backgroundContent = { SwipeBackground(watched) },
+                onDismiss = {
+                    vm.toggleWatched(ep.number)
+                    swipeScope.launch { swipe.reset() }
+                },
             ) {
                 EpisodeCard(
                     ep,
@@ -555,7 +557,7 @@ private fun StreamsSheet(
     onAddSources: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(SheetValue.Hidden)) {
         Column(Modifier.fillMaxWidth().height(560.dp)) {
             Text("Episode ${sheet.episode}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
             when {

@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -463,10 +464,11 @@ private fun <T> MultiChoiceRow(label: String, options: List<T>, selected: Set<T>
 
 @Composable
 private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onChange: (Float) -> Unit) {
-    var local by remember(value) { mutableStateOf(value) }
+    // Moves freely while dragged; the setting is written once, when the drag ends.
+    val slider = remember(value, steps, range) { SliderState(value, steps, range) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Text(label)
-        Slider(value = local, onValueChange = { local = it }, onValueChangeFinished = { onChange(local) }, valueRange = range, steps = steps)
+        Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
     }
 }
 
