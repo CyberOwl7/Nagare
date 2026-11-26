@@ -96,3 +96,176 @@ the debug and release apps both claim `nagare://anilist-auth`.
   It may be flaky under load; watch it.
 - A preload costs one stream-list request per show page opened (cached for 10 minutes). It's skipped when
   auto-pick is off or no addons are enabled.
+
+## Follow-up: code check (same branch, same day)
+
+The owner asked to check and optimize the code and fix every error. The build, tests and lint were already green.
+Everything below came from reading the code: one review per module, and every finding checked against the code
+before fixing. Each module has its own commit.
+
+### core:torrent
+
+- **Hybrid v1/v2 torrents never opened from a magnet.**
+  - Cause: once a hybrid torrent's metadata arrives, `handle.infoHash()` returns the truncated v2 hash, but the
+    metadata waiter is keyed by the magnet's v1 hash. The open waited the full timeout and reported "no reachable
+    peers".
+  - `loadMetadata` compared against the same "best" hash, so a hybrid torrent's saved metadata was deleted instead of
+    used.
+  - Fix: `hashesOf(info)` gives both hashes. `TorrentInfo.infoHashes()` is a non-owning view into native memory, so
+    the helper keeps the `TorrentInfo` reachable while reading it.
+  - The integration tests used to build magnets from `info.infoHash()` (the v2 hash), which is why they passed.
+    `seedBatch()` now seeds hybrid torrents (libtorrent's default) and opens them by their v1 hash, as addons do;
+    `seedBatch(v1Only = true)` covers v1. Six of the eight tests fail on the old engine.
+- **Preloads vs open:**
+  - `opening` (guarded by `claimLock`) keeps `preload()` off a torrent that `open()` is opening. Before, such a
+    preload could set every file to IGNORE and, after its TTL, remove the stream being watched.
+  - `close()` moves the torrent from `active` to `teardowns` in one step.
+- `joinOrAdd`: an add that joined another takes over the wait when that one gives up. The owner now completes or
+  cancels its waiter on every path; before, a joiner could hang until its own timeout.
+- Smaller fixes:
+  - A torrent with nothing playable is removed instead of left downloading.
+  - `open()` closes a stream whose caller was cancelled just as it became ready.
+  - Stats use `fileProgress(PIECE_GRANULARITY)`.
+  - `trimCache` measures each folder once.
+
+### core:model, core:sources, core:anilist
+
+- **Scores:** `SaveMediaListEntry` takes `scoreRaw` (out of 100). `score` is read in the user's own format.
+- **`Call.await(read)`** reads and parses the body inside OkHttp's callback.
+  - Before, `await()` resumed on the caller's dispatcher, and view models call from Main. HTTP/1.1 bodies were then
+    read on Main: StrictMode throws `NetworkOnMainThreadException` on a device, and Robolectric doesn't catch it.
+  - Cancelling now aborts a body that stalls halfway too.
+- `AnimeMappingClient.fetch` throws when neither ani.zip nor Kitsu answered. `AnimeMetadata.complete` is false when
+  only Kitsu answered.
+- `MetadataRepository` keeps known ids and doesn't stamp an incomplete answer as fresh.
+- `AniListException.status` carries the HTTP/GraphQL status. A stored token that AniList rejects falls back to an
+  anonymous request for public reads.
+- `ProgressRules.watchedUpTo` / `inProgress` are the one rule for "how far watched / what's partway". The Activity
+  feed and the show page's play button both use them. A rewatch (REPEATING) counts only the list's progress.
+- Also fixed:
+  - quality ranking bands;
+  - resolution parsing (needs the `p`, the name first, no stats line);
+  - batch heuristics;
+  - season finales (FINISHED with no next airing);
+  - reminders (last check before they're due);
+  - the extras regex (not on the root folder);
+  - `.5` recaps;
+  - `idPrefixes` (`startsWith`);
+  - the TMDB cached miss.
+
+### core:data
+
+- **`SyncMerge`:**
+  - A never-synced entry merges by progress even when a local edit is pending. Before, the push ran first and
+    overwrote AniList.
+  - A pending DELETE isn't undone by the pull.
+- **`SyncRepository`:**
+  - The first `push(holdNeverSynced = true)` leaves never-synced saves for after the pull.
+  - A per-entry `AniListException` with a status below 500 is skipped (`rejected`) and dropped after
+    `MAX_ATTEMPTS = 5`. A DELETE that gets 404 counts as done.
+  - An entry removed while its save was in flight queues a DELETE.
+  - An expired or undecryptable token marks `needsReauth` and throws.
+  - `logout()` runs under the sync mutex, with one `UPDATE` (`LibraryDao.forgetRemote`).
+- `CatalogRepository.cache` reads in chunks of 500. SQLite before 3.32 (API 26-30) allows 999 variables.
+- `savePlayback` calls `onEpisodeFinished` whenever an episode finishes; it's a no-op when the list is already past
+  that episode. That's what lets a rewatch move on.
+- `ReleaseRepository`:
+  - A `Mutex` keeps checks from overlapping.
+  - Posted keys are pruned against all library shows, not only those with a snapshot.
+  - Keys are merged inside `edit`.
+- The `@ApplicationScope` scope has a logging `CoroutineExceptionHandler`. `AddonRepository.refreshAll` rethrows
+  cancellation.
+- `AccountRepository`:
+  - `loginUrl()` records `loginStartedAt`.
+  - `completeExternalLogin` (MainActivity's `nagare://`) needs a login started in the last 30 minutes.
+  - `completeLogin` (the WebView) consumes the marker.
+
+### app
+
+- **Player:** progress, the end and errors are tagged with the media generation.
+  - `PlayerViewModel.published` is the generation and the request it plays. Before, the old episode's progress was
+    saved under the next episode's request.
+  - The activity `unload()`s (saves, then stops) when the state's media goes null, i.e. when another episode or
+    source is being prepared.
+  - `startPosition(media)` resumes from the live position after recreation.
+  - `onNewIntent` calls `vm.play()`.
+  - `onStop` always pauses.
+- **`PlaybackCoordinator`:**
+  - Streams have an owner (the player VM, or `EXTERNAL`). `release(owner)` and `stopAll()` cancel an open that's in
+    flight (it surfaces as "Streaming was stopped").
+  - The service isn't stopped between two torrents.
+  - `engine.start` runs on IO.
+  - `StreamingService` runs external opens and Stop in the application scope.
+- **MainActivity:**
+  - Pending routes navigate from a `LaunchedEffect` after `currentBackStackEntryFlow.first()`. The NavHost is in the
+    Scaffold's subcomposed content, so navigating during the first composition hit "setGraph() before getGraph()".
+  - Launch intents aren't replayed when there's saved state or `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`.
+  - Formats are rebuilt on resume.
+- **Navigation:** `go()` / `back()` only act when the current entry is RESUMED, which drops double taps during
+  transitions. Tab selection is left as is.
+- **Details:**
+  - Autoplay runs once (`SavedStateHandle`), before the details requests.
+  - `toggleWatched` also moves list progress back.
+  - `setProgress` turns COMPLETED into CURRENT when moving back.
+- **Other screens:**
+  - Browse: a Retry footer.
+  - Discover: the query is Compose state (`vm.query`); the genre collector does `drop(1)`, and refresh keeps the rows.
+  - The login WebView keeps its state in a saveable `Bundle`, and `canGoBack` is observable.
+- **Warnings:** the deprecated Material3 calls were moved to their replacements:
+  - `ListItem` content lambda;
+  - `SwipeToDismissBox(onDismiss)` + `reset()`;
+  - `rememberBottomSheetState`;
+  - `SliderState`;
+  - the v2 compose test rule.
+
+  The PiP params also get `setSourceRectHint`.
+
+### Left as is
+
+- `ExistingWorkPolicy.REPLACE` for the one-time sync: cancelling a running sync is harmless (saves are idempotent and
+  the op stays queued), and the alternatives drop edits (KEEP) or chain a full sync per edit (APPEND).
+- Lint `OldTargetApi` (targetSdk 36; 37 exists): raising it changes platform behaviour and needs a device test.
+- Lint `DiscouragedApi` (`sensorLandscape` on the player): it's ignored on large screens from Android 16, which is
+  fine.
+- Lint `PictureInPictureIssue` stays, although `setSourceRectHint` is now set: lint wants `setAutoEnterEnabled(true)`,
+  and the player enables auto-enter only while it plays (`pipParams(autoEnter = isPlaying)`), on purpose.
+- Clearing a score isn't sent: nothing in the app clears one, and sending 0 for null could wipe a score set on the
+  website.
+
+### How it was checked
+
+- `./gradlew test lintDebug assembleDebug --rerun-tasks` passes: no Kotlin warnings, 125 tests (1 skipped: IPv6,
+  which this container lacks), lint 0 errors and the 3 warnings above.
+- New tests cover:
+  - hybrid torrents;
+  - `scoreRaw`;
+  - the token fallback;
+  - mapping failures;
+  - ranking bands;
+  - parser cases;
+  - finales and reminders;
+  - extras and recaps;
+  - `idPrefixes`;
+  - the TMDB cache;
+  - rewatches;
+  - merge order;
+  - outbox rejection;
+  - expired tokens;
+  - logout.
+- **Not verified on a device:**
+  - the player changes (generation tagging, PiP pause, `onNewIntent`);
+  - the cold-start navigation crash;
+  - the login redirect check;
+  - the swipe-to-mark gesture on the new `SwipeToDismissBox` API.
+
+  The Robolectric smoke test passes, but it doesn't exercise those paths.
+
+### Gotchas
+
+- `./gradlew -q` hides Kotlin warnings (they're logged at WARN). Check them without `-q`, with `--rerun-tasks`.
+- **Android lint crashes on `AppSmokeTest.kt` if `coil3.annotation.DelicateCoilApi` is imported**
+  (`lintAnalyzeDebugUnitTest`, "Unexpected failure during lint analysis", a FIR resolve error). The class's
+  `@OptIn` names it in full instead. Cached lint results hide this: run with `--rerun-tasks`.
+- Kotlin can't smart-cast a property from another module (`e.status`): bind it to a local first.
+- `DiscoverViewModel.query` is a Compose `var`, so its setter clashes with a `setQuery()` function. The function is
+  `onQueryChange`.

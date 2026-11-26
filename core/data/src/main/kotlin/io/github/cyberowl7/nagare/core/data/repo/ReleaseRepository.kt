@@ -12,6 +12,8 @@ import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,10 +36,13 @@ class ReleaseRepository @Inject constructor(
         val posted = stringSetPreferencesKey("release_posted")
     }
 
+    /** One check at a time: the periodic and the "check now" work can overlap, and would post alerts twice. */
+    private val mutex = Mutex()
+
     /** Runs one check and returns the alerts to post; they count as posted once this returns. */
-    suspend fun check(nowSec: Long = System.currentTimeMillis() / 1000): List<ReleaseAlert> {
+    suspend fun check(nowSec: Long = System.currentTimeMillis() / 1000): List<ReleaseAlert> = mutex.withLock {
         val s = settings.current()
-        if (!s.alerts.enabled) return emptyList()
+        if (!s.alerts.enabled) return@withLock emptyList()
         val rows = libraryDao.observeAll().first()
         val ids = rows.filter { it.entry.toModel().status in s.alerts.statuses }.map { it.entry.anilistId }
         // Fresh schedules; offline, the cached ones still produce "aired" alerts from their airing times.
@@ -64,13 +69,14 @@ class ReleaseRepository @Inject constructor(
             }
         }
 
-        // Keep only keys of shows still watched, so the set doesn't grow forever.
-        val liveIds = plan.snapshots.keys.map { it.toString() }.toSet()
+        // Keep only keys of shows still in the library, so the set doesn't grow forever. All of them, not only those
+        // with a snapshot: a show before its premiere has none, and its reminder would go out again every check.
+        val liveIds = shows.map { it.second.id.toString() }.toSet()
         store.edit { p ->
             p[K.snapshots] = encodeSnapshots(plan.snapshots)
-            p[K.posted] = (posted + alerts.map { it.key }).filter { it.split(':').getOrNull(1) in liveIds }.toSet()
+            p[K.posted] = (p[K.posted].orEmpty() + alerts.map { it.key }).filter { it.split(':').getOrNull(1) in liveIds }.toSet()
         }
-        return alerts
+        alerts
     }
 
     internal companion object {

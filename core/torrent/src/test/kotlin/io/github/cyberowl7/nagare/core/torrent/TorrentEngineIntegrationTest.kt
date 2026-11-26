@@ -36,10 +36,14 @@ class TorrentEngineIntegrationTest {
         seeder?.takeIf { it.isRunning }?.stop()
     }
 
-    private class Seeded(val info: TorrentInfo, val port: Int, val ep1: File, val ep2: File)
+    /** [hash] is the v1 info-hash, the one addons put in magnets, also for hybrid v1/v2 torrents. */
+    private class Seeded(val info: TorrentInfo, val hash: String, val port: Int, val ep1: File, val ep2: File)
 
-    /** Seeds a two-episode batch from localhost; skips the test where libtorrent's native library can't load. */
-    private fun seedBatch(): Seeded {
+    /**
+     * Seeds a two-episode batch from localhost; skips the test where libtorrent's native library can't load.
+     * libtorrent makes hybrid v1/v2 torrents by default, as qBittorrent can; [v1Only] makes a plain v1 one.
+     */
+    private fun seedBatch(v1Only: Boolean = false): Seeded {
         val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
         assumeTrue("libtorrent native library unavailable: ${nativeError?.cause ?: nativeError}", nativeError == null)
 
@@ -50,8 +54,12 @@ class TorrentEngineIntegrationTest {
         val ep2 = File(batch, "[G] Show - 02 [1080p].mkv").apply { writeBytes(rnd.nextBytes(3_000_000)) }
         File(batch, "[G] Show - 02 [1080p].ass").writeText("[Script Info]")
 
-        val result = TorrentBuilder().path(batch).pieceSize(64 * 1024).generate()
-        val info = TorrentInfo.bdecode(result.entry().bencode())
+        val builder = TorrentBuilder().path(batch).pieceSize(64 * 1024)
+        if (v1Only) builder.flags(TorrentBuilder.V1_ONLY)
+        val info = TorrentInfo.bdecode(builder.generate().entry().bencode())
+        val hashes = info.infoHashes()
+        assertThat(hashes.hasV2()).isEqualTo(!v1Only)
+        val v1 = hashes.v1.toHex()
 
         val seeder = SessionManager(false).also { this.seeder = it }
         seeder.start(SessionParams(SettingsPack().listenInterfaces("127.0.0.1:0").apply { setEnableDht(false); setEnableLsd(false) }))
@@ -60,7 +68,7 @@ class TorrentEngineIntegrationTest {
         val deadline = System.currentTimeMillis() + 20_000
         while (!seedHandle.status().isSeeding && System.currentTimeMillis() < deadline) Thread.sleep(100)
         assertThat(seedHandle.status().isSeeding).isTrue()
-        return Seeded(info, seeder.swig().listen_port(), ep1, ep2)
+        return Seeded(info, v1, seeder.swig().listen_port(), ep1, ep2)
     }
 
     private fun engine(seeded: Seeded? = null, cache: File = tmp.newFolder("cache"), metadata: File? = null): TorrentEngine =
@@ -73,13 +81,16 @@ class TorrentEngineIntegrationTest {
         (URL(url).openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }.inputStream.readBytes()
 
     @Test
-    fun `streams the requested episode from a batch torrent`() = runBlocking {
-        val seeded = seedBatch()
-        val info = seeded.info
+    fun `streams the requested episode from a hybrid v1+v2 batch opened from its v1 magnet`() = streamsEpisode(seedBatch())
+
+    @Test
+    fun `streams the requested episode from a v1 batch`() = streamsEpisode(seedBatch(v1Only = true))
+
+    private fun streamsEpisode(seeded: Seeded) = runBlocking {
         val ep1 = seeded.ep1
         val ep2 = seeded.ep2
         val e = engine(seeded)
-        val stream = e.open(StreamSource.Torrent(info.infoHash().toHex()), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(stream.file.name).isEqualTo(ep2.name)
 
         // Seek to the middle first, like a player reading the container index, then read everything.
@@ -108,7 +119,7 @@ class TorrentEngineIntegrationTest {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")
         val e = engine(seeded, cache)
-        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val source = StreamSource.Torrent(seeded.hash)
         val first = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(readAll(first.url)).isEqualTo(seeded.ep2.readBytes())
 
@@ -129,7 +140,7 @@ class TorrentEngineIntegrationTest {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")
         val e = engine(seeded, cache)
-        val stream = e.open(StreamSource.Torrent(seeded.info.infoHash().toHex()), 2, "Show", metadataTimeoutMs = 30_000)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000)
         assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
         e.close(stream)
         val deadline = System.currentTimeMillis() + 20_000
@@ -165,7 +176,7 @@ class TorrentEngineIntegrationTest {
     fun `saved metadata opens a torrent without waiting for peers`() = runBlocking {
         val seeded = seedBatch()
         val metadata = tmp.newFolder("metadata")
-        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val source = StreamSource.Torrent(seeded.hash)
         val first = engine(seeded, metadata = metadata)
         val stream = first.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
@@ -186,7 +197,7 @@ class TorrentEngineIntegrationTest {
     fun `a preloaded episode is taken over by open, even while its metadata is still coming`() = runBlocking {
         val seeded = seedBatch()
         val e = engine(seeded)
-        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val source = StreamSource.Torrent(seeded.hash)
         // Opened right away: the preload's add is still waiting for metadata, and open() joins it.
         e.preload(source, episode = 2, displayName = "Show")
         val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
@@ -203,7 +214,7 @@ class TorrentEngineIntegrationTest {
         val cache = tmp.newFolder("cache")
         val e = engine(seeded, cache)
         e.preloadTtlMs = 3_000
-        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val source = StreamSource.Torrent(seeded.hash)
         e.preload(source, episode = 2, displayName = "Show")
         val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
         var deadline = System.currentTimeMillis() + 15_000

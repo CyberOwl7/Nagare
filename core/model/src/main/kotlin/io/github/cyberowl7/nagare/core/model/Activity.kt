@@ -65,8 +65,8 @@ object ActivityBuilder {
             val show = animeById[id] ?: return@mapNotNull null
             val entry = entries[id]
             val rows = historyById[id].orEmpty()
-            val watched = maxOf(entry?.progress ?: 0, rows.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
-            val partial = rows.filter { !it.watched && it.positionMs > 0 && it.episode > watched }.maxByOrNull { it.updatedAt }
+            val watched = ProgressRules.watchedUpTo(entry, rows)
+            val partial = ProgressRules.inProgress(entry, rows, watched)
             val behind = ((show.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
             if (partial == null && behind == 0) return@mapNotNull null
             UnfinishedShow(

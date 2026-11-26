@@ -27,7 +27,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var url by remember { mutableStateOf(vm.initialUrl) }
+    var url by rememberSaveable { mutableStateOf(vm.initialUrl) } // a pasted URL survives rotation
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Stream sources") },
@@ -74,7 +74,6 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
         LazyColumn {
             itemsIndexed(state.addons, key = { _, a -> a.transportUrl }) { i, addon ->
                 ListItem(
-                    headlineContent = { Text(addon.name) },
                     supportingContent = {
                         Text(
                             listOfNotNull(addon.version.takeIf { it.isNotBlank() }?.let { "v$it" }, addon.description).joinToString(" · "),
@@ -92,7 +91,7 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
                             IconButton(onClick = { vm.remove(addon) }) { Icon(Icons.Filled.Delete, "Remove") }
                         }
                     },
-                )
+                ) { Text(addon.name) }
             }
         }
     }

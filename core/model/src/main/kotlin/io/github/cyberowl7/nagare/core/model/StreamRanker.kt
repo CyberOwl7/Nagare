@@ -54,8 +54,12 @@ object StreamRanker {
 
     /** 0 is best: the highest resolution not above [max]; anything above [max] ranks after; unknown last. */
     internal fun qualityRank(quality: Quality, max: Quality): Int = when {
-        quality == Quality.UNKNOWN -> 1000
+        quality == Quality.UNKNOWN -> UNKNOWN_RANK
         quality.height <= max.height -> max.height - quality.height
-        else -> 500 + (quality.height - max.height) / 10
+        // Past every in-range height (at most 2160 apart), so a 1440p stream never beats a 480p one under a 1080p cap.
+        else -> ABOVE_MAX_RANK + (quality.height - max.height)
     }
+
+    private const val ABOVE_MAX_RANK = 10_000
+    private const val UNKNOWN_RANK = 20_000
 }

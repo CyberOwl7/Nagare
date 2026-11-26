@@ -50,6 +50,31 @@ object ProgressRules {
     }
 
     /** The episode to offer next: the first unwatched one after the list progress, if it exists. */
+    /**
+     * How far a show is watched: its list progress, or further when later episodes were watched. On a rewatch
+     * (REPEATING) only the list's progress counts: the episodes stay marked from the first time.
+     */
+    fun watchedUpTo(entry: LibraryEntry?, history: Collection<EpisodeProgress>): Int {
+        entry?.takeIf { it.status == ListStatus.REPEATING }?.let { return it.progress }
+        return maxOf(entry?.progress ?: 0, history.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
+    }
+
+    /**
+     * The episode past [watchedUpTo] that was stopped partway, most recent first; null when there's none. On a
+     * rewatch, an episode is partway when its position says so (rows from the first time sit at their end).
+     */
+    fun inProgress(
+        entry: LibraryEntry?,
+        history: Collection<EpisodeProgress>,
+        watchedUpTo: Int = watchedUpTo(entry, history),
+    ): EpisodeProgress? {
+        val repeating = entry?.status == ListStatus.REPEATING
+        return history.filter { row ->
+            row.positionMs > 0 && row.episode > watchedUpTo &&
+                if (repeating) !isFinished(row.positionMs, row.durationMs) else !row.watched
+        }.maxByOrNull { it.updatedAt }
+    }
+
     fun nextEpisode(progress: Int, available: Int?): Int? {
         val next = progress + 1
         return if (available == null || next <= available) next else null

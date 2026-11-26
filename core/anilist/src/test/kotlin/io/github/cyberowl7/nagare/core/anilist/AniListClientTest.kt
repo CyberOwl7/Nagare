@@ -83,8 +83,21 @@ class AniListClientTest {
         assertThat(vars["status"]!!.jsonPrimitive.content).isEqualTo("COMPLETED")
         assertThat(vars["progress"]!!.jsonPrimitive.int).isEqualTo(28)
         assertThat(vars.containsKey("score")).isFalse()
+        assertThat(vars.containsKey("scoreRaw")).isFalse()
         assertThat(saved.remoteId).isEqualTo(12)
         assertThat(saved.entry.score).isNull()
+    }
+
+    @Test
+    fun `save sends the score out of 100, whatever the user's scoring format`() = runTest {
+        server.enqueue(
+            MockResponse(body = """{"data":{"SaveMediaListEntry":{"id":12,"status":"CURRENT","progress":3,"score":8.5,"updatedAt":1,"media":$media}}}"""),
+        )
+        client.save(LibraryEntry(154587, ListStatus.CURRENT, 3, score = 8.5, updatedAt = 0))
+        val request = server.takeRequest()
+        val vars = Json.parseToJsonElement(request.body!!.utf8()).jsonObject["variables"]!!.jsonObject
+        assertThat(vars["scoreRaw"]!!.jsonPrimitive.int).isEqualTo(85)
+        assertThat(vars.containsKey("score")).isFalse()
     }
 
     @Test
@@ -198,4 +211,14 @@ class AniListClientTest {
         val e = runCatching { client.animeListOf("Hidden") }.exceptionOrNull()
         assertThat(e).hasMessageThat().contains("private")
     }
+
+    @Test
+    fun `public reads still work when AniList rejects the stored token`() = runTest {
+        server.enqueue(MockResponse(code = 400, body = """{"errors":[{"message":"Invalid token","status":400}],"data":null}"""))
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[]}}}"""))
+        assertThat(client.trending().items).isEmpty()
+        assertThat(server.takeRequest().headers["Authorization"]).isEqualTo("Bearer tok")
+        assertThat(server.takeRequest().headers["Authorization"]).isNull()
+    }
 }
+

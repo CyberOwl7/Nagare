@@ -29,6 +29,22 @@ class SyncMergeTest {
     }
 
     @Test
+    fun `an edit made before logging in doesn't roll back a show the tracker has further along`() {
+        val completed = LibraryEntry(1, ListStatus.COMPLETED, 12, updatedAt = 5)
+        val rewatchedOffline = LibraryEntry(1, ListStatus.CURRENT, 1, updatedAt = 10)
+        assertThat(SyncMerge.merge(rewatchedOffline, completed, localHasPendingChange = true, localWasEverSynced = false))
+            .isEqualTo(SyncMerge.Result.UseRemote(completed))
+        assertThat(SyncMerge.merge(local, remote, localHasPendingChange = true, localWasEverSynced = false))
+            .isEqualTo(SyncMerge.Result.KeepLocalAndPush(local))
+    }
+
+    @Test
+    fun `a removal waiting to be pushed isn't undone by the pull`() {
+        assertThat(SyncMerge.merge(null, remote, localHasPendingChange = true, localWasEverSynced = true))
+            .isEqualTo(SyncMerge.Result.Unchanged)
+    }
+
+    @Test
     fun `identical content is unchanged`() {
         assertThat(SyncMerge.merge(local, local.copy(updatedAt = 99), false, true)).isEqualTo(SyncMerge.Result.Unchanged)
         assertThat(SyncMerge.merge(null, null, false, false)).isEqualTo(SyncMerge.Result.Unchanged)

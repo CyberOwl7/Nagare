@@ -37,4 +37,12 @@ class AddonTest {
             .containsExactly(StreamQuery("movie", "kitsu:42"), StreamQuery("movie", "tt123")).inOrder()
         assertThat(StreamQueryPlanner.plan(addon(listOf("tt"), types = listOf("movie")), mapping, ep, 14, false)).isEmpty()
     }
+
+    @Test
+    fun `id prefixes match the start of the id, as in the stremio protocol`() {
+        assertThat(StreamQueryPlanner.plan(addon(listOf("kitsu:")), mapping, ep, 14, false))
+            .containsExactly(StreamQuery("series", "kitsu:42:14"))
+        assertThat(StreamQueryPlanner.plan(addon(listOf("imdb")), mapping, ep, 14, false)).isEmpty()
+    }
 }
+

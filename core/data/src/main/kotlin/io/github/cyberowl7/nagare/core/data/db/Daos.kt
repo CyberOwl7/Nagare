@@ -51,6 +51,10 @@ data class LibraryRow(
 
 @Dao
 interface LibraryDao {
+    /** After logging out: every entry is never-synced again, so a later login merges instead of deleting. */
+    @Query("UPDATE library SET remoteId = NULL, everSynced = 0")
+    suspend fun forgetRemote()
+
     @Transaction
     @Query("SELECT * FROM library ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<LibraryRow>>

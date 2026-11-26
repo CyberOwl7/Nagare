@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -148,7 +149,10 @@ class PlayerActivity : ComponentActivity() {
             val settings = settingsRepository.current()
             buildPlayer(settings)
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                vm.state.collect { s -> s.media?.let(::load) }
+                vm.state.collect { s ->
+                    val media = s.media
+                    if (media != null) load(media) else if (loadedGeneration != -1) unload()
+                }
             }
         }
         lifecycleScope.launch {
@@ -157,7 +161,7 @@ class PlayerActivity : ComponentActivity() {
                     player?.let { p ->
                         positionMs = p.currentPosition
                         durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
-                        if (p.isPlaying) vm.onProgress(positionMs, durationMs)
+                        if (p.isPlaying) vm.onProgress(loadedGeneration, positionMs, durationMs)
                     }
                     delay(1_000)
                 }
@@ -200,7 +204,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, p.duration.takeIf { it != C.TIME_UNSET } ?: 0)
-                if (state == Player.STATE_ENDED) vm.onEnded(p.duration.coerceAtLeast(0))
+                if (state == Player.STATE_ENDED) vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0))
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -211,7 +215,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 // The on-screen message is a guess from the error code; keep the real cause in logcat.
                 Log.w(TAG, "Playback failed: ${error.errorCodeName}", error)
-                vm.onPlayerError(playbackErrorMessage(error))
+                vm.onPlayerError(loadedGeneration, playbackErrorMessage(error))
             }
         })
         playerView.player = p
@@ -223,15 +227,31 @@ class PlayerActivity : ComponentActivity() {
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
         httpFactory.setDefaultRequestProperties(media.headers)
-        p.setMediaItem(MediaItem.fromUri(media.url), media.startPositionMs)
+        p.setMediaItem(MediaItem.fromUri(media.url), vm.startPosition(media))
         p.prepare()
         p.playWhenReady = true
+    }
+
+    /** Another episode or source is being prepared: stop this one (its stream may be closing), keeping its place. */
+    private fun unload() {
+        saveProgress()
+        player?.stop()
+        loadedGeneration = -1
     }
 
     private fun saveProgress() {
         val p = player ?: return
         val duration = p.duration
-        if (duration != C.TIME_UNSET && duration > 0) vm.onProgress(p.currentPosition, duration, force = true)
+        if (duration != C.TIME_UNSET && duration > 0) vm.onProgress(loadedGeneration, p.currentPosition, duration, force = true)
+    }
+
+    /** singleTask: asked for another episode while open (from PiP, a notification), play that one. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val request = intent.getStringExtra(EXTRA_REQUEST) ?: return
+        saveProgress()
+        vm.play(PlaybackRequest.decode(request))
     }
 
     override fun onUserLeaveHint() {
@@ -242,11 +262,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** On Android 12+, the system enters PiP by itself when leaving while playing (smoother animation). */
-    private fun pipParams(autoEnter: Boolean): PictureInPictureParams =
-        PictureInPictureParams.Builder()
+    private fun pipParams(autoEnter: Boolean): PictureInPictureParams {
+        // Where the video is on screen: the system animates from there into the PiP window.
+        val videoBounds = Rect().takeIf { playerView.getGlobalVisibleRect(it) }
+        return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
+            .apply { videoBounds?.let(::setSourceRectHint) }
             .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(autoEnter) }
             .build()
+    }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
@@ -257,8 +281,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         saveProgress()
-        // Leaving PiP (closing the window) stops the activity: pause then.
-        if (!isInPictureInPictureMode) player?.pause()
+        // Stopped means not visible (a PiP window is only paused): pause. Not only outside PiP, because on Android
+        // 8-13 closing the PiP window stops the activity before it leaves PiP mode.
+        player?.pause()
     }
 
     override fun onDestroy() {
@@ -403,14 +428,6 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun SourceRow(stream: Stream, current: Boolean, tried: Boolean, onClick: () -> Unit) {
         ListItem(
-            headlineContent = {
-                Text(
-                    stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
             supportingContent = {
                 Text(
                     listOfNotNull(
@@ -424,7 +441,14 @@ class PlayerActivity : ComponentActivity() {
             },
             trailingContent = { if (current) Icon(Icons.Filled.Check, "Playing") },
             modifier = Modifier.clickable(onClick = onClick),
-        )
+        ) {
+            Text(
+                stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 
     @Composable

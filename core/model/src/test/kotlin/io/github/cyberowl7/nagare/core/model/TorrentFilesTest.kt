@@ -22,6 +22,24 @@ class TorrentFilesTest {
     }
 
     @Test
+    fun `a recap episode isn't read as its whole-number neighbour`() {
+        assertThat(EpisodeNumberParser.parse("[G] Show - 05.5 [1080p].mkv")).isNotEqualTo(5)
+        assertThat(EpisodeNumberParser.parse("Show.05.5.mkv")).isNotEqualTo(5)
+        assertThat(EpisodeNumberParser.parse("Show.05.WEB-DL.mkv")).isEqualTo(5)
+    }
+
+    @Test
+    fun `a batch named after its specials still picks episodes by number`() {
+        val root = "[G] Show (Season 1 + OVA + Specials) [BD 1080p]"
+        val files = listOf(
+            TorrentFile(0, "$root/[G] Show - 04 [1080p].mkv", 1300),
+            TorrentFile(1, "$root/[G] Show - 05 [1080p].mkv", 1000),
+            TorrentFile(2, "$root/Specials/[G] Show - Special 01 [1080p].mkv", 900),
+        )
+        assertThat(TorrentFileSelector.select(files, null, null, 5)?.index).isEqualTo(1)
+    }
+
+    @Test
     fun `no episode number in movie names`() {
         assertThat(EpisodeNumberParser.parse("Movie (2019) [1080p BD x265 10bit].mkv")).isNull()
     }

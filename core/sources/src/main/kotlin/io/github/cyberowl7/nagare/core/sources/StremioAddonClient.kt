@@ -120,9 +120,9 @@ class StremioAddonClient(private val http: OkHttpClient) {
 
     private suspend fun get(url: String): String {
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        http.newCall(request).await().use { response ->
+        return http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${request.url.host}")
-            return response.body.string()
+            response.body.string()
         }
     }
 }

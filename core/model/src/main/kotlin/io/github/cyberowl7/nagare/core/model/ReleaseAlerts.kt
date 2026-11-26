@@ -58,10 +58,18 @@ data class ReleasePlan(
 
 /** Decides which release notifications are due. Pure, so it's unit-tested; the worker does the I/O. */
 object ReleaseAlerts {
-    /** The newest aired episode: AniList's count, or the scheduled one once its airing time has passed. */
+    /**
+     * The newest aired episode: AniList's count, or the scheduled one once its airing time has passed. A finished
+     * show has no next airing any more, so its last episode counts: that's how a season finale gets announced.
+     */
     fun airedEpisode(anime: Anime, nowSec: Long): Int? {
         val scheduled = anime.nextAiringEpisode?.takeIf { anime.nextAiringAtEpochSec?.let { it <= nowSec } == true }
-        val aired = listOfNotNull(anime.availableEpisodes?.takeIf { anime.nextAiringEpisode != null }, scheduled).maxOrNull()
+        val counted = when {
+            anime.nextAiringEpisode != null -> anime.availableEpisodes
+            anime.status == AiringStatus.FINISHED -> anime.episodes
+            else -> null
+        }
+        val aired = listOfNotNull(counted, scheduled).maxOrNull()
         return aired?.takeIf { it > 0 }
     }
 
@@ -108,11 +116,12 @@ object ReleaseAlerts {
                 checks += StreamCheck(anime, snapshot.episode)
             }
 
-            // Reminder ahead of the next airing.
+            // Reminder ahead of the next airing, on the last run before the reminder is due: runs are
+            // checkIntervalMinutes apart, so waiting for one inside the reminder window would miss most of them.
             val nextEp = anime.nextAiringEpisode
             val nextAt = anime.nextAiringAtEpochSec
-            if (settings.remindBeforeMinutes > 0 && nextEp != null && nextAt != null &&
-                nextAt > nowSec && nextAt - nowSec <= settings.remindBeforeMinutes * 60L
+            if (settings.remindBeforeMinutes > 0 && nextEp != null && nextAt != null && nextAt > nowSec &&
+                nextAt - nowSec < (settings.remindBeforeMinutes + settings.checkIntervalMinutes.coerceAtLeast(0)) * 60L
             ) {
                 ReleaseAlert.Reminder(anime, nextEp, nextAt).takeIf { it.key !in posted }?.let(alerts::add)
             }

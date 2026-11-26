@@ -84,4 +84,21 @@ class ActivityBuilderTest {
         val yesterday = feed.timeline[1].events.filterIsInstance<TimelineEvent.Watched>().map { it.from to it.to }
         assertThat(yesterday).containsExactly(4 to 4, 7 to 7)
     }
+
+    @Test
+    fun `a rewatch shows up in continue watching, from its own progress`() {
+        val firstRun = (1..12).map { watched(1, it, now - 30 * day + it) }
+        val rewatching = EpisodeProgress(1, 4, 300_000, 1_400_000, watched = true, updatedAt = now - 60_000)
+        val feed = ActivityBuilder.build(
+            library = listOf(entry(1, ListStatus.REPEATING, 3) to show(1)),
+            history = firstRun.filter { it.episode != 4 } + rewatching,
+            anime = emptyMap(), nowMs = now, zone = zone,
+        )
+        with(feed.unfinished.single()) {
+            assertThat(nextEpisode).isEqualTo(4)
+            assertThat(progress?.positionMs).isEqualTo(300_000)
+            assertThat(behind).isEqualTo(9)
+        }
+    }
 }
+

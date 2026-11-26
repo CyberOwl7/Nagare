@@ -163,7 +163,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
 
         /** The address as a URL host: IPv6 literals need brackets (`[::1]`). */
         internal fun urlHost(address: InetAddress): String {
-            val host = address.hostAddress.substringBefore('%')
+            val host = address.hostAddress.orEmpty().substringBefore('%')
             return if (address is Inet6Address) "[$host]" else host
         }
 

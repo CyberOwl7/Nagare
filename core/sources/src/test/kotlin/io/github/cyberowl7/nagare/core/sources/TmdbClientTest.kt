@@ -45,5 +45,8 @@ class TmdbClientTest {
         assertThat(second.url.queryParameter("external_source")).isEqualTo("imdb_id")
         assertThat(second.url.queryParameter("api_key")).isNull()
         assertThat(second.headers["Authorization"]).isEqualTo("Bearer eyJtoken")
+        // Asked again: the tvdb miss is cached, and the imdb backdrop still comes back, without new requests.
+        assertThat(client.backdrop(IdMapping(anilistId = 1, tvdbId = 5, imdbId = "tt1"), "eyJtoken")).isEqualTo("https://img/w1280/m.jpg")
+        assertThat(server.requestCount).isEqualTo(2)
     }
 }

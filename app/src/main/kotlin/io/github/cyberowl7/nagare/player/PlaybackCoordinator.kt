@@ -8,9 +8,16 @@ import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.core.torrent.TorrentStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,6 +28,9 @@ data class PreparedStream(val url: String, val headers: Map<String, String>, val
 /**
  * Turns a [PlaybackRequest] into a playable URL: direct links as they are, torrents through [TorrentEngine].
  * Keeps the torrent session in a foreground service while a torrent streams.
+ *
+ * Each stream belongs to whoever prepared it (the in-app player, or [EXTERNAL]), so one closing doesn't stop the
+ * other's stream.
  */
 @Singleton
 class PlaybackCoordinator @Inject constructor(
@@ -30,23 +40,37 @@ class PlaybackCoordinator @Inject constructor(
 ) {
     private val mutex = Mutex()
     private var current: TorrentStream? = null
+    private var currentOwner: Any? = null
+
+    /** The torrent being opened, and for whom: stopping cancels it instead of waiting for its peers under [mutex]. */
+    @Volatile
+    private var opening: Pair<Any, Job>? = null
 
     val stats: StateFlow<StreamStats?> = engine.stats
 
-    suspend fun prepare(request: PlaybackRequest): PreparedStream = mutex.withLock {
-        releaseLocked()
+    /** Prepares [request] for [owner], replacing whatever streamed before. */
+    suspend fun prepare(request: PlaybackRequest, owner: Any): PreparedStream = mutex.withLock {
+        // The service stays up from one torrent to the next: stopping it here would also cancel an external open
+        // running in it.
+        val wasStreaming = closeCurrent()
         when (val source = request.source) {
-            is StreamSource.Http -> PreparedStream(source.url, source.headers, isTorrent = false)
+            is StreamSource.Http -> {
+                if (wasStreaming) StreamingService.stop(context)
+                PreparedStream(source.url, source.headers, isTorrent = false)
+            }
             is StreamSource.Torrent -> {
                 val s = settings.current()
                 if (s.wifiOnly && isMetered()) {
+                    if (wasStreaming) StreamingService.stop(context)
                     throw IOException("Torrent streaming is set to Wi-Fi only, and this connection is metered")
                 }
-                engine.start(s.torrent)
+                // Loads the native library and starts the session the first time: not on the main thread.
+                withContext(Dispatchers.IO) { engine.start(s.torrent) }
                 StreamingService.keepAlive(context, request.title)
                 try {
-                    val stream = engine.open(source, request.episode, request.title)
+                    val stream = open(source, request, owner)
                     current = stream
+                    currentOwner = owner
                     PreparedStream(stream.url, emptyMap(), isTorrent = true)
                 } catch (e: Exception) {
                     StreamingService.stop(context)
@@ -56,7 +80,31 @@ class PlaybackCoordinator @Inject constructor(
         }
     }
 
-    suspend fun release() = mutex.withLock { releaseLocked() }
+    private suspend fun open(source: StreamSource.Torrent, request: PlaybackRequest, owner: Any): TorrentStream =
+        coroutineScope {
+            val job = async { engine.open(source, request.episode, request.title) }
+            opening = owner to job
+            try {
+                job.await()
+            } catch (e: CancellationException) {
+                ensureActive() // the caller itself was cancelled: stay cancelled
+                throw IOException("Streaming was stopped", e)
+            } finally {
+                opening = null
+            }
+        }
+
+    /** Stops [owner]'s stream, if it's still the one streaming; a torrent it's still opening is given up. */
+    suspend fun release(owner: Any) {
+        opening?.takeIf { it.first === owner }?.second?.cancel()
+        mutex.withLock { if (currentOwner === owner) releaseLocked() }
+    }
+
+    /** Stops whatever streams (the notification's Stop), without waiting for a torrent still finding peers. */
+    suspend fun stopAll() {
+        opening?.second?.cancel()
+        mutex.withLock { releaseLocked() }
+    }
 
     /** Starts the torrent session early (on a show page), so DHT already knows peers when playback starts. */
     suspend fun warmUp() {
@@ -73,18 +121,30 @@ class PlaybackCoordinator @Inject constructor(
         val source = request.source as? StreamSource.Torrent ?: return
         val s = settings.current()
         if (!s.torrent.preload || isMetered()) return
-        engine.start(s.torrent)
+        withContext(Dispatchers.IO) { engine.start(s.torrent) }
         engine.preload(source, request.episode, request.title)
     }
 
-    private fun releaseLocked() {
-        current?.let { engine.close(it) }
-        if (current != null) StreamingService.stop(context)
+    /** Closes the current torrent stream, if any; true if there was one. */
+    private fun closeCurrent(): Boolean {
+        val stream = current ?: return false
+        engine.close(stream)
         current = null
+        currentOwner = null
+        return true
+    }
+
+    private fun releaseLocked() {
+        if (closeCurrent()) StreamingService.stop(context)
     }
 
     private fun isMetered(): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         return cm.isActiveNetworkMetered
+    }
+
+    companion object {
+        /** The owner of streams opened in an external player. */
+        val EXTERNAL = Any()
     }
 }

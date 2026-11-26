@@ -15,6 +15,34 @@ object StreamParser {
     private val trailingGroupRegex = Regex("""-([A-Za-z0-9]{2,20})(?:\.[a-z0-9]{2,4})?$""")
     private val statsLineMarkers = listOf("👤", "💾", "⚙")
 
+    // Compiled once: an episode's stream list is hundreds of streams, each parsed with all of these.
+    // Resolutions need their "p" (or a width): a bare 1080 or 720 is as likely an episode number or a seeder count.
+    private val qualityPatterns = listOf(
+        Quality.P2160 to Regex("""\b(2160p|4k|uhd|\d{3,4}x2160)\b"""),
+        Quality.P1440 to Regex("""\b(1440p|\d{3,4}x1440)\b"""),
+        Quality.P1080 to Regex("""\b(1080[pi]|\d{3,4}x1080)\b"""),
+        Quality.P720 to Regex("""\b(720p|\d{3,4}x720)\b"""),
+        Quality.P576 to Regex("""\b(576p|\d{3,4}x576)\b"""),
+        Quality.P480 to Regex("""\b(480p|\d{3,4}x480)\b"""),
+        Quality.P360 to Regex("""\b(360p|\d{3,4}x360)\b"""),
+    )
+    private val tagPatterns = listOf(
+        StreamTag.HEVC to Regex("""\b(hevc|x265|h\.?265)\b"""),
+        StreamTag.AV1 to Regex("""\bav1\b"""),
+        StreamTag.TEN_BIT to Regex("""\b(10.?bit|hi10p?)\b"""),
+        StreamTag.HDR to Regex("""\bhdr(10\+?)?\b"""),
+        StreamTag.DOLBY_VISION to Regex("""\b(dv|dovi|dolby.?vision)\b"""),
+        StreamTag.DUAL_AUDIO to Regex("""dual.?audio"""),
+        StreamTag.MULTI_SUBS to Regex("""multi.?subs?"""),
+        StreamTag.DUBBED to Regex("""\bdub(bed)?\b"""),
+        StreamTag.BLURAY to Regex("""\b(bd|bluray|blu-ray|bdrip|bdremux)\b"""),
+        StreamTag.WEB to Regex("""\bweb(-?dl|-?rip)?\b"""),
+    )
+    private val cachedRegex = Regex("""\[[A-Z]{2,3}(\+|⚡)]""")
+    private val batchWordRegex = Regex("""\b(batch|complete)\b""")
+    private val seasonRegex = Regex("""\b(season|s\d{1,2}(?!e\d))\b""")
+    private val rangeRegex = Regex("""\b(\d{1,4})\s?[-~]\s?(\d{1,4})\b""")
+
     data class Parsed(
         val quality: Quality,
         val seeders: Int?,
@@ -35,8 +63,11 @@ object StreamParser {
         val tags = parseTags(text, isCached = isCached(name))
         val batch = fileName != null && torrentName != null && fileName != torrentName &&
             looksLikeBatch(torrentName)
+        // Addons put the resolution in the name; otherwise the torrent and file names (not the stats line) tell.
+        val quality = parseQuality(name).takeIf { it != Quality.UNKNOWN }
+            ?: parseQuality((contentLines + listOfNotNull(filenameHint)).joinToString("\n"))
         return Parsed(
-            quality = parseQuality(text),
+            quality = quality,
             seeders = seedersRegex.find(text)?.groupValues?.get(1)?.toIntOrNull(),
             sizeBytes = sizeRegex.find(text)?.let { parseSize(it.groupValues[1], it.groupValues[2]) },
             provider = providerRegex.find(title)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() },
@@ -49,37 +80,18 @@ object StreamParser {
 
     fun parseQuality(text: String): Quality {
         val t = text.lowercase()
-        return when {
-            Regex("""\b(2160p|4k|uhd)\b""").containsMatchIn(t) -> Quality.P2160
-            "1440p" in t -> Quality.P1440
-            Regex("""\b1080[pi]?\b""").containsMatchIn(t) -> Quality.P1080
-            Regex("""\b720p?\b""").containsMatchIn(t) -> Quality.P720
-            "576p" in t -> Quality.P576
-            Regex("""\b480p?\b""").containsMatchIn(t) -> Quality.P480
-            "360p" in t -> Quality.P360
-            else -> Quality.UNKNOWN
-        }
+        return qualityPatterns.firstOrNull { (_, regex) -> regex.containsMatchIn(t) }?.first ?: Quality.UNKNOWN
     }
 
     fun parseTags(text: String, isCached: Boolean = false): Set<StreamTag> {
         val t = text.lowercase()
-        val tags = mutableSetOf<StreamTag>()
-        if (Regex("""\b(hevc|x265|h\.?265)\b""").containsMatchIn(t)) tags += StreamTag.HEVC
-        if (Regex("""\bav1\b""").containsMatchIn(t)) tags += StreamTag.AV1
-        if (Regex("""\b(10.?bit|hi10p?)\b""").containsMatchIn(t)) tags += StreamTag.TEN_BIT
-        if (Regex("""\bhdr(10\+?)?\b""").containsMatchIn(t)) tags += StreamTag.HDR
-        if (Regex("""\b(dv|dovi|dolby.?vision)\b""").containsMatchIn(t)) tags += StreamTag.DOLBY_VISION
-        if (Regex("""dual.?audio""").containsMatchIn(t)) tags += StreamTag.DUAL_AUDIO
-        if (Regex("""multi.?subs?""").containsMatchIn(t)) tags += StreamTag.MULTI_SUBS
-        if (Regex("""\bdub(bed)?\b""").containsMatchIn(t)) tags += StreamTag.DUBBED
-        if (Regex("""\b(bd|bluray|blu-ray|bdrip|bdremux)\b""").containsMatchIn(t)) tags += StreamTag.BLURAY
-        if (Regex("""\bweb(-?dl|-?rip)?\b""").containsMatchIn(t)) tags += StreamTag.WEB
+        val tags = tagPatterns.filter { (_, regex) -> regex.containsMatchIn(t) }.mapTo(mutableSetOf()) { it.first }
         if (isCached) tags += StreamTag.CACHED
         return tags
     }
 
     /** Debrid-enabled addons mark instantly available streams like "[RD+]" or "[TB⚡]". */
-    fun isCached(name: String): Boolean = Regex("""\[[A-Z]{2,3}(\+|⚡)]""").containsMatchIn(name)
+    fun isCached(name: String): Boolean = cachedRegex.containsMatchIn(name)
 
     fun parseReleaseGroup(fileOrTorrentName: String?): String? {
         if (fileOrTorrentName.isNullOrBlank()) return null
@@ -102,6 +114,15 @@ object StreamParser {
 
     private fun looksLikeBatch(torrentName: String): Boolean {
         val t = torrentName.lowercase()
-        return Regex("""\b(batch|complete|season|s\d{1,2}(?!e\d)|\d{1,4}\s?[-~]\s?\d{1,4})\b""").containsMatchIn(t)
+        if (batchWordRegex.containsMatchIn(t)) return true
+        // An episode range: increasing, and padded alike ("01-12", "01 ~ 24") or written tight ("1-12"). Not a
+        // title's number before the episode ("Mob Psycho 100 - 05", "Season 2 - 05") or a date ("2024-10-05").
+        val range = rangeRegex.findAll(t).any { m ->
+            val (from, to) = m.destructured
+            from.toInt() < to.toInt() && (from.length == to.length || m.value.none(Char::isWhitespace))
+        }
+        if (range) return true
+        // "Season 2" and "S01" also name single episodes ("Show Season 2 - 05"): only a batch without an episode.
+        return seasonRegex.containsMatchIn(t) && EpisodeNumberParser.parse(torrentName) == null
     }
 }

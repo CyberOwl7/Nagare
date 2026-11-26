@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.IdMapping
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +15,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-data class AnimeMetadata(val mapping: IdMapping, val episodes: List<Episode>)
+data class AnimeMetadata(
+    val mapping: IdMapping,
+    val episodes: List<Episode>,
+    /** False when ani.zip couldn't be reached and only the Kitsu fallback answered: worth asking again soon. */
+    val complete: Boolean = true,
+)
 
 /**
  * Resolves the ids addons need (Kitsu, IMDb) and per-episode metadata for an AniList entry.
@@ -28,17 +34,35 @@ class AnimeMappingClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    /**
+     * Throws when neither source could be reached, so that callers keep the ids they have instead of caching none
+     * (offline, the result would otherwise be an empty mapping that looks like a real answer).
+     */
     suspend fun fetch(anilistId: Int, malId: Int?): AnimeMetadata {
-        val aniZip = runCatching { fetchAniZip(anilistId) }.getOrNull()
+        // "No such entry" (404) is an answer; anything else means ani.zip couldn't be asked.
+        var aniZipError: Exception? = null
+        val aniZip = try {
+            fetchAniZip(anilistId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is HttpException || e.code != 404) aniZipError = e
+            null
+        }
         var mapping = aniZip?.mapping ?: IdMapping(anilistId = anilistId, malId = malId)
         if (mapping.malId == null && malId != null) mapping = mapping.copy(malId = malId)
         if (mapping.kitsuId == null) {
-            val kitsu = runCatching {
+            val kitsu = try {
                 mapping.malId?.let { kitsuIdFor("myanimelist/anime", it) } ?: kitsuIdFor("anilist/anime", anilistId)
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (kitsu != null) mapping = mapping.copy(kitsuId = kitsu)
         }
-        return AnimeMetadata(mapping, aniZip?.episodes ?: emptyList())
+        if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
+        return AnimeMetadata(mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null)
     }
 
     internal suspend fun fetchAniZip(anilistId: Int): AnimeMetadata {
@@ -88,9 +112,9 @@ class AnimeMappingClient(
 
     private suspend fun get(url: HttpUrl): String {
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        http.newCall(request).await().use { response ->
+        return http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${url.host}")
-            return response.body.string()
+            response.body.string()
         }
     }
 }

@@ -52,6 +52,8 @@ class SyncRepositoryTest {
     private val remote = mutableMapOf<Int, Triple<Long, String, Int>>() // mediaId -> (entryId, status, progress)
     private var nextRemoteId = 100L
     private var failAuth = false
+    /** A media id whose saves AniList refuses (a validation error), as it would every time. */
+    private var refuse: Int? = null
 
     private val show = Anime(1, AnimeTitle("Show"), episodes = 12)
 
@@ -70,6 +72,8 @@ class SyncRepositoryTest {
                 if (failAuth) return MockResponse(code = 400, body = """{"errors":[{"message":"Invalid token"}]}""")
                 val body = request.body!!.utf8()
                 return when {
+                    "SaveMediaListEntry" in body && save.find(body)!!.groupValues[1].toInt() == refuse ->
+                        MockResponse(code = 400, body = """{"errors":[{"message":"Validation error.","status":400}],"data":null}""")
                     "SaveMediaListEntry" in body -> {
                         val (mediaId, status, progress) = save.find(body)!!.destructured
                         val id = remote[mediaId.toInt()]?.first ?: nextRemoteId++
@@ -239,4 +243,54 @@ class SyncRepositoryTest {
         runCatching { sync.sync() }
         assertThat(accounts.syncStatus.first().lastError).contains("Log in again")
     }
+
+    @Test
+    fun `an edit made before logging in doesn't roll back what AniList has further along`() = runBlocking {
+        remote[1] = Triple(100, "COMPLETED", 12)
+        // Logged out: rewatching episode 1 makes a local CURRENT 1, queued for AniList.
+        library.savePlayback(show, 1, positionMs = 1_400_000, durationMs = 1_440_000, streamKey = null)
+        login()
+        sync.sync()
+        assertThat(remote[1]).isEqualTo(Triple(100L, "COMPLETED", 12))
+        assertThat(db.libraryDao().get(1)!!.status).isEqualTo("COMPLETED")
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `a change AniList refuses doesn't hold up the rest`() = runBlocking {
+        login()
+        library.setProgress(show, 2)
+        library.setProgress(Anime(3, AnimeTitle("Three"), episodes = 12), 4)
+        refuse = 1
+        val outcome = sync.sync() as SyncOutcome.Done
+        assertThat(outcome.pushed).isEqualTo(1)
+        assertThat(remote[3]!!.third).isEqualTo(4)
+        val left = db.syncDao().pending().single()
+        assertThat(left.anilistId).isEqualTo(1)
+        assertThat(left.attempts).isEqualTo(1)
+        // Refused every time: dropped after a few syncs, not retried forever.
+        repeat(4) { sync.sync() }
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `an expired login asks to log in again instead of quietly not syncing`() = runBlocking {
+        accounts.save("token", System.currentTimeMillis() - 1_000, 7, "me", null)
+        assertThrows(AniListAuthException::class.java) { runBlocking { sync.sync() } }
+        assertThat(accounts.account.first()!!.needsReauth).isTrue()
+    }
+
+    @Test
+    fun `logging out keeps the library, as never synced`() = runBlocking {
+        login()
+        library.markWatched(show, 1)
+        sync.sync()
+        sync.logout()
+        assertThat(accounts.account.first()).isNull()
+        val entry = db.libraryDao().get(1)!!
+        assertThat(entry.everSynced).isFalse()
+        assertThat(entry.remoteId).isNull()
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
 }
+

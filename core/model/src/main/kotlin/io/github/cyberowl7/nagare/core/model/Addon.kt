@@ -41,13 +41,12 @@ data class StreamQuery(val type: String, val id: String)
 object StreamQueryPlanner {
     fun plan(addon: Addon, mapping: IdMapping, episode: Episode?, episodeNumber: Int, isMovie: Boolean): List<StreamQuery> {
         val type = if (isMovie) "movie" else "series"
-        val accepts = { prefix: String -> addon.streamIdPrefixes.isEmpty() || prefix in addon.streamIdPrefixes }
         val queries = mutableListOf<StreamQuery>()
-        if (mapping.kitsuId != null && accepts("kitsu")) {
+        if (mapping.kitsuId != null) {
             val id = if (isMovie) "kitsu:${mapping.kitsuId}" else "kitsu:${mapping.kitsuId}:$episodeNumber"
             queries += StreamQuery(type, id)
         }
-        if (mapping.imdbId != null && accepts("tt")) {
+        if (mapping.imdbId != null) {
             when {
                 isMovie -> queries += StreamQuery("movie", mapping.imdbId)
                 episode?.seasonNumber != null && episode.seasonEpisode != null ->
@@ -55,6 +54,11 @@ object StreamQueryPlanner {
             }
         }
         val supportedTypes = addon.streamTypes
-        return queries.filter { supportedTypes.isEmpty() || it.type in supportedTypes || "anime" in supportedTypes }
+        // As in the Stremio protocol, an addon is asked for the ids that start with one of its prefixes
+        // ("kitsu" and "kitsu:" both match "kitsu:123:4").
+        val prefixes = addon.streamIdPrefixes
+        return queries
+            .filter { q -> prefixes.isEmpty() || prefixes.any { q.id.startsWith(it) } }
+            .filter { supportedTypes.isEmpty() || it.type in supportedTypes || "anime" in supportedTypes }
     }
 }

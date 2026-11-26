@@ -10,7 +10,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -49,7 +49,9 @@ import javax.inject.Inject
  * Launches the real app (real Hilt graph, Room, DataStore; AniList and ani.zip from [FakeApis]) with a seeded watch
  * history, walks through every main screen and saves a screenshot of each to build/screenshots.
  */
-@OptIn(ExperimentalTestApi::class)
+// DelicateCoilApi: setUnsafe replaces the app's image loader, which is what this test wants. Named in full on purpose:
+// importing it makes Android lint's Kotlin analysis of this file crash.
+@OptIn(ExperimentalTestApi::class, coil3.annotation.DelicateCoilApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = HiltTestApplication::class, qualifiers = "w411dp-h891dp-xxhdpi")

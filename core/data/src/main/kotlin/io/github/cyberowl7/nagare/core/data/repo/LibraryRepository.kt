@@ -71,11 +71,10 @@ class LibraryRepository @Inject constructor(
                 streamKey = streamKey ?: existing?.streamKey,
             ),
         )
-        if (finishedNow && existing?.watched != true) {
-            onEpisodeFinished(anime, episode)
-            return true
-        }
-        return false
+        // Also for an episode watched before: a rewatch (REPEATING) moves on from its own progress. Nothing changes
+        // when the list is already past this episode.
+        if (finishedNow) onEpisodeFinished(anime, episode)
+        return finishedNow && existing?.watched != true
     }
 
     /** Marks [episode] watched by hand (from the episode list). */
@@ -126,7 +125,8 @@ class LibraryRepository @Inject constructor(
         val clamped = if (total != null) progress.coerceIn(0, total) else progress.coerceAtLeast(0)
         val status = when {
             total != null && clamped >= total -> ListStatus.COMPLETED
-            current == null || current.status == ListStatus.PLANNING -> ListStatus.CURRENT
+            // Moved back from the end (an episode unmarked): watching again, not completed.
+            current == null || current.status == ListStatus.PLANNING || current.status == ListStatus.COMPLETED -> ListStatus.CURRENT
             else -> current.status
         }
         save(LibraryEntry(anime.id, status, clamped, current?.score, System.currentTimeMillis()))

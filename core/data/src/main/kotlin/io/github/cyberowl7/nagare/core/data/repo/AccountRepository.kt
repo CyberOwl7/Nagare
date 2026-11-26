@@ -7,8 +7,6 @@ import io.github.cyberowl7.nagare.core.data.Account
 import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.SyncStatus
-import io.github.cyberowl7.nagare.core.data.db.LibraryDao
-import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import kotlinx.coroutines.flow.Flow
 import java.io.IOException
 import javax.inject.Inject
@@ -20,9 +18,9 @@ class AccountRepository @Inject constructor(
     private val store: AccountStore,
     private val aniList: AniListClient,
     private val settings: SettingsRepository,
-    private val libraryDao: LibraryDao,
-    private val syncDao: SyncDao,
     private val syncRequester: SyncRequester,
+    // Lazy: only logging out needs it.
+    private val sync: dagger.Lazy<SyncRepository>,
     @param:Named("buildAniListClientId") private val buildClientId: String,
 ) {
     val account: Flow<Account?> = store.account
@@ -36,10 +34,29 @@ class AccountRepository @Inject constructor(
     suspend fun clientId(): String? =
         settings.current().aniListClientId.ifBlank { buildClientId }.takeIf { it.isNotBlank() }
 
-    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)
+    /** AniList's login page; asking for it starts a login, so the redirect back to the app is accepted. */
+    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)?.also { store.markLoginStarted() }
 
-    /** Completes the OAuth redirect (from the browser or the in-app login page). Throws with a readable message. */
-    suspend fun completeLogin(redirectUri: String): Account =
+    /**
+     * Completes a redirect that reached the app from outside (the browser). Any app or page can open a
+     * nagare:// link, so it's only taken when a login was started here recently: otherwise a crafted link could log
+     * the app into someone else's account and send them this library.
+     */
+    suspend fun completeExternalLogin(redirectUri: String): Account {
+        val startedAt = store.takeLoginStartedAt()
+        if (startedAt <= 0 || System.currentTimeMillis() - startedAt > LOGIN_WINDOW_MS) {
+            throw IOException("This login wasn't started from Nagare. Start it from Settings → AniList.")
+        }
+        return finishRedirect(redirectUri)
+    }
+
+    /** Completes the OAuth redirect caught by the in-app login page. Throws with a readable message. */
+    suspend fun completeLogin(redirectUri: String): Account {
+        store.takeLoginStartedAt() // this login is done; a stray redirect later isn't part of it
+        return finishRedirect(redirectUri)
+    }
+
+    private suspend fun finishRedirect(redirectUri: String): Account =
         when (val callback = AniListAuth.parseCallback(redirectUri, System.currentTimeMillis())) {
             is AniListAuth.Callback.Success -> finishLogin(callback.token)
             is AniListAuth.Callback.Failure -> throw IOException(callback.message)
@@ -76,9 +93,10 @@ class AccountRepository @Inject constructor(
      * Logs out. The local library stays; entries are marked never-synced so a later login (maybe to another
      * account) merges instead of deleting them.
      */
-    suspend fun logout() {
-        store.clear()
-        syncDao.clear()
-        libraryDao.getAll().forEach { libraryDao.upsert(it.copy(remoteId = null, everSynced = false)) }
+    suspend fun logout() = sync.get().logout()
+
+    private companion object {
+        /** How long a login started in the app may take in the browser. */
+        const val LOGIN_WINDOW_MS = 30 * 60_000L
     }
 }

@@ -78,6 +78,7 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         val lastError = stringPreferencesKey("sync_last_error")
         val lastErrorAt = longPreferencesKey("sync_last_error_at")
         val followedUser = stringPreferencesKey("anilist_followed_user")
+        val loginStartedAt = longPreferencesKey("anilist_login_started_at")
     }
 
     val account: Flow<Account?> = store.data.map { p ->
@@ -127,6 +128,16 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
     }
 
     suspend fun markNeedsReauth() = store.edit { it[K.reauth] = "1" }
+
+    /** Remembers that a login was started from the app, so a redirect that arrives later can be trusted. */
+    suspend fun markLoginStarted(now: Long = System.currentTimeMillis()) = store.edit { it[K.loginStartedAt] = now }
+
+    /** When the last login was started from the app (0 = none pending), and forgets it: a redirect is used once. */
+    suspend fun takeLoginStartedAt(): Long {
+        var at = 0L
+        store.edit { at = it[K.loginStartedAt] ?: 0L; it.remove(K.loginStartedAt) }
+        return at
+    }
 
     suspend fun clear() = store.edit { p ->
         listOf(K.token, K.userId, K.name, K.avatar, K.expires, K.reauth, K.lastSuccess, K.lastError, K.lastErrorAt).forEach { p.remove(it) }

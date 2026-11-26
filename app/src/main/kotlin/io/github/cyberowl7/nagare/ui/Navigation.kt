@@ -52,10 +52,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -108,6 +110,18 @@ private val tabs = listOf(
 
 private fun NavDestination?.isTab(tab: Tab) = this?.hasRoute(tab.route::class) == true
 
+/**
+ * Navigates only from a settled screen. The page that's leaving stays on screen, and clickable, during the transition:
+ * a second tap would push the page twice (or start an episode twice), and a second Back could empty the back stack.
+ */
+private fun NavHostController.go(route: Any, builder: NavOptionsBuilder.() -> Unit = {}) {
+    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) navigate(route, builder)
+}
+
+private fun NavHostController.back() {
+    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) popBackStack()
+}
+
 @Composable
 fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: UnfinishedShow? = null) {
     val entry by nav.currentBackStackEntryAsState()
@@ -121,7 +135,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
             restoreState = true
         }
     }
-    val play: (Int, Int) -> Unit = { id, episode -> nav.navigate(DetailsRoute(id, episode)) }
+    val play: (Int, Int) -> Unit = { id, episode -> nav.go(DetailsRoute(id, episode)) }
     // Activity lists unfinished shows itself; the floating bar is for the other tabs. Closing it hides that show.
     var dismissedContinue by rememberSaveable { mutableStateOf<Int?>(null) }
     val continueVisible = settings.floatingContinue && continueShow != null && continueShow.anime.id != dismissedContinue &&
@@ -158,7 +172,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                             ContinueBar(
                                 show,
                                 settings.titleLanguage,
-                                onOpen = { nav.navigate(DetailsRoute(show.anime.id)) },
+                                onOpen = { nav.go(DetailsRoute(show.anime.id)) },
                                 onPlay = { play(show.anime.id, show.nextEpisode) },
                                 onDismiss = { dismissedContinue = show.anime.id },
                             )
@@ -176,23 +190,23 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         // Tab screens sit between the bars; the show page draws its artwork under the status bar itself.
         val top = if (showTabs) padding.calculateTopPadding() else 0.dp
         NavHost(nav, startDestination = ActivityRoute, modifier = Modifier.padding(top = top, bottom = padding.calculateBottomPadding())) {
-            val openDetails: (Int) -> Unit = { nav.navigate(DetailsRoute(it)) }
-            val openSettings = { nav.navigate(SettingsRoute) }
+            val openDetails: (Int) -> Unit = { nav.go(DetailsRoute(it)) }
+            val openSettings = { nav.go(SettingsRoute) }
             composable<ActivityRoute> {
                 ActivityScreen(
                     onOpen = openDetails,
                     onPlay = play,
-                    onChooseSource = { id, episode -> nav.navigate(DetailsRoute(id, episode, chooseSource = true)) },
-                    onAddSources = { nav.navigate(AddonsRoute()) },
+                    onChooseSource = { id, episode -> nav.go(DetailsRoute(id, episode, chooseSource = true)) },
+                    onAddSources = { nav.go(AddonsRoute()) },
                     onDiscover = { selectTab(DiscoverRoute) },
                     onOpenSettings = openSettings,
-                    onOpenSchedule = { nav.navigate(ScheduleRoute) },
+                    onOpenSchedule = { nav.go(ScheduleRoute) },
                 )
             }
             composable<DiscoverRoute> {
                 DiscoverScreen(
                     onOpen = openDetails,
-                    onBrowse = { kind, genre -> nav.navigate(BrowseRoute(kind.name, genre)) },
+                    onBrowse = { kind, genre -> nav.go(BrowseRoute(kind.name, genre)) },
                     onOpenSettings = openSettings,
                 )
             }
@@ -201,30 +215,30 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                     onOpen = openDetails,
                     onDiscover = { selectTab(DiscoverRoute) },
                     onOpenSettings = openSettings,
-                    onOpenAniList = { nav.navigate(AniListRoute) },
+                    onOpenAniList = { nav.go(AniListRoute) },
                 )
             }
-            composable<BrowseRoute> { BrowseScreen(onOpen = openDetails, onBack = { nav.popBackStack() }) }
-            composable<ScheduleRoute> { ScheduleScreen(onOpen = openDetails, onBack = { nav.popBackStack() }) }
+            composable<BrowseRoute> { BrowseScreen(onOpen = openDetails, onBack = { nav.back() }) }
+            composable<ScheduleRoute> { ScheduleScreen(onOpen = openDetails, onBack = { nav.back() }) }
             composable<SettingsRoute> {
                 SettingsScreen(
-                    onBack = { nav.popBackStack() },
-                    onOpenAddons = { nav.navigate(AddonsRoute()) },
-                    onOpenSchedule = { nav.navigate(ScheduleRoute) },
-                    onOpenAniList = { nav.navigate(AniListRoute) },
+                    onBack = { nav.back() },
+                    onOpenAddons = { nav.go(AddonsRoute()) },
+                    onOpenSchedule = { nav.go(ScheduleRoute) },
+                    onOpenAniList = { nav.go(AniListRoute) },
                 )
             }
-            composable<AddonsRoute> { AddonsScreen(onBack = { nav.popBackStack() }) }
-            composable<AniListRoute> { AniListScreen(onBack = { nav.popBackStack() }, onOpenLogin = { nav.navigate(AniListLoginRoute) }) }
-            composable<AniListLoginRoute> { AniListLoginScreen(onDone = { nav.popBackStack() }) }
+            composable<AddonsRoute> { AddonsScreen(onBack = { nav.back() }) }
+            composable<AniListRoute> { AniListScreen(onBack = { nav.back() }, onOpenLogin = { nav.go(AniListLoginRoute) }) }
+            composable<AniListLoginRoute> { AniListLoginScreen(onDone = { nav.back() }) }
             composable<DetailsRoute> {
                 DetailsScreen(
-                    onBack = { nav.popBackStack() },
-                    onAddSources = { nav.navigate(AddonsRoute()) },
+                    onBack = { nav.back() },
+                    onAddSources = { nav.go(AddonsRoute()) },
                     onOpen = openDetails,
                     // Switching seasons replaces the page instead of stacking one page per season.
                     onSwitchSeason = { id ->
-                        nav.navigate(DetailsRoute(id)) { popUpTo<DetailsRoute> { inclusive = true } }
+                        nav.go(DetailsRoute(id)) { popUpTo<DetailsRoute> { inclusive = true } }
                     },
                 )
             }

@@ -38,10 +38,11 @@ import okhttp3.Response
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneOffset
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 
-open class AniListException(message: String) : IOException(message)
+/** [status] is the HTTP status AniList gave for the error (GraphQL errors carry their own), when known. */
+open class AniListException(message: String, val status: Int? = null) : IOException(message)
 
 /** The token is missing, expired or revoked: the user must log in again. */
 class AniListAuthException(message: String) : AniListException(message)
@@ -246,14 +247,16 @@ class AniListClient(
     /** Creates or updates the list entry for [entry]'s anime. */
     suspend fun save(entry: LibraryEntry): RemoteListEntry {
         val data = query(
-            "mutation (\$mediaId: Int, \$status: MediaListStatus, \$progress: Int, \$score: Float) { " +
-                "SaveMediaListEntry(mediaId: \$mediaId, status: \$status, progress: \$progress, score: \$score) { " +
+            // scoreRaw is always out of 100; score would be read in the user's own format (5 stars, 3 smileys...).
+            "mutation (\$mediaId: Int, \$status: MediaListStatus, \$progress: Int, \$scoreRaw: Int) { " +
+                "SaveMediaListEntry(mediaId: \$mediaId, status: \$status, progress: \$progress, scoreRaw: \$scoreRaw) { " +
                 "id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } $MEDIA_FRAGMENT",
             vars {
                 put("mediaId", entry.anilistId)
                 put("status", entry.status.name)
                 put("progress", entry.progress)
-                entry.score?.let { put("score", it) }
+                // Local scores are AniList's POINT_10_DECIMAL (0-10).
+                entry.score?.let { put("scoreRaw", (it * 10).roundToInt().coerceIn(0, 100)) }
             },
             auth = true,
         )
@@ -286,8 +289,20 @@ class AniListClient(
     }
 
     internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): JsonObject {
-        val token = token ?: tokenProvider()
-        if (auth && token == null) throw AniListAuthException("Not logged in")
+        val stored = if (token == null) tokenProvider() else null
+        val sent = token ?: stored
+        if (auth && sent == null) throw AniListAuthException("Not logged in")
+        return try {
+            send(query, variables, sent)
+        } catch (e: AniListAuthException) {
+            // Reads work without a token, so a stored one AniList stopped accepting (revoked on the website, expired)
+            // mustn't break browsing; the account screen asks to log in again when a sync fails.
+            if (auth || stored == null) throw e
+            send(query, variables, null)
+        }
+    }
+
+    private suspend fun send(query: String, variables: JsonObject, token: String?): JsonObject {
         val body = buildJsonObject {
             put("query", query)
             put("variables", variables)
@@ -296,23 +311,27 @@ class AniListClient(
             .header("Accept", "application/json")
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
-        http.newCall(request).await().use { response ->
-            val text = response.body.string()
-            if (response.code == 429) {
-                throw AniListRateLimitException(response.header("Retry-After")?.toLongOrNull() ?: 60)
-            }
-            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-            val errors = root?.get("errors") as? JsonArray
-            val message = errors?.firstOrNull()?.jsonObject?.string("message")
-            if (response.code == 401 || message?.contains("Invalid token", ignoreCase = true) == true ||
-                message == "Unauthorized."
-            ) {
-                throw AniListAuthException(message ?: "Unauthorized")
-            }
-            if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}")
-            if (message != null && root["data"].isNullish()) throw AniListException(message)
-            return root.obj("data") ?: throw AniListException(message ?: "Empty response")
+        // Read and parsed off the caller's thread (see await): a whole AniList list is a big document.
+        return http.newCall(request).await { response -> parseResponse(response) }
+    }
+
+    private fun parseResponse(response: Response): JsonObject {
+        val text = response.body.string()
+        if (response.code == 429) {
+            throw AniListRateLimitException(response.header("Retry-After")?.toLongOrNull() ?: 60)
         }
+        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        val errors = root?.get("errors") as? JsonArray
+        val message = errors?.firstOrNull()?.jsonObject?.string("message")
+        val status = errors?.firstOrNull()?.jsonObject?.int("status") ?: response.code
+        if (response.code == 401 || message?.contains("Invalid token", ignoreCase = true) == true ||
+            message == "Unauthorized."
+        ) {
+            throw AniListAuthException(message ?: "Unauthorized")
+        }
+        if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}", status)
+        if (message != null && root["data"].isNullish()) throw AniListException(message, status)
+        return root.obj("data") ?: throw AniListException(message ?: "Empty response", status)
     }
 
     internal fun parseListEntry(o: JsonObject): RemoteListEntry? {
@@ -376,12 +395,20 @@ private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?
 private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
 
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/**
+ * Runs the call and [read]s its response on OkHttp's threads, not the caller's (often the main thread, where reading
+ * a socket throws). Cancelling the coroutine cancels the call, also while the body is still being read.
+ */
+private suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { cancel() } }
     enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) = cont.resume(response) { _, _, _ -> response.close() }
+        override fun onResponse(call: Call, response: Response) {
+            val result = runCatching { response.use(read) }
+            if (cont.isActive) cont.resumeWith(result)
+        }
+
         override fun onFailure(call: Call, e: IOException) {
-            if (!cont.isCancelled) cont.resumeWithException(e)
+            if (cont.isActive) cont.resumeWithException(e)
         }
     })
 }

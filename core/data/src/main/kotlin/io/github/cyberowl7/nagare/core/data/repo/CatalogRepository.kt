@@ -71,7 +71,8 @@ class CatalogRepository @Inject constructor(
 
     suspend fun cache(items: List<Anime>) {
         if (items.isEmpty()) return
-        val existing = animeDao.getAll(items.map { it.id }).associateBy { it.id }
+        // In chunks: SQLite before 3.32 (Android 8 to 11) takes at most 999 variables, and a list can be longer.
+        val existing = items.map { it.id }.distinct().chunked(500).flatMap { animeDao.getAll(it) }.associateBy { it.id }
         val now = System.currentTimeMillis()
         animeDao.upsert(items.map { AnimeEntity.from(it, existing[it.id], now) })
     }

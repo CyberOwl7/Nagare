@@ -14,9 +14,12 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.LifecycleService
-import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.R
+import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,37 +31,45 @@ import javax.inject.Inject
 class StreamingService : LifecycleService() {
     @Inject lateinit var coordinator: PlaybackCoordinator
 
+    // Not the service's lifecycleScope: switching torrents can stop and restart the service, which mustn't cancel the
+    // open or the stop that's running.
+    @Inject @ApplicationScope lateinit var appScope: CoroutineScope
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
         startInForeground(title)
         when (intent?.action) {
             ACTION_STOP -> {
-                lifecycleScope.launch {
-                    coordinator.release()
-                    stopSelf()
+                val app = applicationContext
+                appScope.launch {
+                    coordinator.stopAll()
+                    stop(app)
                 }
             }
             ACTION_EXTERNAL -> {
                 val request = PlaybackRequest.decode(intent.getStringExtra(EXTRA_REQUEST)!!)
-                lifecycleScope.launch { openExternally(request) }
+                val app = applicationContext
+                appScope.launch(Dispatchers.Main) { openExternally(app, request) }
             }
         }
         return START_NOT_STICKY
     }
 
-    private suspend fun openExternally(request: PlaybackRequest) {
+    private suspend fun openExternally(app: Context, request: PlaybackRequest) {
         try {
-            val prepared = coordinator.prepare(request)
+            val prepared = coordinator.prepare(request, PlaybackCoordinator.EXTERNAL)
             val view = Intent(Intent.ACTION_VIEW)
                 .setDataAndType(prepared.url.toUri(), "video/*")
                 .putExtra("title", request.title)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(Intent.createChooser(view, request.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            if (!prepared.isTorrent) stopSelf()
+            app.startActivity(Intent.createChooser(view, request.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            if (!prepared.isTorrent) stop(app)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Toast.makeText(this, e.message ?: "Couldn't open stream", Toast.LENGTH_LONG).show()
-            stopSelf()
+            Toast.makeText(app, e.message ?: "Couldn't open stream", Toast.LENGTH_LONG).show()
+            stop(app)
         }
     }
 
