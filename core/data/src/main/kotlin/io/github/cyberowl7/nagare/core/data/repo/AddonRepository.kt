@@ -4,6 +4,7 @@ import io.github.cyberowl7.nagare.core.data.db.AddonDao
 import io.github.cyberowl7.nagare.core.data.db.AddonEntity
 import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.IOException
@@ -47,9 +48,14 @@ class AddonRepository @Inject constructor(
     /** Re-fetches every manifest (addons change their supported types and ids). Failures keep the old data. */
     suspend fun refreshAll() {
         dao.getAll().forEach { old ->
-            runCatching { client.fetchManifest(old.transportUrl) }.onSuccess { fresh ->
-                dao.upsert(AddonEntity.from(fresh.copy(enabled = old.enabled, position = old.position)))
+            val fresh = try {
+                client.fetchManifest(old.transportUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
+            if (fresh != null) dao.upsert(AddonEntity.from(fresh.copy(enabled = old.enabled, position = old.position)))
         }
     }
 }

@@ -7,8 +7,6 @@ import io.github.cyberowl7.nagare.core.data.Account
 import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.SyncStatus
-import io.github.cyberowl7.nagare.core.data.db.LibraryDao
-import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import kotlinx.coroutines.flow.Flow
 import java.io.IOException
 import javax.inject.Inject
@@ -20,9 +18,9 @@ class AccountRepository @Inject constructor(
     private val store: AccountStore,
     private val aniList: AniListClient,
     private val settings: SettingsRepository,
-    private val libraryDao: LibraryDao,
-    private val syncDao: SyncDao,
     private val syncRequester: SyncRequester,
+    // Lazy: only logging out needs it.
+    private val sync: dagger.Lazy<SyncRepository>,
     @param:Named("buildAniListClientId") private val buildClientId: String,
 ) {
     val account: Flow<Account?> = store.account
@@ -76,9 +74,5 @@ class AccountRepository @Inject constructor(
      * Logs out. The local library stays; entries are marked never-synced so a later login (maybe to another
      * account) merges instead of deleting them.
      */
-    suspend fun logout() {
-        store.clear()
-        syncDao.clear()
-        libraryDao.getAll().forEach { libraryDao.upsert(it.copy(remoteId = null, everSynced = false)) }
-    }
+    suspend fun logout() = sync.get().logout()
 }

@@ -30,6 +30,7 @@ import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
 import io.github.cyberowl7.nagare.core.sources.TmdbClient
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,7 +109,12 @@ object DataModule {
     fun syncScheduler(@ApplicationContext context: Context) = SyncScheduler { WorkManager.getInstance(context) }
 
     @Provides @Singleton @ApplicationScope
-    fun applicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    fun applicationScope(): CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            // Background work (saving playback, refreshes) that fails, e.g. with a full disk, is logged; it mustn't
+            // take the app down mid-episode.
+            CoroutineExceptionHandler { _, e -> android.util.Log.e("Nagare", "Background work failed", e) },
+    )
 
     @Provides
     fun syncRequester(scheduler: SyncScheduler): SyncRequester = scheduler

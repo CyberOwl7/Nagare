@@ -5,7 +5,8 @@ package io.github.cyberowl7.nagare.core.model
  *
  * - Local edits that haven't been pushed yet win: they're the newest and get pushed.
  * - Entries that were never synced (made before logging in) are combined with the tracker's by keeping the one
- *   with more progress, so logging in never loses what was watched offline.
+ *   with more progress, even with a local edit pending, so logging in never loses what was watched on either side.
+ * - An entry removed locally, with the removal not pushed yet, stays removed.
  * - Otherwise the tracker wins, because it carries changes from other devices or the website, including
  *   removals.
  */
@@ -30,11 +31,20 @@ object SyncMerge {
         localHasPendingChange: Boolean,
         localWasEverSynced: Boolean,
     ): Result {
-        if (local == null) return if (remote == null) Result.Unchanged else Result.UseRemote(remote)
+        // Removed here with the removal not pushed yet: don't bring it back.
+        if (local == null) return if (remote == null || localHasPendingChange) Result.Unchanged else Result.UseRemote(remote)
+        // Made before logging in: the tracker's entry may be further along (a rewatch of episode 1 offline mustn't
+        // turn a completed show back to episode 1), so the one with more progress wins, pending edit or not.
+        if (!localWasEverSynced && remote != null) {
+            return when {
+                sameContent(local, remote) -> Result.Unchanged
+                local.progress > remote.progress -> Result.KeepLocalAndPush(local)
+                else -> Result.UseRemote(remote)
+            }
+        }
         if (localHasPendingChange) return Result.KeepLocalAndPush(local)
         if (remote == null) return if (localWasEverSynced) Result.DeleteLocal else Result.KeepLocalAndPush(local)
         if (sameContent(local, remote)) return Result.Unchanged
-        if (!localWasEverSynced && local.progress > remote.progress) return Result.KeepLocalAndPush(local)
         return Result.UseRemote(remote)
     }
 

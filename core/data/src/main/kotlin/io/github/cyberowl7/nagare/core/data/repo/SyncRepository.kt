@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.anilist.AniListException
 import io.github.cyberowl7.nagare.core.anilist.AniListRateLimitException
 import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
@@ -59,14 +60,22 @@ class SyncRepository @Inject constructor(
     suspend fun sync(): SyncOutcome = recorded {
         mutex.withLock {
             val account = accounts.account.first()
-            if (account == null || account.needsReauth || accounts.token() == null) {
+            if (account != null && !account.needsReauth && accounts.token() == null) {
+                // Logged in, but the token expired (they last a year) or can't be decrypted any more: say so,
+                // instead of quietly not syncing while the account still shows as logged in.
+                accounts.markNeedsReauth()
+                throw AniListAuthException("The AniList login expired")
+            }
+            if (account == null || account.needsReauth) {
                 val followed = accounts.followedUser() ?: return@withLock SyncOutcome.NotLoggedIn
                 return@withLock SyncOutcome.Imported(importLocked(followed, ListImport.Mode.MERGE, loggedIn = false))
             }
             try {
-                var pushed = push()
+                val rejected = mutableSetOf<Int>()
+                // Entries made before logging in wait for the pull: AniList may have them further along.
+                var pushed = push(rejected, holdNeverSynced = true)
                 val pulled = pull(account.userId)
-                pushed += push()
+                pushed += push(rejected, holdNeverSynced = false)
                 SyncOutcome.Done(pushed, pulled)
             } catch (e: AniListAuthException) {
                 accounts.markNeedsReauth()
@@ -142,6 +151,16 @@ class SyncRepository @Inject constructor(
         return ImportResult(list.user.name, list.entries.size, plan.added, plan.updated, plan.deletes.size)
     }
 
+    /**
+     * Logs out once any sync in progress is done, so it can't mark entries synced (for the old account) after
+     * they were reset. The library stays; entries become never-synced, and a later login merges them.
+     */
+    suspend fun logout() = mutex.withLock {
+        accounts.clear()
+        syncDao.clear()
+        libraryDao.forgetRemote()
+    }
+
     /** Runs [block], recording success or the error message for the settings screen. */
     private suspend fun <T> recorded(block: suspend () -> T): T {
         try {
@@ -154,18 +173,30 @@ class SyncRepository @Inject constructor(
         }
     }
 
-    private suspend fun push(): Int {
+    /**
+     * Pushes the outbox, oldest first. [rejected] collects the entries AniList refused in this sync, so they're not
+     * sent twice; with [holdNeverSynced], saves of entries that were never synced wait (see [SyncMerge]).
+     */
+    private suspend fun push(rejected: MutableSet<Int>, holdNeverSynced: Boolean): Int {
         var count = 0
         for (op in syncDao.pending()) {
+            if (op.anilistId in rejected) continue
             try {
                 when (op.operation) {
                     PendingSyncEntity.SAVE -> {
                         val local = libraryDao.get(op.anilistId)
+                        if (local != null && holdNeverSynced && !local.everSynced) continue
                         if (local != null) {
                             val remote = aniList.save(local.toModel())
                             // Keep local edits made while the request was in flight.
-                            val latest = libraryDao.get(op.anilistId) ?: local
-                            libraryDao.upsert(latest.copy(remoteId = remote.remoteId, everSynced = true))
+                            val latest = libraryDao.get(op.anilistId)
+                            if (latest != null) {
+                                libraryDao.upsert(latest.copy(remoteId = remote.remoteId, everSynced = true))
+                            } else {
+                                // Removed while the save was in flight: remove it from AniList too.
+                                val now = System.currentTimeMillis()
+                                syncDao.upsert(PendingSyncEntity(op.anilistId, PendingSyncEntity.DELETE, now, remote.remoteId))
+                            }
                         }
                     }
                     PendingSyncEntity.DELETE -> op.remoteId?.let { aniList.delete(it) }
@@ -176,6 +207,21 @@ class SyncRepository @Inject constructor(
                 throw e
             } catch (e: AniListRateLimitException) {
                 throw e
+            } catch (e: AniListException) {
+                val status = e.status
+                if (status == null || status >= 500) {
+                    // AniList itself is having trouble: everything waits for the next try.
+                    syncDao.markFailed(op.anilistId, e.message)
+                    throw e
+                }
+                // AniList refused this one change, and would every time: it mustn't hold up the rest of the outbox.
+                rejected += op.anilistId
+                val alreadyGone = op.operation == PendingSyncEntity.DELETE && status == 404
+                if (alreadyGone || op.attempts + 1 >= MAX_ATTEMPTS) {
+                    syncDao.complete(op.anilistId, op.createdAt)
+                } else {
+                    syncDao.markFailed(op.anilistId, e.message)
+                }
             } catch (e: IOException) {
                 syncDao.markFailed(op.anilistId, e.message)
                 throw e
@@ -189,7 +235,8 @@ class SyncRepository @Inject constructor(
         catalog.cache(remote.map { it.anime })
         val remoteById = remote.associateBy { it.entry.anilistId }
         val locals = libraryDao.getAll().associateBy { it.anilistId }
-        val pendingIds = syncDao.pendingIds().toSet()
+        val pending = syncDao.pending().associateBy { it.anilistId }
+        val pendingIds = pending.keys
         var changed = 0
         for (id in remoteById.keys + locals.keys) {
             val local = locals[id]
@@ -197,6 +244,8 @@ class SyncRepository @Inject constructor(
             when (SyncMerge.merge(local?.toModel(), r?.entry, id in pendingIds, local?.everSynced ?: false)) {
                 is SyncMerge.Result.UseRemote -> {
                     libraryDao.upsert(LibraryEntryEntity.from(r!!.entry, r.remoteId, everSynced = true))
+                    // An entry made before logging in that AniList had further along: its save is moot now.
+                    pending[id]?.let { syncDao.complete(id, it.createdAt) }
                     changed++
                 }
                 is SyncMerge.Result.KeepLocalAndPush -> if (id !in pendingIds) {
@@ -214,6 +263,9 @@ class SyncRepository @Inject constructor(
         return changed
     }
 }
+
+/** How many syncs AniList may refuse one change before it's dropped from the outbox. */
+private const val MAX_ATTEMPTS = 5
 
 /** A short, readable reason for a failed sync or import. */
 fun describe(e: Throwable): String = when (e) {

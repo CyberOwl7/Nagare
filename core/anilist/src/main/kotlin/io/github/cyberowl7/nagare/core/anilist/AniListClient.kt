@@ -41,7 +41,8 @@ import java.time.ZoneOffset
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
-open class AniListException(message: String) : IOException(message)
+/** [status] is the HTTP status AniList gave for the error (GraphQL errors carry their own), when known. */
+open class AniListException(message: String, val status: Int? = null) : IOException(message)
 
 /** The token is missing, expired or revoked: the user must log in again. */
 class AniListAuthException(message: String) : AniListException(message)
@@ -322,14 +323,15 @@ class AniListClient(
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         val errors = root?.get("errors") as? JsonArray
         val message = errors?.firstOrNull()?.jsonObject?.string("message")
+        val status = errors?.firstOrNull()?.jsonObject?.int("status") ?: response.code
         if (response.code == 401 || message?.contains("Invalid token", ignoreCase = true) == true ||
             message == "Unauthorized."
         ) {
             throw AniListAuthException(message ?: "Unauthorized")
         }
-        if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}")
-        if (message != null && root["data"].isNullish()) throw AniListException(message)
-        return root.obj("data") ?: throw AniListException(message ?: "Empty response")
+        if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}", status)
+        if (message != null && root["data"].isNullish()) throw AniListException(message, status)
+        return root.obj("data") ?: throw AniListException(message ?: "Empty response", status)
     }
 
     internal fun parseListEntry(o: JsonObject): RemoteListEntry? {

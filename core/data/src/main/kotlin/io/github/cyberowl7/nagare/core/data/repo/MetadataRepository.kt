@@ -25,12 +25,26 @@ class MetadataRepository @Inject constructor(
         }
         return try {
             val meta = client.fetch(anilistId, entity?.malId)
+            // Keep ids already known that this answer lacks (ani.zip down while Kitsu answered, or a partial entry).
+            val known = entity?.mapping()
+            val m = if (known == null) meta.mapping else meta.mapping.copy(
+                kitsuId = meta.mapping.kitsuId ?: known.kitsuId,
+                malId = meta.mapping.malId ?: known.malId,
+                imdbId = meta.mapping.imdbId ?: known.imdbId,
+                tvdbId = meta.mapping.tvdbId ?: known.tvdbId,
+            )
             if (entity != null) {
-                val m = meta.mapping
-                animeDao.updateMapping(anilistId, m.kitsuId, m.imdbId, m.tvdbId, m.malId, System.currentTimeMillis())
+                // Only a complete answer counts as fresh; otherwise the next request asks again.
+                val fetchedAt = if (meta.complete) System.currentTimeMillis() else entity.mappingFetchedAt
+                animeDao.updateMapping(anilistId, m.kitsuId, m.imdbId, m.tvdbId, m.malId, fetchedAt)
             }
-            if (meta.episodes.isNotEmpty()) episodeDao.replace(anilistId, meta.episodes.map { EpisodeEntity.from(anilistId, it) })
-            meta
+            val episodes = if (meta.episodes.isNotEmpty()) {
+                episodeDao.replace(anilistId, meta.episodes.map { EpisodeEntity.from(anilistId, it) })
+                meta.episodes
+            } else {
+                episodeDao.forAnime(anilistId).map { it.toModel() }
+            }
+            AnimeMetadata(m, episodes, meta.complete)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Offline: fall back to whatever we have.

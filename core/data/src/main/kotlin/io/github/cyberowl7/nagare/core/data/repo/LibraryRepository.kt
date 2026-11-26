@@ -71,11 +71,10 @@ class LibraryRepository @Inject constructor(
                 streamKey = streamKey ?: existing?.streamKey,
             ),
         )
-        if (finishedNow && existing?.watched != true) {
-            onEpisodeFinished(anime, episode)
-            return true
-        }
-        return false
+        // Also for an episode watched before: a rewatch (REPEATING) moves on from its own progress. Nothing changes
+        // when the list is already past this episode.
+        if (finishedNow) onEpisodeFinished(anime, episode)
+        return finishedNow && existing?.watched != true
     }
 
     /** Marks [episode] watched by hand (from the episode list). */
