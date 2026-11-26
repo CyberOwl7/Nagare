@@ -50,7 +50,6 @@ import io.github.cyberowl7.nagare.core.data.TORRENT_CACHE_PRESETS_MB
 import io.github.cyberowl7.nagare.core.data.UiSize
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.ui.components.AppFormats
-import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.KeyboardOptions
@@ -120,11 +119,13 @@ fun SettingsScreen(
             }
 
             Section("Region")
-            val formats = LocalFormats.current
+            val context = LocalContext.current
+            // The phone's own setting, not the one chosen here: that's what "like the phone" would give.
+            val phoneFormat = remember(context) { AppFormats(use24h = android.text.format.DateFormat.is24HourFormat(context)) }
             val sample = java.time.LocalDateTime.of(2026, 11, 25, 18, 30)
             ChoiceRow("Clock", ClockFormat.entries, s.clockFormat, { c ->
                 when (c) {
-                    ClockFormat.SYSTEM -> "Like the phone (now ${formats.time(sample.toLocalTime())})"
+                    ClockFormat.SYSTEM -> "Like the phone (now ${phoneFormat.time(sample.toLocalTime())})"
                     ClockFormat.H12 -> "12-hour (6:30 PM)"
                     ClockFormat.H24 -> "24-hour (18:30)"
                 }

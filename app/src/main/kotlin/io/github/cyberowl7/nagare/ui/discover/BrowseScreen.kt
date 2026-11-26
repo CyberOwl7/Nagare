@@ -110,7 +110,8 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
     val nearEnd by remember {
         derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - 6 } ?: false }
     }
-    LaunchedEffect(nearEnd) { if (nearEnd) vm.loadMore() }
+    // Also when a page arrived and the end is still in view (a short page, a tall screen).
+    LaunchedEffect(nearEnd, state.items.size) { if (nearEnd && state.error == null) vm.loadMore() }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(state.title) },
@@ -136,6 +137,10 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
                     )
                 }
                 if (state.loading) item(span = { GridItemSpan(maxLineSpan) }) { PlaceholderRail(count = 3) }
+                // A later page failed (offline, rate-limited): say so, instead of the list just ending.
+                state.error?.let { error ->
+                    item(span = { GridItemSpan(maxLineSpan) }) { MessageBox(error, actionLabel = "Retry", onAction = vm::loadMore) }
+                }
             }
         }
     }

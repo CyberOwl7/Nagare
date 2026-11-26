@@ -237,7 +237,8 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
             TextButton(
                 onClick = {
                     scope.launch {
-                        vm.loginUrl()?.let { CustomTabsIntent.Builder().build().launchUrl(context, it.toUri()) }
+                        // Not launchUrl directly: without a browser, that throws and closes the app.
+                        vm.loginUrl()?.let { openInBrowser(context, it) }
                     }
                 },
                 modifier = Modifier.padding(start = 8.dp),
@@ -318,6 +319,8 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
     var user by rememberSaveable { mutableStateOf(followed.orEmpty()) }
     var replace by rememberSaveable { mutableStateOf(false) }
     var follow by rememberSaveable { mutableStateOf(!state.loggedIn) }
+    // The followed user loads after the first frame: fill it in then, unless something was typed already.
+    LaunchedEffect(followed) { followed?.let { if (user.isEmpty()) user = it } }
     OutlinedTextField(
         value = user,
         onValueChange = { user = it },

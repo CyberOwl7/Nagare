@@ -224,7 +224,7 @@ private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewMod
             }
         }
         items(episodes, key = { it.number }) { ep ->
-            val watched = state.progress[ep.number]?.watched == true || (state.entry?.progress ?: 0) >= ep.number
+            val watched = state.isWatched(ep.number)
             // A side swipe marks the episode watched (or unwatched) and springs back.
             val swipe = rememberSwipeToDismissBoxState(
                 confirmValueChange = { value ->

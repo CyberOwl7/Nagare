@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -127,7 +129,6 @@ data class SearchResults(val loading: Boolean = false, val items: List<Anime> = 
 
 data class DiscoverState(
     val rows: DiscoverRows = DiscoverRows(),
-    val query: String = "",
     val search: SearchResults = SearchResults(),
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
@@ -143,28 +144,34 @@ class DiscoverViewModel @Inject constructor(
     private val settings: SettingsRepository,
 ) : ViewModel() {
     private val rows = MutableStateFlow(DiscoverRows())
-    private val query = MutableStateFlow("")
     private val search = MutableStateFlow(SearchResults())
+
+    /**
+     * The search field's text. Compose state, updated as it's typed: a value that comes back through a flow lags a
+     * keystroke behind, which drops characters and breaks IME composition.
+     */
+    var query by mutableStateOf("")
+        private set
 
     val state: StateFlow<DiscoverState> = combine(
         rows,
-        query,
         search,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
         settings.settings.map { it.titleLanguage to it.discoverFeed },
-    ) { r, q, s, ids, (lang, feed) -> DiscoverState(r, q, s, ids, lang, feed) }
+    ) { r, s, ids, (lang, feed) -> DiscoverState(r, s, ids, lang, feed) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
     init {
         refresh()
-        // Pinned genres load when added, without reloading the rest of the feed.
+        // Pinned genres load when added, without reloading the rest of the feed. Not the first value: refresh() loads
+        // those, and loading them here too asked AniList twice and blanked the rows in between.
         viewModelScope.launch {
-            settings.settings.map { s -> s.discoverFeed.rows.mapNotNull { it.genre } }.distinctUntilChanged().collectLatest { genres ->
+            settings.settings.map { s -> s.discoverFeed.rows.mapNotNull { it.genre } }.distinctUntilChanged().drop(1).collectLatest { genres ->
                 loadGenreRows(genres.filter { it !in rows.value.genreRows })
             }
         }
         viewModelScope.launch {
-            query.debounce(350).map { it.trim() }.distinctUntilChanged().collectLatest { q ->
+            snapshotFlow { query }.debounce(350).map { it.trim() }.distinctUntilChanged().collectLatest { q ->
                 if (q.length < 2) {
                     search.value = SearchResults()
                     return@collectLatest
@@ -180,8 +187,8 @@ class DiscoverViewModel @Inject constructor(
         }
     }
 
-    fun setQuery(q: String) {
-        query.value = q
+    fun onQueryChange(q: String) {
+        query = q
     }
 
     fun editFeed(change: (FeedLayout) -> FeedLayout) {
@@ -211,7 +218,8 @@ class DiscoverViewModel @Inject constructor(
                     val genres = async { runCatching { catalog.genres() }.getOrDefault(emptyList()) }
                     DiscoverRows(kinds.mapValues { it.value.await() }, emptyMap(), emptyList(), genres.await(), loading = false)
                 }
-                rows.value = loaded
+                // Pinned genre rows and suggestions stay on screen until their fresh copies arrive.
+                rows.update { loaded.copy(genreRows = it.genreRows, suggestions = it.suggestions) }
                 loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre })
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -242,9 +250,9 @@ fun DiscoverScreen(
         TabHeader("Discover", onOpenSettings) {
             IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Tune, contentDescription = "Customize feed") }
         }
-        SearchField(state.query, vm::setQuery)
-        if (state.query.isNotBlank()) {
-            SearchResultsGrid(state, onOpen)
+        SearchField(vm.query, vm::onQueryChange)
+        if (vm.query.isNotBlank()) {
+            SearchResultsGrid(state, vm.query, onOpen)
             return@Column
         }
         val r = state.rows
@@ -419,12 +427,12 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun SearchResultsGrid(state: DiscoverState, onOpen: (Int) -> Unit) {
+private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit) {
     val s = state.search
     when {
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
         s.error != null -> MessageBox(s.error)
-        state.query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${state.query.trim()}\"")
+        query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
             contentPadding = PaddingValues(16.dp),

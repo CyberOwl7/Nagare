@@ -75,11 +75,14 @@ data class DetailsState(
     val nextEpisode: Int?
         get() {
             val a = anime ?: return null
-            val resume = progress.values.filter { !it.watched && it.positionMs > 0 }.maxByOrNull { it.updatedAt }
-            if (resume != null) return resume.episode
-            val watched = maxOf(entry?.progress ?: 0, progress.values.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
+            // The same rule as Continue watching: an abandoned episode behind the list's progress isn't resumed.
+            val watched = ProgressRules.watchedUpTo(entry, progress.values)
+            ProgressRules.inProgress(entry, progress.values, watched)?.let { return it.episode }
             return ProgressRules.nextEpisode(watched, a.availableEpisodes) ?: if (watched > 0) 1 else null
         }
+
+    /** Whether [episode] shows as watched: marked so, or within the list's progress. */
+    fun isWatched(episode: Int): Boolean = progress[episode]?.watched == true || (entry?.progress ?: 0) >= episode
 }
 
 sealed interface DetailsEvent {
@@ -89,7 +92,7 @@ sealed interface DetailsEvent {
 
 @HiltViewModel
 class DetailsViewModel @Inject constructor(
-    savedState: SavedStateHandle,
+    private val savedState: SavedStateHandle,
     private val catalog: CatalogRepository,
     private val metadata: MetadataRepository,
     private val library: LibraryRepository,
@@ -134,8 +137,14 @@ class DetailsViewModel @Inject constructor(
                 }
             }
             loadEpisodes()
-            route.playEpisode?.let { if (route.chooseSource) openStreams(it) else playEpisode(it) }
             if (route.playEpisode == null) preloadNextUp()
+        }
+        // Asked to play (Continue watching, a notification): at once, from the cached show, not after the requests
+        // above. And once: the route is restored after process death, and the episode mustn't start again then.
+        val play = route.playEpisode?.takeIf { savedState.get<Boolean>(KEY_AUTOPLAYED) != true }
+        if (play != null) {
+            savedState[KEY_AUTOPLAYED] = true
+            if (route.chooseSource) openStreams(play) else playEpisode(play)
         }
     }
 
@@ -226,8 +235,13 @@ class DetailsViewModel @Inject constructor(
 
     fun removeFromList() = withAnime { library.remove(it.id) }
 
+    /** Marks [episode] watched, or unwatched when it shows as watched (by its mark, or by the list's progress). */
     fun toggleWatched(episode: Int) = withAnime { anime ->
-        if (state.value.progress[episode]?.watched == true) library.markUnwatched(anime, episode) else library.markWatched(anime, episode)
+        val s = state.value
+        if (!s.isWatched(episode)) return@withAnime library.markWatched(anime, episode)
+        library.markUnwatched(anime, episode)
+        // Counted by the list's progress too: move it back, or the episode would stay watched.
+        if ((s.entry?.progress ?: 0) >= episode) library.setProgress(anime, episode - 1)
     }
 
     private fun withAnime(block: suspend (Anime) -> Unit) {
@@ -235,5 +249,9 @@ class DetailsViewModel @Inject constructor(
             val anime = state.map { it.anime }.filterNotNull().first()
             runCatching { block(anime) }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
         }
+    }
+
+    private companion object {
+        const val KEY_AUTOPLAYED = "autoPlayed"
     }
 }

@@ -14,12 +14,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavHostController
@@ -72,7 +75,10 @@ class MainActivity : ComponentActivity() {
             val continueShow by app.continueShow.collectAsStateWithLifecycle()
             val current = settings ?: AppSettings()
             val context = LocalContext.current
-            val formats = remember(current.clockFormat, current.dateStyle) { AppFormats.from(current, context) }
+            // Again each time the app comes back: the time zone (travel) or the phone's 24-hour switch may have changed.
+            var resumes by remember { mutableIntStateOf(0) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
+            val formats = remember(current.clockFormat, current.dateStyle, resumes) { AppFormats.from(current, context) }
             val dark = isAppInDarkTheme(current.themeMode)
             LaunchedEffect(dark) {
                 val transparent = android.graphics.Color.TRANSPARENT

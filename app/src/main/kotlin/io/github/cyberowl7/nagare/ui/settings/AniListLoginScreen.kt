@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.ui.settings
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -33,6 +34,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,17 +56,23 @@ import io.github.cyberowl7.nagare.core.anilist.AniListAuth
 fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel()) {
     val login by vm.login.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var url by remember { mutableStateOf<String?>(null) }
-    var missingClient by remember { mutableStateOf(false) }
+    // Saveable, like the page itself (webState): rotating mustn't send the user back to the start of the login.
+    var url by rememberSaveable { mutableStateOf<String?>(null) }
+    var missingClient by rememberSaveable { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
     // Bumped to load the authorization page again after a failure.
-    var attempt by remember { mutableIntStateOf(0) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) }
+    val webState = rememberSaveable(attempt) { Bundle() }
 
+    // Once per login (this screen's view model starts idle): not again when the screen is recreated, which would
+    // reset a token exchange that's running.
     LaunchedEffect(Unit) {
-        vm.resetLogin()
-        url = vm.loginUrl()
-        missingClient = url == null
+        if (url == null && !missingClient) {
+            url = vm.loginUrl()
+            missingClient = url == null
+        }
     }
     LaunchedEffect(login) {
         (login as? LoginState.Done)?.let {
@@ -72,7 +80,7 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
             onDone()
         }
     }
-    BackHandler(enabled = webView?.canGoBack() == true) { webView?.goBack() }
+    BackHandler(enabled = canGoBack) { webView?.goBack() }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         TopAppBar(
@@ -94,8 +102,10 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
                 url != null -> key(attempt) {
                     LoginWebView(
                         url = url!!,
+                        state = webState,
                         onCreated = { webView = it },
                         onProgress = { progress = it },
+                        onHistory = { canGoBack = it },
                         onRedirect = { redirect -> vm.completeLogin(redirect) },
                     )
                 }
@@ -116,7 +126,15 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun LoginWebView(url: String, onCreated: (WebView) -> Unit, onProgress: (Int) -> Unit, onRedirect: (String) -> Unit) {
+private fun LoginWebView(
+    url: String,
+    /** The page's history, kept across recreation (rotation), so the login carries on where it was. */
+    state: Bundle,
+    onCreated: (WebView) -> Unit,
+    onProgress: (Int) -> Unit,
+    onHistory: (canGoBack: Boolean) -> Unit,
+    onRedirect: (String) -> Unit,
+) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -151,6 +169,7 @@ private fun LoginWebView(url: String, onCreated: (WebView) -> Unit, onProgress: 
                     }
 
                     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                        onHistory(view.canGoBack())
                         intercept(url)
                     }
                 }
@@ -158,10 +177,13 @@ private fun LoginWebView(url: String, onCreated: (WebView) -> Unit, onProgress: 
                     override fun onProgressChanged(view: WebView, newProgress: Int) = onProgress(newProgress)
                 }
                 onCreated(this)
-                loadUrl(url)
+                if (state.isEmpty || restoreState(state) == null) loadUrl(url)
             }
         },
-        onRelease = { it.destroy() },
+        onRelease = {
+            it.saveState(state)
+            it.destroy()
+        },
     )
 }
 
