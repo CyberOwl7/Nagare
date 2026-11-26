@@ -63,8 +63,20 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - Tuned to fill fast lines (Gigabit included): up to 400 connections by default (1000 in Settings), fast connect
     bursts, deep request queues, and a read-ahead window that grows with the download rate (24–192 MB).
   - Peers are found sooner: every tracker is asked at once, well-known public trackers are added (can be turned
-    off), the DHT routing table is kept between runs, and the session starts when you open a show page. Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any
-  other player.
+    off), the DHT routing table is kept between runs, and the session starts when you open a show page.
+  - **Playback starts as soon as possible:**
+    - A show page already fetches the start of the episode its play button would play (and near the end of an
+      episode, the next one), so a tap starts it at once. Only the first few MB, only on unmetered networks, and
+      dropped after 10 minutes if unused; it can be turned off (Settings → Torrents).
+    - A torrent's metadata is kept, so opening it again (another episode of a batch, a rewatch) doesn't wait for
+      peers to send it.
+    - The pieces the player reads before the first frame come first, in the order it reads them: the file's first
+      piece, then its end (MKV cues, MP4 index), then the rest of the start.
+    - Auto-pick starts with what the fastest addons found, instead of waiting up to 20 s for a slow one; the
+      sources list fills in the rest.
+    - A peer that sits on a request is given up after 8 s and the blocks are asked from others, so a slow peer
+      doesn't stall the piece playback waits for.
+  - Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any other player.
 - **Ranked streams, picked for you:** cached and direct links first, then the best quality up to your maximum
   (1080p by default), then the healthiest torrents. You can prefer release groups or dual-audio releases, or
   avoid HEVC.
@@ -81,7 +93,13 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - The list entry then moves forward: watching, then completed on the last episode.
   - Activity lists what to continue.
   - Everything works offline.
-- **AniList sync.**
+- **AniList sync** ([guide](docs/guides/anilist.md)).
+  - Three ways to log in: AniList's login page inside the app (works whatever redirect URL the client has), the
+    browser, or a pasted token.
+  - Or no login at all: import any public AniList list by user name, with its progress, and optionally keep
+    importing it every few hours.
+  - Download your list from AniList at any time: merge, or replace the local library with an exact copy.
+  - The account card shows the last sync, what's waiting, and why the last attempt failed.
   - Changes are saved locally and queued, then pushed when you're online.
   - Your AniList list is pulled every few hours and merged entry by entry. Edits made on the website or other
     devices win, unless you have unsynced local changes.
@@ -94,11 +112,13 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
    and `universal` works everywhere.
 2. **Add a stream source:** the gear icon → Stream sources, then paste a Stremio addon manifest URL
    (`https://…/manifest.json`).
-3. **Optional: connect AniList.**
-   - If your build includes a client ID (release builds do once the `ANILIST_CLIENT_ID` secret is set), tap
-     the gear icon → Log in with AniList.
-   - Otherwise, create a client at <https://anilist.co/settings/developer> with the redirect URL
-     `nagare://anilist-auth`. Then build with `ANILIST_CLIENT_ID=<id>`, or paste the ID into Settings.
+3. **Optional: connect AniList** (the gear icon → AniList). The [AniList guide](docs/guides/anilist.md) walks
+   through each option:
+   - **Log in with AniList** if your build includes a client ID (release builds do once the `ANILIST_CLIENT_ID`
+     secret is set).
+   - Otherwise, register a client at <https://anilist.co/settings/developer> (two minutes; the screen has the steps
+     and copy buttons), paste its ID, and log in.
+   - Or skip logging in: **Import without logging in** brings in any public list by user name.
 
 > Nagare doesn't host, index or link to any content. It plays what the sources you add return. Make sure you're
 > allowed to access what you stream where you live. While a torrent streams, Nagare also uploads to other peers,
@@ -193,6 +213,9 @@ core:model      Pure Kotlin domain: models, stream parsing/ranking, batch file s
    name, then the episode number parsed from file names) and registers a `PieceReader` with `LocalStreamServer`.
 5. ExoPlayer plays `http://127.0.0.1:<port>/stream/<token>/<file>`. Every read waits for its piece and moves
    the download deadlines to the read position.
+
+A show page runs steps 1–4 ahead of time for the episode its play button would start (`TorrentEngine.preload`),
+fetching only that file's first megabytes and its end; step 4 then takes the preloaded torrent over.
 
 **Tech:**
 - Kotlin 2.4, AGP 9.5, Gradle 9.9

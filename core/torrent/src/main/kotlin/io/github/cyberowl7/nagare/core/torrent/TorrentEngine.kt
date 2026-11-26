@@ -30,6 +30,8 @@ import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha1Hash
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.MetadataReceivedAlert
@@ -38,7 +40,11 @@ import org.libtorrent4j.alerts.TorrentDeleteFailedAlert
 import org.libtorrent4j.alerts.TorrentDeletedAlert
 import org.libtorrent4j.alerts.TorrentErrorAlert
 import org.libtorrent4j.alerts.TorrentRemovedAlert
+import org.libtorrent4j.swig.add_torrent_params
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.session_handle
+import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.io.IOException
@@ -57,6 +63,8 @@ data class TorrentSettings(
     val cacheLimitBytes: Long = 4L shl 30,
     /** Also announce to [Swarm.PUBLIC_TRACKERS], to find more peers sooner. */
     val publicTrackers: Boolean = true,
+    /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
+    val preload: Boolean = true,
 )
 
 /** Live numbers for the player overlay. */
@@ -89,6 +97,8 @@ class TorrentStream internal constructor(
     val url: String,
     internal val reader: PieceReader,
     internal val handle: TorrentHandle,
+    /** The hash libtorrent's alerts carry for this torrent; differs from [infoHash] for hybrid v1/v2 torrents. */
+    internal val alertKey: String = infoHash,
 )
 
 /**
@@ -96,12 +106,17 @@ class TorrentStream internal constructor(
  * chosen file, and serves it over [LocalStreamServer] while prioritizing the pieces around the play position.
  *
  * Each torrent is stored under `saveDir/<infohash>/` so it can be deleted or trimmed as a unit.
+ *
+ * To start fast, the engine also keeps torrents' metadata (`metadataDir/<infohash>.torrent`), so reopening one
+ * skips the metadata exchange, and can [preload] the start of an episode before it's played.
  */
 class TorrentEngine(
     private val saveDir: File,
     private val server: LocalStreamServer = LocalStreamServer(),
     /** Where the DHT routing table is kept between runs, so peers are found in seconds instead of a minute. */
     private val stateFile: File? = null,
+    /** Where torrents' metadata is kept, so a torrent opened before starts without waiting for peers to send it. */
+    private val metadataDir: File? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Created on first use so that merely injecting the engine (e.g. for cache size) loads no native code.
@@ -114,6 +129,9 @@ class TorrentEngine(
     private val readers = ConcurrentHashMap<String, PieceReader>()
     private val removalWaiters = ConcurrentHashMap<String, RemovalWaiter>()
     private val teardowns = ConcurrentHashMap<String, Teardown>()
+    private val preloads = ConcurrentHashMap<String, Preload>()
+    /** Guards handing a preloaded torrent over to [open], so the preload never touches it afterwards. */
+    private val claimLock = Any()
     private var settings = TorrentSettings()
     private var statsJob: Job? = null
 
@@ -129,6 +147,9 @@ class TorrentEngine(
 
     /** Peers ("host:port") added to every magnet; lets tests connect to a local seeder. */
     internal var extraPeers: List<String> = emptyList()
+
+    /** How long a preloaded torrent waits to be played; shorter in tests. */
+    internal var preloadTtlMs: Long = PRELOAD_TTL_MS
 
     private val listener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
@@ -211,6 +232,15 @@ class TorrentEngine(
         .setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 200)
         .setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
         .setInteger(settings_pack.int_types.min_reconnect_time.swigValue(), 20)
+        // Streaming waits on specific pieces: give up on a peer that sits on a request after 8 s (default 20) and
+        // ask another, and drop peers that went silent after a minute (default 2).
+        .setInteger(settings_pack.int_types.piece_timeout.swigValue(), 8)
+        .setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
+        .setInteger(settings_pack.int_types.peer_timeout.swigValue(), 60)
+        .setInteger(settings_pack.int_types.max_failcount.swigValue(), 2)
+        // When every block is requested, request the missing ones from other peers too, so the piece playback
+        // waits on doesn't hang on the slowest peer.
+        .setBoolean(settings_pack.bool_types.strict_end_game_mode.swigValue(), false)
         // Keep fast peers busy: deep request pipelines and a disk queue big enough for 100+ MB/s. The defaults
         // (500 requests, 1 MiB queued for disk) cap a single torrent well below Gigabit.
         .setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
@@ -256,51 +286,37 @@ class TorrentEngine(
         val dir = File(saveDir, hash).apply { mkdirs() }
         dir.setLastModified(System.currentTimeMillis())
 
-        val handle = existingHandle(hash) ?: run {
-            val waiter = CompletableDeferred<Unit>()
-            metadataWaiters[hash] = waiter
-            val trackers = if (settings.publicTrackers) Swarm.PUBLIC_TRACKERS.filter { it !in source.trackers } else emptyList()
-            val magnet = source.copy(trackers = source.trackers + trackers).magnetUri(displayName) +
-                extraPeers.joinToString("") { "&x.pe=$it" }
-            val params = AddTorrentParams.parseMagnetUri(magnet)
-            params.setSavePath(dir.absolutePath)
-            // Not DEFAULT_DONT_DOWNLOAD: a torrent that wants nothing counts as finished and drops its seeds.
-            // Files are prioritized right after metadata arrives instead.
-            session.swig().async_add_torrent(params.swig())
-            try {
-                withTimeout(metadataTimeoutMs) { waiter.await() }
-                saveState()
-                findHandle(hash) ?: throw IOException("Torrent vanished from the session")
-            } catch (e: Exception) {
-                metadataWaiters.remove(hash)
-                withContext(NonCancellable) { removeTorrent(hash, keepFiles = false) }
-                // Only a timeout means nobody could send the metadata; report anything else as what it is.
-                when (e) {
-                    is TimeoutCancellationException -> {
-                        _stats.value = StreamStats(StreamStats.State.ERROR, error = "Couldn't find peers for this torrent")
-                        throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
-                    }
-                    is CancellationException -> {
-                        _stats.value = null
-                        throw e
-                    }
-                    else -> {
-                        val message = e.message?.takeIf { it.isNotBlank() } ?: "Couldn't open this torrent"
-                        _stats.value = StreamStats(StreamStats.State.ERROR, error = message)
-                        throw e as? IOException ?: IOException(message, e)
-                    }
+        // A preloaded torrent is taken over as it is: metadata known, the first pieces maybe already on disk.
+        val preloaded = synchronized(claimLock) { preloads.remove(hash)?.also { it.claimed = true } }
+
+        val handle = existingHandle(hash) ?: try {
+            addTorrent(source, displayName, metadataTimeoutMs)
+        } catch (e: Exception) {
+            // A preload's add that this joined goes too; nobody else may wait on it.
+            metadataWaiters.remove(hash)?.cancel()
+            withContext(NonCancellable) { removeTorrent(hash, keepFiles = false) }
+            // Only a timeout means nobody could send the metadata; report anything else as what it is.
+            when (e) {
+                is TimeoutCancellationException -> {
+                    _stats.value = StreamStats(StreamStats.State.ERROR, error = "Couldn't find peers for this torrent")
+                    throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
+                }
+                is CancellationException -> {
+                    _stats.value = null
+                    throw e
+                }
+                else -> {
+                    val message = e.message?.takeIf { it.isNotBlank() } ?: "Couldn't open this torrent"
+                    _stats.value = StreamStats(StreamStats.State.ERROR, error = message)
+                    throw e as? IOException ?: IOException(message, e)
                 }
             }
         }
+        preloaded?.job?.cancel()
 
         val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
         val storage = info.files()
-        val files = (0 until storage.numFiles())
-            .filterNot { storage.padFileAt(it) }
-            // libtorrent joins paths with the platform separator (a backslash on Windows); the model expects '/'.
-            .map { TorrentFile(it, storage.filePath(it).replace(File.separatorChar, '/'), storage.fileSize(it)) }
-        val file = TorrentFileSelector.select(files, source.fileIdx, source.fileNameHint, episode)
-            ?: throw IOException("Torrent has no playable file")
+        val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
 
         // Only the chosen file is downloaded; its first and last pieces first (container headers and indexes).
         val priorities = Array(storage.numFiles()) { if (it == file.index) Priority.DEFAULT else Priority.IGNORE }
@@ -319,17 +335,176 @@ class TorrentEngine(
             fileName = file.name,
             readAhead = { Swarm.readAheadBytes(currentRate) },
         )
-        Swarm.startupPieces(reader.firstPiece, reader.lastPieceOfFile, info.pieceLength()).forEachIndexed { i, p ->
-            handle.piecePriority(p, Priority.TOP_PRIORITY)
-            handle.setPieceDeadline(p, i * 50)
-        }
-        readers[hash] = reader
+        // The pieces the player reads before the first frame, in the order it reads them. A preloaded episode
+        // already has them.
+        Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength())
+            .filterNot { handle.havePiece(it) }
+            .forEachIndexed { i, p ->
+                handle.piecePriority(p, Priority.TOP_PRIORITY)
+                handle.setPieceDeadline(p, Swarm.startupDeadlineMs(i))
+            }
+        // Keyed by the hash alerts carry, so every finished piece wakes the reader at once.
+        val alertKey = handle.infoHash().toHex()
+        readers[alertKey] = reader
         val url = server.register(reader)
-        val stream = TorrentStream(hash, file, url, reader, handle)
+        val stream = TorrentStream(hash, file, url, reader, handle, alertKey)
         active = stream
         currentRate = 0
         startStats(stream, openedAt)
         stream
+    }
+
+    private fun selectFile(info: TorrentInfo, source: StreamSource.Torrent, episode: Int?): TorrentFile? {
+        val storage = info.files()
+        val files = (0 until storage.numFiles())
+            .filterNot { storage.padFileAt(it) }
+            // libtorrent joins paths with the platform separator (a backslash on Windows); the model expects '/'.
+            .map { TorrentFile(it, storage.filePath(it).replace(File.separatorChar, '/'), storage.fileSize(it)) }
+        return TorrentFileSelector.select(files, source.fileIdx, source.fileNameHint, episode)
+    }
+
+    private fun magnetFor(source: StreamSource.Torrent, displayName: String?): String {
+        val trackers = if (settings.publicTrackers) Swarm.PUBLIC_TRACKERS.filter { it !in source.trackers } else emptyList()
+        return source.copy(trackers = source.trackers + trackers).magnetUri(displayName) + extraPeers.joinToString("") { "&x.pe=$it" }
+    }
+
+    /**
+     * Adds [source] to the session and returns its handle once the metadata is known. With metadata saved from an
+     * earlier run that's immediate; otherwise peers send it. Joins an add already in progress (a preload) instead of
+     * adding the torrent twice. The caller removes the torrent if this fails.
+     */
+    private suspend fun addTorrent(source: StreamSource.Torrent, displayName: String?, timeoutMs: Long): TorrentHandle {
+        val hash = source.infoHash.lowercase()
+        val waiter = CompletableDeferred<Unit>()
+        metadataWaiters.putIfAbsent(hash, waiter)?.let { pending ->
+            withTimeout(timeoutMs) { pending.await() }
+            return findHandle(hash) ?: throw IOException("Torrent vanished from the session")
+        }
+        try {
+            // Already in the session (its metadata may have arrived since the caller looked): don't add it twice.
+            val present = findHandle(hash)
+            if (present?.torrentFile() != null) return present.also { metadataWaiters.remove(hash, waiter) }
+            if (present == null) {
+                val dir = File(saveDir, hash).apply { mkdirs() }
+                loadMetadata(hash)?.let { info ->
+                    val params = AddTorrentParams.parseMagnetUri(magnetFor(source, displayName))
+                    params.setSavePath(dir.absolutePath)
+                    params.setTorrentInfo(info)
+                    // A hybrid v1/v2 torrent's metadata carries both hashes; the magnet only the v1 one.
+                    params.swig().setInfo_hashes(info.swig().info_hashes())
+                    val error = error_code()
+                    val added = session.swig().add_torrent(params.swig(), error)
+                    if (!error.failed() && added.is_valid) return TorrentHandle(added).also { metadataWaiters.remove(hash, waiter) }
+                    // Otherwise fetch the metadata from peers, as without a saved copy.
+                }
+                val params = AddTorrentParams.parseMagnetUri(magnetFor(source, displayName))
+                params.setSavePath(dir.absolutePath)
+                // Not DEFAULT_DONT_DOWNLOAD: a torrent that wants nothing counts as finished and drops its seeds.
+                // Files are prioritized right after metadata arrives instead.
+                session.swig().async_add_torrent(params.swig())
+            }
+            withTimeout(timeoutMs) { waiter.await() }
+        } catch (e: Exception) {
+            metadataWaiters.remove(hash, waiter)
+            throw e
+        }
+        saveState()
+        val handle = findHandle(hash) ?: throw IOException("Torrent vanished from the session")
+        saveMetadata(hash, handle)
+        return handle
+    }
+
+    private fun metadataFile(hash: String): File? = metadataDir?.let { File(it, "$hash.torrent") }
+
+    private fun loadMetadata(hash: String): TorrentInfo? {
+        val file = metadataFile(hash)?.takeIf { it.isFile } ?: return null
+        return runCatching { TorrentInfo(file.readBytes()) }.getOrNull()
+            ?.takeIf { it.isValid && it.infoHash().toHex() == hash }
+            .also { if (it == null) file.delete() else file.setLastModified(System.currentTimeMillis()) }
+    }
+
+    /** Keeps the torrent's metadata (a few hundred KB at most), so opening it again doesn't wait for peers. */
+    private fun saveMetadata(hash: String, handle: TorrentHandle) {
+        val file = metadataFile(hash) ?: return
+        scope.launch {
+            runCatching {
+                val info = handle.torrentFile() ?: return@runCatching
+                val params = add_torrent_params().apply { set_ti(info.swig()) }
+                // v2 and hybrid torrents fetched from a magnet lack the piece layers; peers send those when needed.
+                val entry = libtorrent.write_torrent_file(params, write_torrent_flags_t.from_int(ALLOW_MISSING_PIECE_LAYER))
+                val bytes = Vectors.byte_vector2bytes(entry.bencode())
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeBytes(bytes)
+                tmp.renameTo(file)
+                // Keep the most recent ones only.
+                file.parentFile?.listFiles { f -> f.name.endsWith(".torrent") }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(MAX_SAVED_METADATA)
+                    ?.forEach { it.delete() }
+            }
+        }
+    }
+
+    /**
+     * Fetches the start of an episode the user is likely to play next (the next episode on a show page, or near
+     * the end of the current one), so that [open] finds its metadata and first pieces ready and playback starts at
+     * once. Only the first few megabytes and the file's end are fetched. Nothing is kept: a preload nobody opens
+     * leaves the session after 10 minutes, and only [MAX_PRELOADS] are kept at a time.
+     */
+    fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?) {
+        if (!settings.preload) return
+        val hash = source.infoHash.lowercase()
+        // The episode after the current one in the same batch: fetch its start inside the torrent already streaming.
+        active?.takeIf { it.infoHash == hash }?.let { stream ->
+            scope.launch { runCatching { preloadInActive(stream, source, episode) } }
+            return
+        }
+        val preload = synchronized(claimLock) {
+            if (preloads.containsKey(hash) || teardowns.containsKey(hash)) return
+            Preload(hash).also { preloads[hash] = it }
+        }
+        // Make room: the oldest preload goes.
+        preloads.values.filter { it !== preload }.sortedBy { it.createdAt }.dropLast(MAX_PRELOADS - 1).forEach { it.job?.cancel() }
+        preload.job = scope.launch {
+            try {
+                start()
+                val handle = existingHandle(hash) ?: addTorrent(source, displayName, PRELOAD_METADATA_TIMEOUT_MS)
+                synchronized(claimLock) {
+                    if (preload.claimed) return@launch
+                    val info = handle.torrentFile() ?: return@launch
+                    val file = selectFile(info, source, episode) ?: return@launch
+                    val storage = info.files()
+                    handle.prioritizeFiles(Array(storage.numFiles()) { Priority.IGNORE })
+                    Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+                        .forEach { handle.piecePriority(it, Priority.DEFAULT) }
+                    handle.resume()
+                }
+                delay(preloadTtlMs)
+            } catch (_: Exception) {
+                // A preload that fails (no peers, cancelled) just isn't there; open() starts from scratch.
+            } finally {
+                val owned = synchronized(claimLock) { !preload.claimed && preloads.remove(hash, preload) }
+                if (owned) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles) }
+            }
+        }
+    }
+
+    /** Asks for the first pieces of another file of the torrent that's streaming, after the current file's. */
+    private fun preloadInActive(stream: TorrentStream, source: StreamSource.Torrent, episode: Int?) {
+        val handle = stream.handle.takeIf { it.isValid } ?: return
+        val info = handle.torrentFile() ?: return
+        val file = selectFile(info, source, episode)?.takeIf { it.index != stream.file.index } ?: return
+        Swarm.startupPieces(info.files().fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+            .filterNot { handle.havePiece(it) }
+            .forEach { handle.piecePriority(it, Priority.DEFAULT) }
+    }
+
+    /** A torrent added by [preload]. [open] claims it, under [claimLock]; after that the preload leaves it alone. */
+    private class Preload(val hash: String) {
+        val createdAt = System.nanoTime()
+        @Volatile var claimed = false
+        @Volatile var job: Job? = null
     }
 
     /**
@@ -345,7 +520,7 @@ class TorrentEngine(
         }
         server.unregister(stream.url)
         stream.reader.close()
-        readers.remove(stream.infoHash, stream.reader)
+        readers.remove(stream.alertKey, stream.reader)
         val teardown = Teardown(stream.infoHash, settings.keepFiles)
         teardowns.put(stream.infoHash, teardown)?.reclaim() // superseded; the new one removes the torrent
         teardown.start()
@@ -353,6 +528,8 @@ class TorrentEngine(
 
     fun stop() {
         active?.let { close(it) }
+        preloads.values.toList().forEach { it.job?.cancel() }
+        runBlocking { preloads.values.toList().forEach { it.job?.join() } }
         // Finish pending removals now, while the session can still carry them out.
         val pending = teardowns.values.toList()
         pending.forEach { it.now.complete(Unit) }
@@ -436,8 +613,8 @@ class TorrentEngine(
         saveDir.listFiles()?.filter { it.name !in inUse }?.forEach { it.deleteRecursively() }
     }
 
-    /** The active torrent and closed ones still waiting to leave the session. */
-    private fun inUseHashes(): Set<String> = teardowns.keys + setOfNotNull(active?.infoHash)
+    /** The active torrent, preloaded ones and closed ones still waiting to leave the session. */
+    private fun inUseHashes(): Set<String> = teardowns.keys + preloads.keys + setOfNotNull(active?.infoHash)
 
     fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
 
@@ -487,6 +664,13 @@ class TorrentEngine(
         /** How long a closed torrent stays in the session in case it's reopened at once. */
         const val REOPEN_GRACE_MS = 3_000L
         const val REMOVAL_TIMEOUT_MS = 15_000L
+        /** How long a preloaded torrent waits to be played before it leaves the session. */
+        const val PRELOAD_TTL_MS = 10 * 60_000L
+        const val PRELOAD_METADATA_TIMEOUT_MS = 120_000L
+        const val MAX_PRELOADS = 2
+        const val MAX_SAVED_METADATA = 300
+        /** libtorrent's `write_flags::allow_missing_piece_layer`. */
+        const val ALLOW_MISSING_PIECE_LAYER = 1
     }
 
     private class HandlePieceAccess(private val handle: TorrentHandle) : PieceAccess {

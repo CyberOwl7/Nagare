@@ -21,6 +21,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.SeasonChain
 import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
 import io.github.cyberowl7.nagare.player.PlaybackCoordinator
@@ -96,7 +97,7 @@ class DetailsViewModel @Inject constructor(
     private val addons: AddonRepository,
     private val artwork: ArtworkRepository,
     private val settings: SettingsRepository,
-    coordinator: PlaybackCoordinator,
+    private val coordinator: PlaybackCoordinator,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
     val animeId = route.id
@@ -134,6 +135,7 @@ class DetailsViewModel @Inject constructor(
             }
             loadEpisodes()
             route.playEpisode?.let { if (route.chooseSource) openStreams(it) else playEpisode(it) }
+            if (route.playEpisode == null) preloadNextUp()
         }
     }
 
@@ -141,6 +143,23 @@ class DetailsViewModel @Inject constructor(
         val meta = runCatching { metadata.metadata(animeId) }.getOrNull()
         local.update { it.copy(episodes = meta?.episodes ?: emptyList()) }
         artwork.backdrop(meta?.mapping)?.let { url -> local.update { it.copy(backdrop = url) } }
+    }
+
+    /**
+     * Finds the stream the play button would start and fetches its first megabytes, so that playback starts as
+     * soon as it's tapped. Picks exactly what the player's auto-pick will (same results, same rule).
+     */
+    private fun preloadNextUp() = viewModelScope.launch {
+        runCatching {
+            if (!settings.current().autoPickStream || addons.enabledAddons().isEmpty()) return@runCatching
+            val s = state.first { it.anime != null }
+            val anime = s.anime ?: return@runCatching
+            val episode = s.nextEpisode ?: return@runCatching
+            val found = streams.streams(animeId, episode, quick = true)
+            val pick = StreamRanker.pickBest(found.streams, library.lastStreamKey(animeId, episode)) ?: return@runCatching
+            val title = PlaybackRequest.title(anime.title.preferred(s.titleLanguage), episode, anime.isMovie)
+            coordinator.preload(PlaybackRequest.from(anime.id, episode, title, pick))
+        }
     }
 
     /** Episodes to list: metadata where known, else numbered placeholders up to what has aired. */

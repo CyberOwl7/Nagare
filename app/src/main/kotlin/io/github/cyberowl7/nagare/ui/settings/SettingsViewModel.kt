@@ -10,7 +10,6 @@ import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
-import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
@@ -41,7 +40,6 @@ class SettingsViewModel @Inject constructor(
     private val accounts: AccountRepository,
     private val library: LibraryRepository,
     private val engine: TorrentEngine,
-    private val syncRequester: SyncRequester,
     private val releaseScheduler: ReleaseScheduler,
     @param:ApplicationContext private val context: Context,
     sync: SyncRepository,
@@ -72,12 +70,6 @@ class SettingsViewModel @Inject constructor(
             withContext(Dispatchers.IO) { engine.trimCache() }
         }
     }
-
-    suspend fun loginUrl(): String? = accounts.loginUrl()
-
-    fun logout() = viewModelScope.launch { accounts.logout() }
-
-    fun syncNow() = syncRequester.requestSync()
 
     fun clearHistory() = viewModelScope.launch {
         library.clearHistory()

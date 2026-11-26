@@ -101,7 +101,13 @@ private val statusTabs = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(onOpen: (Int) -> Unit, onDiscover: () -> Unit, onOpenSettings: () -> Unit, vm: LibraryViewModel = hiltViewModel()) {
+fun LibraryScreen(
+    onOpen: (Int) -> Unit,
+    onDiscover: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAniList: () -> Unit = onOpenSettings,
+    vm: LibraryViewModel = hiltViewModel(),
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.UPDATED) }
@@ -127,7 +133,7 @@ fun LibraryScreen(onOpen: (Int) -> Unit, onDiscover: () -> Unit, onOpenSettings:
                     }
                 }
             } else {
-                IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.CloudOff, contentDescription = "Not syncing: log in to AniList in Settings") }
+                IconButton(onClick = onOpenAniList) { Icon(Icons.Filled.CloudOff, contentDescription = "Not syncing: connect AniList") }
             }
         }
         // Swipe sideways between statuses; the chips follow, and tapping a chip scrolls the pager.
@@ -151,13 +157,20 @@ fun LibraryScreen(onOpen: (Int) -> Unit, onDiscover: () -> Unit, onOpenSettings:
             }
         }
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { statusTabs[it].first.name }) { page ->
-            StatusPage(state, page, sort, onOpen, onDiscover)
+            StatusPage(state, page, sort, onOpen, onDiscover, onOpenAniList)
         }
     }
 }
 
 @Composable
-private fun StatusPage(state: LibraryState, page: Int, sort: LibrarySort, onOpen: (Int) -> Unit, onDiscover: () -> Unit) {
+private fun StatusPage(
+    state: LibraryState,
+    page: Int,
+    sort: LibrarySort,
+    onOpen: (Int) -> Unit,
+    onDiscover: () -> Unit,
+    onOpenAniList: () -> Unit,
+) {
     val status = statusTabs[page].first
     val items = state.items.filter { it.entry.status == status && it.anime != null }.let { list ->
         when (sort) {
@@ -179,7 +192,7 @@ private fun StatusPage(state: LibraryState, page: Int, sort: LibrarySort, onOpen
             )
             Text(
                 if (state.account == null && state.items.isEmpty()) {
-                    "Shows you watch or add land here. Or log in to AniList in Settings to bring your list over."
+                    "Shows you watch or add land here. Already on AniList? Bring your list over, with or without logging in."
                 } else {
                     "Shows you add from Discover land here. Swipe sideways for the other lists."
                 },
@@ -189,6 +202,11 @@ private fun StatusPage(state: LibraryState, page: Int, sort: LibrarySort, onOpen
                 modifier = Modifier.padding(top = 6.dp),
             )
             Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
+            if (state.account == null && state.items.isEmpty()) {
+                androidx.compose.material3.OutlinedButton(onClick = onOpenAniList, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Bring my AniList list")
+                }
+            }
         }
     } else {
         LazyVerticalGrid(

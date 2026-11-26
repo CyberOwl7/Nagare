@@ -82,6 +82,12 @@ class PlayerViewModel @Inject constructor(
     private var durationMs = 0L
     private var slowDismissed = false
 
+    /** Whether [PlayerUiState.candidates] lists every addon's streams, or only those that answered first. */
+    private var candidatesComplete = true
+
+    /** The episode whose next episode was already preloaded. */
+    private var preloadedAfter = -1
+
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     val stats: StateFlow<StreamStats?> = coordinator.stats
@@ -112,7 +118,7 @@ class PlayerViewModel @Inject constructor(
                 anime = a
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
                 request = concrete
-                if (_state.value.candidates.isEmpty()) loadCandidatesQuietly(concrete)
+                if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
                 val resumeAt = lastPosition?.takeIf { it.first == concrete.episode }?.second
                     ?: library.progressFor(concrete.anilistId, concrete.episode)
@@ -144,7 +150,9 @@ class PlayerViewModel @Inject constructor(
             _state.update { it.copy(resolving = false, error = "No stream sources yet. Add a Stremio addon in Settings → Stream sources.") }
             return null
         }
-        val found = streams.streams(r.anilistId, r.episode)
+        // Quick: start with what the fastest addons found instead of waiting for the slowest one.
+        val found = streams.streams(r.anilistId, r.episode, quick = true)
+        candidatesComplete = found.complete
         val last = library.lastStreamKey(r.anilistId, r.episode)
         val pick = StreamRanker.pickBest(found.streams, last)
         if (pick == null) {
@@ -158,10 +166,17 @@ class PlayerViewModel @Inject constructor(
 
     /** The other streams of this episode, for the source list; from the recent cache, else fetched in the background. */
     private fun loadCandidatesQuietly(r: PlaybackRequest) {
-        streams.cached(r.anilistId, r.episode)?.let { cached -> _state.update { it.copy(candidates = cached.streams) }; return }
+        streams.cached(r.anilistId, r.episode)?.takeIf { it.complete }?.let { cached ->
+            candidatesComplete = true
+            _state.update { it.copy(candidates = cached.streams) }
+            return
+        }
         viewModelScope.launch {
             runCatching { streams.streams(r.anilistId, r.episode) }.getOrNull()?.let { found ->
-                if (request.episode == r.episode) _state.update { it.copy(candidates = found.streams) }
+                if (request.episode == r.episode) {
+                    candidatesComplete = found.complete
+                    _state.update { it.copy(candidates = found.streams) }
+                }
             }
         }
     }
@@ -224,6 +239,7 @@ class PlayerViewModel @Inject constructor(
         if (durationMs <= 0) return
         val r = request
         lastPosition = r.episode to positionMs
+        if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext()
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
         lastSavedAt = now
@@ -246,6 +262,31 @@ class PlayerViewModel @Inject constructor(
         start(request, candidates = s.candidates, tried = s.tried - setOfNotNull(s.currentKey))
     }
 
+    /**
+     * Near the end of an episode, finds the next one's stream and fetches its start, so "Next episode" (or
+     * auto-play) starts at once. Picks exactly what [playNext] will.
+     */
+    private fun preloadNext() {
+        val a = anime ?: return
+        val r = request
+        if (preloadedAfter == r.episode || !_state.value.hasNextEpisode || r.isAuto) return
+        preloadedAfter = r.episode
+        viewModelScope.launch {
+            runCatching {
+                val next = r.episode + 1
+                val found = streams.streams(a.id, next, quick = true)
+                val pick = pickNext(found.streams, a.id, next, r.bingeGroup) ?: return@runCatching
+                val title = PlaybackRequest.title(r.title.substringBeforeLast(" · "), next, a.isMovie)
+                coordinator.preload(PlaybackRequest.from(a.id, next, title, pick))
+            }
+        }
+    }
+
+    /** The next episode's stream: the same release when listed (binge group, e.g. the same batch), else the best. */
+    private suspend fun pickNext(results: List<Stream>, anilistId: Int, episode: Int, bingeGroup: String?): Stream? =
+        results.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup }
+            ?: StreamRanker.pickBest(results, library.lastStreamKey(anilistId, episode))
+
     /** Finds the next episode's stream, preferring the same release (binge group, e.g. the same batch torrent). */
     fun playNext() {
         val a = anime ?: return
@@ -254,16 +295,16 @@ class PlayerViewModel @Inject constructor(
         _state.update { it.copy(loadingNext = true) }
         viewModelScope.launch {
             try {
-                val found = streams.streams(a.id, next)
+                val found = streams.streams(a.id, next, quick = true)
                 val results = found.streams
-                val pick = results.firstOrNull { request.bingeGroup != null && it.bingeGroup == request.bingeGroup }
-                    ?: StreamRanker.pickBest(results, library.lastStreamKey(a.id, next))
+                val pick = pickNext(results, a.id, next, request.bingeGroup)
                 if (pick == null) {
                     _state.update { it.copy(loadingNext = false, error = "No streams found for episode $next") }
                     return@launch
                 }
                 val title = PlaybackRequest.title(request.title.substringBeforeLast(" · "), next, a.isMovie)
                 lastPosition = null
+                candidatesComplete = found.complete
                 start(PlaybackRequest.from(a.id, next, title, pick), candidates = results)
             } catch (e: CancellationException) {
                 throw e
@@ -278,6 +319,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     companion object {
+        /** How long before an episode's end the next one is preloaded: the last 5 minutes, or the last fifth. */
+        fun preloadLeadMs(durationMs: Long): Long = maxOf(5 * 60_000L, durationMs / 5)
+
         /** "1080p · SubsPlease · 120 seeders" */
         fun describe(stream: Stream): String = listOfNotNull(
             stream.quality.label.takeIf { it != "?" },

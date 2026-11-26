@@ -27,6 +27,17 @@ data class Account(
     val needsReauth: Boolean = false,
 )
 
+/** How the last AniList sync or import went, for the settings screen. */
+data class SyncStatus(
+    /** Last sync or import that finished, epoch millis; 0 = never. */
+    val lastSuccessAt: Long = 0,
+    /** Why the last attempt failed; null after a success. */
+    val lastError: String? = null,
+    val lastErrorAt: Long = 0,
+    /** A public AniList profile whose list is imported regularly while not logged in. */
+    val followedUser: String? = null,
+)
+
 /** Encrypts small secrets at rest. */
 interface SecretCipher {
     fun encrypt(plain: ByteArray): ByteArray
@@ -63,12 +74,37 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         val avatar = stringPreferencesKey("anilist_avatar")
         val expires = longPreferencesKey("anilist_expires")
         val reauth = stringPreferencesKey("anilist_needs_reauth")
+        val lastSuccess = longPreferencesKey("sync_last_success")
+        val lastError = stringPreferencesKey("sync_last_error")
+        val lastErrorAt = longPreferencesKey("sync_last_error_at")
+        val followedUser = stringPreferencesKey("anilist_followed_user")
     }
 
     val account: Flow<Account?> = store.data.map { p ->
         val id = p[K.userId] ?: return@map null
         if (p[K.token] == null) return@map null
         Account(id, p[K.name] ?: "?", p[K.avatar], p[K.expires] ?: 0, p[K.reauth] == "1")
+    }
+
+    val syncStatus: Flow<SyncStatus> = store.data.map { p ->
+        SyncStatus(p[K.lastSuccess] ?: 0, p[K.lastError], p[K.lastErrorAt] ?: 0, p[K.followedUser])
+    }
+
+    suspend fun recordSuccess(now: Long = System.currentTimeMillis()) = store.edit {
+        it[K.lastSuccess] = now
+        it.remove(K.lastError)
+        it.remove(K.lastErrorAt)
+    }
+
+    suspend fun recordFailure(message: String, now: Long = System.currentTimeMillis()) = store.edit {
+        it[K.lastError] = message
+        it[K.lastErrorAt] = now
+    }
+
+    suspend fun followedUser(): String? = store.data.first()[K.followedUser]
+
+    suspend fun setFollowedUser(name: String?) = store.edit {
+        if (name.isNullOrBlank()) it.remove(K.followedUser) else it[K.followedUser] = name.trim()
     }
 
     suspend fun token(): String? {
@@ -93,6 +129,6 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
     suspend fun markNeedsReauth() = store.edit { it[K.reauth] = "1" }
 
     suspend fun clear() = store.edit { p ->
-        listOf(K.token, K.userId, K.name, K.avatar, K.expires, K.reauth).forEach { p.remove(it) }
+        listOf(K.token, K.userId, K.name, K.avatar, K.expires, K.reauth, K.lastSuccess, K.lastError, K.lastErrorAt).forEach { p.remove(it) }
     }
 }

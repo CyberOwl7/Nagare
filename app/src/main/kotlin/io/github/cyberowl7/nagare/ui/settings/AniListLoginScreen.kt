@@ -1,0 +1,179 @@
+package io.github.cyberowl7.nagare.ui.settings
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.cyberowl7.nagare.core.anilist.AniListAuth
+
+/**
+ * AniList's login and authorization pages, inside the app. When AniList redirects with the token, the page catches
+ * it, whatever redirect URL the client has (`nagare://anilist-auth`, AniList's token page, or anything else), so the
+ * login works without the browser handing the redirect back to the right app.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel()) {
+    val login by vm.login.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var url by remember { mutableStateOf<String?>(null) }
+    var missingClient by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    // Bumped to load the authorization page again after a failure.
+    var attempt by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        vm.resetLogin()
+        url = vm.loginUrl()
+        missingClient = url == null
+    }
+    LaunchedEffect(login) {
+        (login as? LoginState.Done)?.let {
+            Toast.makeText(context, "Logged in as ${it.name}", Toast.LENGTH_SHORT).show()
+            onDone()
+        }
+    }
+    BackHandler(enabled = webView?.canGoBack() == true) { webView?.goBack() }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        TopAppBar(
+            title = { Text("Log in to AniList") },
+            navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Cancel") } },
+        )
+        if (progress in 1..99 && login !is LoginState.Working) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxSize()) {
+            when {
+                missingClient -> Message(
+                    "Logging in needs an AniList client ID. Set one up on the AniList screen (Your AniList client), then try again.",
+                    action = "Back" to onDone,
+                )
+                login is LoginState.Failed -> Message(
+                    (login as LoginState.Failed).message,
+                    action = "Try again" to { vm.resetLogin(); attempt++ },
+                    secondary = "Cancel" to onDone,
+                )
+                url != null -> key(attempt) {
+                    LoginWebView(
+                        url = url!!,
+                        onCreated = { webView = it },
+                        onProgress = { progress = it },
+                        onRedirect = { redirect -> vm.completeLogin(redirect) },
+                    )
+                }
+            }
+            if (login is LoginState.Working) {
+                Column(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Text("Checking the login with AniList…", Modifier.padding(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LoginWebView(url: String, onCreated: (WebView) -> Unit, onProgress: (Int) -> Unit, onRedirect: (String) -> Unit) {
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true // AniList's pages need it
+                settings.domStorageEnabled = true
+                var handled = false
+                // Returns true when the URL was AniList's redirect (handled here, never loaded) or can't be loaded.
+                fun intercept(target: String): Boolean {
+                    val callback = AniListAuth.parseCallback(target, System.currentTimeMillis())
+                    // AniList's own pages can carry "error=" for other reasons; only a redirect ends the login.
+                    val isRedirect = callback is AniListAuth.Callback.Success ||
+                        (callback != null && (!target.startsWith("https://anilist.co") || target.startsWith(AniListAuth.PIN_REDIRECT_URI)))
+                    if (isRedirect) {
+                        if (!handled) {
+                            handled = true
+                            stopLoading()
+                            onRedirect(target)
+                        }
+                        return true
+                    }
+                    // nagare://, intent:// and other app links can't be shown here.
+                    return !target.startsWith("http")
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                        request.isForMainFrame && intercept(request.url.toString())
+
+                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        // A redirect that only changes the fragment doesn't go through shouldOverrideUrlLoading.
+                        if (intercept(url)) view.stopLoading()
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                        intercept(url)
+                    }
+                }
+                webChromeClient = object : android.webkit.WebChromeClient() {
+                    override fun onProgressChanged(view: WebView, newProgress: Int) = onProgress(newProgress)
+                }
+                onCreated(this)
+                loadUrl(url)
+            }
+        },
+        onRelease = { it.destroy() },
+    )
+}
+
+@Composable
+private fun Message(text: String, action: Pair<String, () -> Unit>, secondary: Pair<String, () -> Unit>? = null) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+        Button(onClick = action.second, modifier = Modifier.padding(top = 16.dp)) { Text(action.first) }
+        secondary?.let { TextButton(onClick = it.second) { Text(it.first) } }
+    }
+}

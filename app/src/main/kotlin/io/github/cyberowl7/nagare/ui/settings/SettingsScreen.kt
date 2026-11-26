@@ -2,7 +2,6 @@ package io.github.cyberowl7.nagare.ui.settings
 
 import android.os.Build
 import android.widget.Toast
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,13 +34,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.BuildConfig
@@ -64,17 +62,21 @@ import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, onOpenSchedule: () -> Unit = {}, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenAddons: () -> Unit,
+    onOpenSchedule: () -> Unit = {},
+    onOpenAniList: () -> Unit = {},
+    vm: SettingsViewModel = hiltViewModel(),
+) {
     val state by vm.state.collectAsStateWithLifecycle()
     val cacheSize by vm.cacheSize.collectAsStateWithLifecycle()
     val imageCacheSize by vm.imageCacheSize.collectAsStateWithLifecycle()
     val message by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val s = state.settings
     LaunchedEffect(message) {
         message?.let {
@@ -147,49 +149,31 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, onOpenSchedule:
 
             Section("AniList")
             val account = state.account
-            if (account == null || account.needsReauth) {
-                Text(
-                    if (account?.needsReauth == true) {
-                        "AniList rejected the saved login. Log in again to resume syncing (${state.pendingSync} changes waiting)."
-                    } else {
-                        "Log in to sync your list and episode progress with AniList. Without an account, progress is kept on this device."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val url = vm.loginUrl()
-                            if (url == null) {
-                                Toast.makeText(context, "Set an AniList client ID below first", Toast.LENGTH_LONG).show()
-                            } else {
-                                CustomTabsIntent.Builder().build().launchUrl(context, url.toUri())
-                            }
-                        }
-                    },
-                    modifier = Modifier.padding(16.dp),
-                ) { Text("Log in with AniList") }
-            } else {
-                Text("Logged in as ${account.name}", modifier = Modifier.padding(horizontal = 16.dp))
-                Text(
-                    if (state.pendingSync > 0) "${state.pendingSync} changes waiting to sync" else "Everything synced",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Row(Modifier.padding(16.dp)) {
-                    Button(onClick = vm::syncNow) { Text("Sync now") }
-                    OutlinedButton(onClick = { vm.logout() }, modifier = Modifier.padding(start = 12.dp)) { Text("Log out") }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenAniList).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            account == null -> "Connect AniList"
+                            account.needsReauth -> "Log in to AniList again"
+                            else -> "Logged in as ${account.name}"
+                        },
+                    )
+                    Text(
+                        when {
+                            account == null -> "Log in, or import a public list by user name"
+                            account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
+                            state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
+                            else -> "Sync, download your list, import another"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (account?.needsReauth == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             }
-            SwitchRow("Sync progress automatically", s.syncEnabled) { v -> vm.update { setSyncEnabled(v) } }
-            TextSetting(
-                "AniList client ID",
-                s.aniListClientId,
-                hint = if (BuildConfig.ANILIST_CLIENT_ID.isNotBlank()) "Optional: overrides the built-in one" else
-                    "Create a client at anilist.co/settings/developer with redirect URL nagare://anilist-auth",
-            ) { v -> vm.update { setAniListClientId(v) } }
 
             Section("Stream sources")
             Text(
@@ -235,6 +219,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAddons: () -> Unit, onOpenSchedule:
                 s.torrent.publicTrackers,
                 hint = "Finds more peers in the first seconds; turn off for private-tracker setups",
             ) { v -> vm.update { setPublicTrackers(v) } }
+            SwitchRow(
+                "Preload the next episode",
+                s.torrent.preload,
+                hint = "Fetches the first few MB of the episode you'll likely play next (on a show page, and near the end of " +
+                    "an episode), so it starts at once. Only on unmetered networks.",
+            ) { v -> vm.update { setPreload(v) } }
             SliderRow(
                 "Upload limit: " + if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s",
                 s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
@@ -384,13 +374,13 @@ private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {
 }
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     HorizontalDivider(Modifier.padding(top = 8.dp))
     Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -509,7 +499,7 @@ private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T
 }
 
 @Composable
-private fun TextSetting(label: String, value: String, hint: String? = null, onSave: (String) -> Unit) {
+internal fun TextSetting(label: String, value: String, hint: String? = null, onSave: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     OutlinedTextField(
         value = text,
