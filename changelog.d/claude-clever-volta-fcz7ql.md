@@ -38,8 +38,56 @@
   a bad one no longer shows as logged in.
 - Opening a torrent no longer reports every failure as "no reachable peers". Only a metadata timeout says that.
   Torrent errors show their own message, and a cancelled open is no longer shown as an error.
+- Torrents in the hybrid v1/v2 format (made by qBittorrent and others) now open. Addons send their v1 hash, and
+  these failed after 90 seconds with "Couldn't find peers", even with plenty of seeders. Their metadata is also kept
+  for reopening now.
+- After "Next episode", the episode that was still playing no longer has its position saved as the next one's, which
+  marked the next episode watched and moved the list on.
+- AniList scores are saved in the right format: a 100-point user's 85 was saved as 8.5 on every progress update.
+- Logging in no longer overwrites AniList with older local progress (a rewatch of episode 1 offline turned a completed
+  show back to episode 1). The entry with more progress wins.
+- One change AniList refuses no longer blocks every later sync; it's skipped, then dropped after five tries.
+- An expired AniList login asks to log in again instead of quietly not syncing.
+- Lists of more than 1000 shows sync on Android 8 to 11.
+- Opening a show offline no longer leaves it without streams for up to a week.
+- Network replies are no longer read on the main thread, which could fail with self-hosted addons and froze the UI on
+  slow replies. Timeouts now also cut off a reply that stalls halfway.
+- Opening the app from a `stremio://` link or a release notification while it wasn't running no longer crashes.
+- An episode no longer starts again by itself after Android closed the app in the background, or when reopening it
+  from Recents.
+- A `nagare://` login link is only accepted after a login was started in the app, so a crafted link can't log the app
+  into someone else's account.
+- The player plays the episode it's asked for when it's already open (e.g. in picture-in-picture), resumes where it
+  was after a configuration change, and no longer shows the replaced stream's error on the new one.
+- Closing the picture-in-picture window pauses playback on Android 8 to 13.
+- Closing the player no longer stops an episode opened in an external player, and opening a second episode
+  externally works.
+- The notification's Stop stops a torrent that's still finding peers at once.
+- Season finales are announced, reminders go out on time instead of about half the time, and reminders for shows
+  before their premiere no longer repeat.
+- Rewatches (Repeating) show in Continue watching and move the list on as episodes are finished.
+- An episode counted as watched by the list's progress can be marked unwatched.
+- The play button no longer resumes an episode abandoned behind the list's progress.
+- Quality is no longer guessed from episode numbers or seeder counts ("One Piece - 1080" isn't 1080p), qualities
+  above the maximum rank after all those within it, and fewer single episodes are tagged as batches.
+- Batch torrents named after their specials pick the episode by its number, and ".5" recaps aren't taken for the
+  episode before them.
+- Addons that list their id prefixes with a colon (`kitsu:`) are asked for Kitsu ids.
+- TMDB backdrops found through the IMDb id don't disappear the second time a show is opened.
+- Browsing AniList still works when a stored login is revoked.
+- Double-tapping Back or a poster during a page transition no longer empties the screen or opens the page twice.
+- See all shows an error with Retry when a page fails to load, instead of just ending.
+- The Discover search field no longer drops characters or breaks Japanese and other IME input.
+- The in-app AniList login survives rotating the phone, and Back goes back a page inside it.
+- Times follow a new time zone or the phone's 24-hour switch when returning to the app.
+- "Use the browser" no longer crashes without a browser installed.
 
 ### Changed
+
+- Play from Continue watching or a notification starts at once, without waiting for the show page to load.
+- Pinned genre rows on Discover load once instead of twice, without flickering.
+- Lighter torrent bookkeeping: the once-a-second stats use whole pieces, and the stream parser's patterns are
+  compiled once instead of for every stream.
 
 - Faster torrent starts and higher speeds on fast lines: up to 400 connections by default (1000 in Settings),
   quicker connection bursts, every tracker asked at once, deeper request queues, extra public trackers (can be
