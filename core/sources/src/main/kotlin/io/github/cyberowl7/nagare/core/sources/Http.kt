@@ -5,16 +5,23 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
 import java.io.IOException
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Suspends until the call completes; cancelling the coroutine cancels the call. */
-suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/**
+ * Runs the call and [read]s its response, both on OkHttp's threads, never the caller's: that's often the main thread,
+ * where reading a socket throws (NetworkOnMainThreadException) or blocks the UI. Cancelling the coroutine cancels the
+ * call, also while the body is still being read, so timeouts apply to slow bodies too.
+ */
+suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { cancel() } }
     enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) = cont.resume(response) { _, _, _ -> response.close() }
+        override fun onResponse(call: Call, response: Response) {
+            val result = runCatching { response.use(read) }
+            if (cont.isActive) cont.resumeWith(result)
+        }
+
         override fun onFailure(call: Call, e: IOException) {
-            if (!cont.isCancelled) cont.resumeWithException(e)
+            if (cont.isActive) cont.resumeWithException(e)
         }
     })
 }

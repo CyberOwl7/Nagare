@@ -65,8 +65,18 @@ object ActivityBuilder {
             val show = animeById[id] ?: return@mapNotNull null
             val entry = entries[id]
             val rows = historyById[id].orEmpty()
-            val watched = maxOf(entry?.progress ?: 0, rows.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
-            val partial = rows.filter { !it.watched && it.positionMs > 0 && it.episode > watched }.maxByOrNull { it.updatedAt }
+            // A rewatch starts over: episodes watched the first time stay marked, so only the list's progress counts,
+            // and an episode is under way when it's stopped partway (first-time rows sit at their end).
+            val repeating = entry?.status == ListStatus.REPEATING
+            val watched = if (repeating) {
+                entry?.progress ?: 0
+            } else {
+                maxOf(entry?.progress ?: 0, rows.filter { it.watched }.maxOfOrNull { it.episode } ?: 0)
+            }
+            val partial = rows.filter { row ->
+                row.positionMs > 0 && row.episode > watched &&
+                    if (repeating) !ProgressRules.isFinished(row.positionMs, row.durationMs) else !row.watched
+            }.maxByOrNull { it.updatedAt }
             val behind = ((show.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
             if (partial == null && behind == 0) return@mapNotNull null
             UnfinishedShow(

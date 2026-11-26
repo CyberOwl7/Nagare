@@ -66,4 +66,26 @@ class StreamParserTest {
         assertThat(StreamParser.parseSize("2", "GiB")).isEqualTo(2L shl 30)
         assertThat(StreamParser.parseSize("x", "GB")).isNull()
     }
+
+    @Test
+    fun `episode numbers and seeder counts aren't read as resolutions`() {
+        val onePiece = StreamParser.parse("Torrentio\n720p", "[SubsPlease] One Piece - 1080 (720p) [ABCD1234].mkv\n👤 31")
+        assertThat(onePiece.quality).isEqualTo(Quality.P720)
+        val seeders = StreamParser.parse("Addon", "Some release\n👤 720 💾 1 GB")
+        assertThat(seeders.quality).isEqualTo(Quality.UNKNOWN)
+        val fromFile = StreamParser.parse("Addon", "Show batch\nShow - 03 [1920x1080].mkv\n👤 4")
+        assertThat(fromFile.quality).isEqualTo(Quality.P1080)
+    }
+
+    @Test
+    fun `single episodes with numbers or seasons in their names aren't batches`() {
+        fun batch(torrent: String, file: String) =
+            StreamTag.BATCH in StreamParser.parse("T\n1080p", "$torrent\n$file\n👤 9").tags
+        assertThat(batch("[G] Mob Psycho 100 - 05 [1080p]", "[G] Mob Psycho 100 - 05 [1080p].mkv")).isFalse()
+        assertThat(batch("[G] Show Season 2 - 05 [1080p]", "[G] Show Season 2 - 05 [1080p].mkv")).isFalse()
+        assertThat(batch("Show 2024-10-05 [1080p]", "Show 2024-10-05 [1080p].mkv")).isFalse()
+        assertThat(batch("[G] Show (01-12) [1080p]", "[G] Show - 05 [1080p].mkv")).isTrue()
+        assertThat(batch("Show.S01.1080p.BluRay-GRP", "Show.S01E05.1080p.BluRay-GRP.mkv")).isTrue()
+    }
 }
+

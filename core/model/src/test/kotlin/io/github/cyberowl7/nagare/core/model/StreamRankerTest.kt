@@ -60,4 +60,18 @@ class StreamRankerTest {
         assertThat(StreamRanker.pickBest(listOf(dead))).isEqualTo(dead)
         assertThat(StreamRanker.pickBest(emptyList())).isNull()
     }
+
+    @Test
+    fun `every quality within the maximum ranks before any above it, and unknown last`() {
+        for (max in Quality.entries.filter { it != Quality.UNKNOWN }) {
+            val within = Quality.entries.filter { it != Quality.UNKNOWN && it.height <= max.height }
+            val above = Quality.entries.filter { it.height > max.height }
+            for (w in within) for (a in above) {
+                assertThat(StreamRanker.qualityRank(w, max)).isLessThan(StreamRanker.qualityRank(a, max))
+            }
+            for (q in within + above) {
+                assertThat(StreamRanker.qualityRank(q, max)).isLessThan(StreamRanker.qualityRank(Quality.UNKNOWN, max))
+            }
+        }
+    }
 }

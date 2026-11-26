@@ -17,7 +17,29 @@ class ReleaseAlertsTest {
         assertThat(ReleaseAlerts.airedEpisode(airing(1, 5, now + 60), now)).isEqualTo(4)
         assertThat(ReleaseAlerts.airedEpisode(airing(1, 5, now - 60), now)).isEqualTo(5)
         assertThat(ReleaseAlerts.airedEpisode(airing(1, 1, now + 60), now)).isNull()
-        assertThat(ReleaseAlerts.airedEpisode(Anime(1, AnimeTitle(), episodes = 12), now)).isNull() // finished show
+        assertThat(ReleaseAlerts.airedEpisode(Anime(1, AnimeTitle(), episodes = 12), now)).isNull() // no schedule
+        val finished = Anime(1, AnimeTitle(), status = AiringStatus.FINISHED, episodes = 12)
+        assertThat(ReleaseAlerts.airedEpisode(finished, now)).isEqualTo(12)
+    }
+
+    @Test
+    fun `a season finale is announced once AniList drops the next airing`() {
+        val finale = Anime(1, AnimeTitle(romaji = "A1"), status = AiringStatus.FINISHED, episodes = 12)
+        val plan = ReleaseAlerts.plan(listOf(entry(1, 11) to finale), emptySet(), mapOf(1 to AiredSnapshot(11, 0)), emptySet(), now, settings)
+        assertThat(plan.alerts.map { it.key }).containsExactly("aired:1:12")
+        assertThat(plan.streamChecks.map { it.episode }).containsExactly(12)
+    }
+
+    @Test
+    fun `a reminder goes out on the last check before it's due, not only inside its window`() {
+        val s = ReleaseAlertSettings(remindBeforeMinutes = 15, checkIntervalMinutes = 30)
+        val known = mapOf(1 to AiredSnapshot(4, 0))
+        // The next check (in 30 min) would be 10 min before airing: too late for a 15-minute reminder, so now.
+        val soon = ReleaseAlerts.plan(listOf(entry(1, 4) to airing(1, 5, now + 40 * 60)), emptySet(), known, emptySet(), now, s)
+        assertThat(soon.alerts.map { it.key }).containsExactly("remind:1:5")
+        // The next check still comes in time.
+        val later = ReleaseAlerts.plan(listOf(entry(1, 4) to airing(1, 5, now + 50 * 60)), emptySet(), known, emptySet(), now, s)
+        assertThat(later.alerts).isEmpty()
     }
 
     @Test

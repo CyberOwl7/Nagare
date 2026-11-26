@@ -36,7 +36,8 @@ class TmdbClient(
         )
         for ((id, source) in lookups) {
             val key = "$source:$id"
-            cache[key]?.let { return it.ifEmpty { null } }
+            // A cached miss ("") moves on to the next id, as it did the first time.
+            cache[key]?.let { cached -> if (cached.isNotEmpty()) return cached else continue }
             val path = find(id, source, apiKey)
             cache[key] = path?.let { imageBase + "w1280" + it } ?: ""
             if (path != null) return cache[key]
@@ -53,11 +54,10 @@ class TmdbClient(
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
             .apply { if (token.startsWith("eyJ")) header("Authorization", "Bearer $token") }
             .build()
-        val body = http.newCall(request).await().use { response ->
+        val root = http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from TMDB")
-            response.body.string()
+            json.parseToJsonElement(response.body.string()).jsonObject
         }
-        val root = json.parseToJsonElement(body).jsonObject
         return listOf("tv_results", "movie_results").firstNotNullOfOrNull { list ->
             (root[list] as? JsonArray)?.firstOrNull()?.jsonObject?.backdrop()
         }
