@@ -227,12 +227,15 @@ before fixing. Each module has its own commit.
 - Lint `OldTargetApi` (targetSdk 36; 37 exists): raising it changes platform behaviour and needs a device test.
 - Lint `DiscouragedApi` (`sensorLandscape` on the player): it's ignored on large screens from Android 16, which is
   fine.
+- Lint `PictureInPictureIssue` stays, although `setSourceRectHint` is now set: lint wants `setAutoEnterEnabled(true)`,
+  and the player enables auto-enter only while it plays (`pipParams(autoEnter = isPlaying)`), on purpose.
 - Clearing a score isn't sent: nothing in the app clears one, and sending 0 for null could wipe a score set on the
   website.
 
 ### How it was checked
 
-- `./gradlew test lintDebug assembleDebug --rerun-tasks` passes, with no Kotlin warnings.
+- `./gradlew test lintDebug assembleDebug --rerun-tasks` passes: no Kotlin warnings, 125 tests (1 skipped: IPv6,
+  which this container lacks), lint 0 errors and the 3 warnings above.
 - New tests cover:
   - hybrid torrents;
   - `scoreRaw`;
@@ -260,6 +263,9 @@ before fixing. Each module has its own commit.
 ### Gotchas
 
 - `./gradlew -q` hides Kotlin warnings (they're logged at WARN). Check them without `-q`, with `--rerun-tasks`.
+- **Android lint crashes on `AppSmokeTest.kt` if `coil3.annotation.DelicateCoilApi` is imported**
+  (`lintAnalyzeDebugUnitTest`, "Unexpected failure during lint analysis", a FIR resolve error). The class's
+  `@OptIn` names it in full instead. Cached lint results hide this: run with `--rerun-tasks`.
 - Kotlin can't smart-cast a property from another module (`e.status`): bind it to a local first.
 - `DiscoverViewModel.query` is a Compose `var`, so its setter clashes with a `setQuery()` function. The function is
   `onQueryChange`.
