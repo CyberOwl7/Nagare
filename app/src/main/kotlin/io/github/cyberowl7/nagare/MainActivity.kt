@@ -14,7 +14,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -34,6 +36,7 @@ import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.ProvideUiSize
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -43,14 +46,19 @@ class MainActivity : ComponentActivity() {
 
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    private var pendingAddonUrl: String? = null
-    private var pendingDetails: DetailsRoute? = null
+    // Routes from the launch intent, opened once the navigation graph exists.
+    private var pendingAddonUrl by mutableStateOf<String?>(null)
+    private var pendingDetails by mutableStateOf<DetailsRoute?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        handleIntent(intent)
+        // Only a fresh launch: after process death, or reopened from Recents, Android hands over the original intent
+        // again, which would replay a notification's "play", a login redirect or an addon link.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            handleIntent(intent)
+        }
         // The streaming notification (with its Stop button) needs this on Android 13+.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -79,13 +87,21 @@ class MainActivity : ComponentActivity() {
                         val controller = rememberNavController()
                         nav = controller
                         NagareNavHost(controller, current, continueShow)
-                        pendingAddonUrl?.let {
-                            pendingAddonUrl = null
-                            controller.navigate(AddonsRoute(it))
-                        }
-                        pendingDetails?.let {
-                            pendingDetails = null
-                            controller.navigate(it)
+                        // Not during this composition: the NavHost sits in the Scaffold's content, composed later,
+                        // and navigating before it set the graph crashes.
+                        val addonUrl = pendingAddonUrl
+                        val details = pendingDetails
+                        LaunchedEffect(addonUrl, details) {
+                            if (addonUrl == null && details == null) return@LaunchedEffect
+                            controller.currentBackStackEntryFlow.first()
+                            addonUrl?.let {
+                                pendingAddonUrl = null
+                                controller.navigate(AddonsRoute(it))
+                            }
+                            details?.let {
+                                pendingDetails = null
+                                controller.navigate(it)
+                            }
                         }
                     }
                 }
@@ -109,7 +125,7 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         when (data.scheme) {
             "nagare" -> lifecycleScope.launch {
-                runCatching { accounts.completeLogin(data.toString()) }
+                runCatching { accounts.completeExternalLogin(data.toString()) }
                     .onSuccess { Toast.makeText(this@MainActivity, "Logged in as ${it.name}", Toast.LENGTH_SHORT).show() }
                     .onFailure { Toast.makeText(this@MainActivity, "AniList login failed: ${it.message}", Toast.LENGTH_LONG).show() }
             }

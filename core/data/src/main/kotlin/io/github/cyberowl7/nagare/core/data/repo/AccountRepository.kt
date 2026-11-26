@@ -34,10 +34,29 @@ class AccountRepository @Inject constructor(
     suspend fun clientId(): String? =
         settings.current().aniListClientId.ifBlank { buildClientId }.takeIf { it.isNotBlank() }
 
-    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)
+    /** AniList's login page; asking for it starts a login, so the redirect back to the app is accepted. */
+    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)?.also { store.markLoginStarted() }
 
-    /** Completes the OAuth redirect (from the browser or the in-app login page). Throws with a readable message. */
-    suspend fun completeLogin(redirectUri: String): Account =
+    /**
+     * Completes a redirect that reached the app from outside (the browser). Any app or page can open a
+     * nagare:// link, so it's only taken when a login was started here recently: otherwise a crafted link could log
+     * the app into someone else's account and send them this library.
+     */
+    suspend fun completeExternalLogin(redirectUri: String): Account {
+        val startedAt = store.takeLoginStartedAt()
+        if (startedAt <= 0 || System.currentTimeMillis() - startedAt > LOGIN_WINDOW_MS) {
+            throw IOException("This login wasn't started from Nagare. Start it from Settings → AniList.")
+        }
+        return finishRedirect(redirectUri)
+    }
+
+    /** Completes the OAuth redirect caught by the in-app login page. Throws with a readable message. */
+    suspend fun completeLogin(redirectUri: String): Account {
+        store.takeLoginStartedAt() // this login is done; a stray redirect later isn't part of it
+        return finishRedirect(redirectUri)
+    }
+
+    private suspend fun finishRedirect(redirectUri: String): Account =
         when (val callback = AniListAuth.parseCallback(redirectUri, System.currentTimeMillis())) {
             is AniListAuth.Callback.Success -> finishLogin(callback.token)
             is AniListAuth.Callback.Failure -> throw IOException(callback.message)
@@ -75,4 +94,9 @@ class AccountRepository @Inject constructor(
      * account) merges instead of deleting them.
      */
     suspend fun logout() = sync.get().logout()
+
+    private companion object {
+        /** How long a login started in the app may take in the browser. */
+        const val LOGIN_WINDOW_MS = 30 * 60_000L
+    }
 }

@@ -76,6 +76,15 @@ class PlayerViewModel @Inject constructor(
     /** The latest position the player reported for the current episode; a source switch resumes there. */
     private var lastPosition: Pair<Int, Long>? = null
 
+    /** The media generation [lastPosition] was reported for. */
+    private var lastPositionGeneration = -1
+
+    /**
+     * The media handed to the player, with the request it plays. Progress, the end and errors count for it only:
+     * while the next episode (or another source) is being prepared, the player still reports the previous one.
+     */
+    private var published: Pair<Int, PlaybackRequest>? = null
+
     // What the player reports, for slow-stream detection.
     private var playerBuffering = true
     private var bufferingSince = System.currentTimeMillis()
@@ -124,8 +133,9 @@ class PlayerViewModel @Inject constructor(
                     ?: library.progressFor(concrete.anilistId, concrete.episode)
                         ?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
                     ?: 0
-                val prepared = coordinator.prepare(concrete)
+                val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel)
                 generation++
+                published = generation to concrete
                 bufferingSince = System.currentTimeMillis()
                 _state.update {
                     it.copy(
@@ -233,27 +243,49 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Called by the player regularly and on pause; writes at most every few seconds unless [force]. */
-    fun onProgress(positionMs: Long, durationMs: Long, force: Boolean = false) {
+    /** Plays [r] instead of what's playing (the player was asked for another episode while open, e.g. from PiP). */
+    fun play(r: PlaybackRequest) {
+        lastPosition = null
+        candidatesComplete = true
+        preloadedAfter = -1
+        start(r)
+    }
+
+    /**
+     * Where the player should start [media]: its start position, or, when the player was recreated (a configuration
+     * change) while playing it, where it had got to.
+     */
+    fun startPosition(media: MediaToPlay): Long =
+        lastPosition?.takeIf { lastPositionGeneration == media.generation }?.second ?: media.startPositionMs
+
+    /**
+     * Called by the player regularly and on pause, for the media of [generation]; writes at most every few seconds
+     * unless [force].
+     */
+    fun onProgress(generation: Int, positionMs: Long, durationMs: Long, force: Boolean = false) {
         val a = anime ?: return
-        if (durationMs <= 0) return
-        val r = request
+        val (playing, r) = published ?: return
+        if (generation != playing || durationMs <= 0) return
         lastPosition = r.episode to positionMs
-        if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext()
+        lastPositionGeneration = generation
+        if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
         lastSavedAt = now
         appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }) }
     }
 
-    fun onEnded(durationMs: Long) {
-        onProgress(durationMs, durationMs, force = true)
+    fun onEnded(generation: Int, durationMs: Long) {
+        if (generation != published?.first) return
+        onProgress(generation, durationMs, durationMs, force = true)
         viewModelScope.launch {
             if (settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
         }
     }
 
-    fun onPlayerError(message: String) {
+    fun onPlayerError(generation: Int, message: String) {
+        // The previous media failing while another is prepared (its stream was just closed) isn't this one's error.
+        if (generation != published?.first || _state.value.resolving) return
         _state.update { it.copy(error = message, tried = it.tried + setOfNotNull(it.currentKey)) }
     }
 
@@ -266,9 +298,8 @@ class PlayerViewModel @Inject constructor(
      * Near the end of an episode, finds the next one's stream and fetches its start, so "Next episode" (or
      * auto-play) starts at once. Picks exactly what [playNext] will.
      */
-    private fun preloadNext() {
+    private fun preloadNext(r: PlaybackRequest) {
         val a = anime ?: return
-        val r = request
         if (preloadedAfter == r.episode || !_state.value.hasNextEpisode || r.isAuto) return
         preloadedAfter = r.episode
         viewModelScope.launch {
@@ -315,7 +346,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        appScope.launch { coordinator.release() }
+        // Only this player's stream: an episode opened in an external player since then keeps streaming.
+        appScope.launch { coordinator.release(owner = this@PlayerViewModel) }
     }
 
     companion object {
