@@ -45,18 +45,52 @@ object Swarm {
     fun readAheadBytes(downloadRateBytesPerSec: Long): Long =
         (downloadRateBytesPerSec * READ_AHEAD_SECONDS).coerceIn(MIN_READ_AHEAD_BYTES, MAX_READ_AHEAD_BYTES)
 
+    /** Bytes of a file's start fetched before playback: the container header and the first seconds of video. */
+    const val STARTUP_HEAD_BYTES = 4L shl 20
+
+    /** Bytes of a file's end fetched before playback: MKV cues and MP4 indexes sit there in many releases. */
+    const val STARTUP_TAIL_BYTES = 1L shl 20
+
     /**
-     * Pieces fetched first when a file opens: the first few megabytes (container header and the first seconds of
-     * video, so playback starts at once) and the last two pieces (MKV cues and MP4 indexes often sit at the end,
-     * and players read them before the first frame).
+     * Bytes preloaded of an episode the user is likely to play next (the show page's next episode, or the next one
+     * near the end of the current episode), so that it starts as soon as it's tapped.
      */
-    fun startupPieces(firstPiece: Int, lastPiece: Int, pieceLength: Int, headBytes: Long = 4L shl 20): List<Int> {
-        if (lastPiece < firstPiece) return emptyList()
-        val headCount = (headBytes / pieceLength.coerceAtLeast(1)).toInt().coerceIn(2, 32)
-        val head = (firstPiece until firstPiece + headCount).filter { it <= lastPiece }
-        val tail = listOf(lastPiece - 1, lastPiece).filter { it >= firstPiece }
-        return (head + tail).distinct()
+    const val PRELOAD_HEAD_BYTES = 8L shl 20
+
+    /** The pieces holding bytes [from, to) of a torrent's concatenated data. */
+    fun piecesFor(from: Long, to: Long, pieceLength: Int): IntRange {
+        if (to <= from || pieceLength <= 0) return IntRange.EMPTY
+        return (from / pieceLength).toInt()..((to - 1) / pieceLength).toInt()
     }
+
+    /**
+     * Pieces fetched first when a file opens, in the order a player reads them: the first piece (the container
+     * header), then the file's end (the player seeks there for MKV cues or an MP4 index before the first frame),
+     * then the rest of the first [headBytes]. Sized in bytes, so a torrent with 16 MiB pieces doesn't wait for 64 MiB.
+     */
+    fun startupPieces(
+        fileOffset: Long,
+        fileLength: Long,
+        pieceLength: Int,
+        headBytes: Long = STARTUP_HEAD_BYTES,
+        tailBytes: Long = STARTUP_TAIL_BYTES,
+    ): List<Int> {
+        if (fileLength <= 0 || pieceLength <= 0) return emptyList()
+        val end = fileOffset + fileLength
+        val head = piecesFor(fileOffset, minOf(end, fileOffset + headBytes), pieceLength).toList().take(MAX_STARTUP_PIECES)
+        val tail = piecesFor(maxOf(fileOffset, end - tailBytes), end, pieceLength).toList().takeLast(2)
+        return (head.take(1) + tail + head.drop(1)).distinct()
+    }
+
+    /** A file's first pieces can be tiny (16 KiB); don't hand libtorrent hundreds of deadlines. */
+    private const val MAX_STARTUP_PIECES = 64
+
+    /**
+     * Deadline (ms) for the [index]th startup piece. The first ones are wanted at once; libtorrent then asks
+     * several peers for the blocks of the same piece in parallel ("time-critical" mode), which is what gets the
+     * first frame on screen quickly.
+     */
+    fun startupDeadlineMs(index: Int): Int = index * 40
 
     /**
      * Whether the swarm looks too slow to play [bitrate] smoothly: after a short grace period, the download rate

@@ -75,6 +75,8 @@ import io.github.cyberowl7.nagare.ui.discover.BrowseScreen
 import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
 import io.github.cyberowl7.nagare.ui.library.LibraryScreen
 import io.github.cyberowl7.nagare.ui.settings.AddonsScreen
+import io.github.cyberowl7.nagare.ui.settings.AniListLoginScreen
+import io.github.cyberowl7.nagare.ui.settings.AniListScreen
 import io.github.cyberowl7.nagare.ui.settings.SettingsScreen
 import kotlinx.serialization.Serializable
 
@@ -84,6 +86,8 @@ import kotlinx.serialization.Serializable
 @Serializable object SettingsRoute
 @Serializable object ScheduleRoute
 @Serializable data class AddonsRoute(val installUrl: String? = null)
+@Serializable object AniListRoute
+@Serializable object AniListLoginRoute
 
 /** A full grid of one Discover row ([kind] is a [BrowseKind] name) or of one [genre]. */
 @Serializable data class BrowseRoute(val kind: String, val genre: String? = null)
@@ -192,7 +196,14 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                     onOpenSettings = openSettings,
                 )
             }
-            composable<LibraryRoute> { LibraryScreen(onOpen = openDetails, onDiscover = { selectTab(DiscoverRoute) }, onOpenSettings = openSettings) }
+            composable<LibraryRoute> {
+                LibraryScreen(
+                    onOpen = openDetails,
+                    onDiscover = { selectTab(DiscoverRoute) },
+                    onOpenSettings = openSettings,
+                    onOpenAniList = { nav.navigate(AniListRoute) },
+                )
+            }
             composable<BrowseRoute> { BrowseScreen(onOpen = openDetails, onBack = { nav.popBackStack() }) }
             composable<ScheduleRoute> { ScheduleScreen(onOpen = openDetails, onBack = { nav.popBackStack() }) }
             composable<SettingsRoute> {
@@ -200,9 +211,12 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                     onBack = { nav.popBackStack() },
                     onOpenAddons = { nav.navigate(AddonsRoute()) },
                     onOpenSchedule = { nav.navigate(ScheduleRoute) },
+                    onOpenAniList = { nav.navigate(AniListRoute) },
                 )
             }
             composable<AddonsRoute> { AddonsScreen(onBack = { nav.popBackStack() }) }
+            composable<AniListRoute> { AniListScreen(onBack = { nav.popBackStack() }, onOpenLogin = { nav.navigate(AniListLoginRoute) }) }
+            composable<AniListLoginRoute> { AniListLoginScreen(onDone = { nav.popBackStack() }) }
             composable<DetailsRoute> {
                 DetailsScreen(
                     onBack = { nav.popBackStack() },

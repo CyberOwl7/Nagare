@@ -188,5 +188,14 @@ class AppSmokeTest {
         compose.onAllNodes(hasText("When a good stream is up")).onFirst().performScrollTo()
         waitForText("Episode cache limit", substring = true)
         screenshot("08-settings-notifications")
+
+        // AniList: the ways to log in, importing by user name, and setting up a client.
+        compose.onAllNodes(hasText("Connect AniList")).onFirst().performScrollTo().performClick()
+        waitForText("Import without logging in")
+        waitForText("Log in with a token instead")
+        waitForText("Your AniList client")
+        screenshot("09-anilist")
+        compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
+        waitForText("Appearance")
     }
 }

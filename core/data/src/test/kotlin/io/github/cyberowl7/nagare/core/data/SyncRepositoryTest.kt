@@ -16,6 +16,7 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -101,7 +102,7 @@ class SyncRepositoryTest {
         val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
         val catalog = CatalogRepository(aniList, db.animeDao())
         library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog) { syncRequests++ }
-        sync = SyncRepository(aniList, accounts, db.libraryDao(), db.syncDao(), catalog)
+        sync = SyncRepository(aniList, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog)
     }
 
@@ -187,5 +188,55 @@ class SyncRepositoryTest {
         assertThat(db.libraryDao().get(2)!!.progress).isEqualTo(5)
         // Finishing episode 5 shows up in the history.
         assertThat(feed.timeline.single().events.map { it.anime.id }).contains(2)
+    }
+
+    @Test
+    fun `a public list imports without logging in, and merges by progress`() = runBlocking {
+        db.libraryDao().upsert(LibraryEntryEntity(1, "CURRENT", 6, null, 1))
+        remote[1] = Triple(100, "CURRENT", 3) // behind the local entry: kept local
+        remote[2] = Triple(101, "COMPLETED", 12)
+        val result = sync.importFrom("someone", ListImport.Mode.MERGE)
+        assertThat(result.added).isEqualTo(1)
+        assertThat(result.updated).isEqualTo(0)
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(6)
+        assertThat(db.libraryDao().get(2)!!.status).isEqualTo("COMPLETED")
+        // Not logged in: nothing is queued, and the entries aren't tied to that user's list ids.
+        assertThat(db.syncDao().pending()).isEmpty()
+        assertThat(db.libraryDao().get(2)!!.remoteId).isNull()
+        assertThat(db.libraryDao().get(2)!!.everSynced).isFalse()
+        assertThat(accounts.syncStatus.first().lastSuccessAt).isGreaterThan(0)
+    }
+
+    @Test
+    fun `a followed list is imported by the regular sync while logged out`() = runBlocking {
+        accounts.setFollowedUser("someone")
+        remote[2] = Triple(101, "CURRENT", 4)
+        val outcome = sync.sync() as SyncOutcome.Imported
+        assertThat(outcome.result.added).isEqualTo(1)
+        assertThat(db.libraryDao().get(2)!!.progress).isEqualTo(4)
+    }
+
+    @Test
+    fun `downloading with replace makes the library a copy of AniList`() = runBlocking {
+        login()
+        library.markWatched(show, 3) // an unsynced local edit, dropped by replace
+        db.libraryDao().upsert(LibraryEntryEntity(9, "PLANNING", 0, null, 1)) // not on AniList
+        remote[1] = Triple(100, "CURRENT", 1)
+        remote[2] = Triple(101, "PAUSED", 2)
+        val result = sync.downloadFromAniList(ListImport.Mode.REPLACE)
+        assertThat(result.removed).isEqualTo(1)
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(1)
+        assertThat(db.libraryDao().get(9)).isNull()
+        assertThat(db.libraryDao().get(2)!!.everSynced).isTrue()
+        assertThat(db.syncDao().pending()).isEmpty()
+        assertThat(remote[1]!!.third).isEqualTo(1) // nothing was pushed
+    }
+
+    @Test
+    fun `a failed sync is recorded with a readable reason`() = runBlocking {
+        login()
+        failAuth = true
+        runCatching { sync.sync() }
+        assertThat(accounts.syncStatus.first().lastError).contains("Log in again")
     }
 }

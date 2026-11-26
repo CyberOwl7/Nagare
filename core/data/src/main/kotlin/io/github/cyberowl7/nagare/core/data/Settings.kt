@@ -106,6 +106,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val tabBarPosition = stringPreferencesKey("tab_bar_position")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
         val publicTrackers = booleanPreferencesKey("public_trackers")
+        val preload = booleanPreferencesKey("preload_next")
         val autoPickStream = booleanPreferencesKey("auto_pick_stream")
         val slowStreamPrompt = booleanPreferencesKey("slow_stream_prompt")
         val clockFormat = stringPreferencesKey("clock_format")
@@ -148,6 +149,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 keepFiles = p[K.keepFiles] ?: d.torrent.keepFiles,
                 cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
+                preload = p[K.preload] ?: d.torrent.preload,
             ),
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
@@ -205,6 +207,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setTabBarPosition(v: TabBarPosition) = store.edit { it[K.tabBarPosition] = v.name }
     suspend fun setTmdbApiKey(v: String) = store.edit { it[K.tmdbApiKey] = v.trim() }
     suspend fun setPublicTrackers(v: Boolean) = store.edit { it[K.publicTrackers] = v }
+    suspend fun setPreload(v: Boolean) = store.edit { it[K.preload] = v }
     suspend fun setAutoPickStream(v: Boolean) = store.edit { it[K.autoPickStream] = v }
     suspend fun setSlowStreamPrompt(v: Boolean) = store.edit { it[K.slowStreamPrompt] = v }
     suspend fun setClockFormat(v: ClockFormat) = store.edit { it[K.clockFormat] = v.name }

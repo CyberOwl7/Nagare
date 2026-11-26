@@ -54,6 +54,9 @@ data class Viewer(val id: Int, val name: String, val avatarUrl: String?)
 /** A list entry as stored on AniList, with the media it belongs to. */
 data class RemoteListEntry(val remoteId: Long, val entry: LibraryEntry, val anime: Anime)
 
+/** Someone's anime list, read by user name. */
+data class UserAnimeList(val user: Viewer, val entries: List<RemoteListEntry>)
+
 enum class Season {
     WINTER, SPRING, SUMMER, FALL;
 
@@ -182,11 +185,49 @@ class AniListClient(
         return parseMedia(data.obj("Media") ?: throw AniListException("Anime $id not found"))
     }
 
-    suspend fun viewer(): Viewer {
-        val v = query("query { Viewer { id name avatar { medium } } }", JsonObject(emptyMap()), auth = true)
+    /** Who [token] (or the saved token) belongs to; checks that a token works before it's saved. */
+    suspend fun viewer(token: String? = null): Viewer {
+        val v = query("query { Viewer { id name avatar { medium } } }", JsonObject(emptyMap()), auth = true, token = token)
             .obj("Viewer") ?: throw AniListAuthException("Not logged in")
-        return Viewer(v.int("id")!!, v.string("name") ?: "?", v.obj("avatar")?.string("medium"))
+        return parseUser(v)
     }
+
+    /**
+     * The anime list of the user called [userName], without logging in. Works for public lists (AniList's default);
+     * a private list needs that user's own login.
+     */
+    suspend fun animeListOf(userName: String): UserAnimeList {
+        val data = try {
+            query(
+                "query (\$name: String) { MediaListCollection(userName: \$name, type: ANIME) { user { id name avatar { medium } } " +
+                    "lists { entries { id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } } } $MEDIA_FRAGMENT",
+                vars { put("name", userName.trim()) },
+            )
+        } catch (e: AniListAuthException) {
+            throw e
+        } catch (e: AniListRateLimitException) {
+            throw e
+        } catch (e: AniListException) {
+            val m = e.message.orEmpty()
+            throw AniListException(
+                when {
+                    m.contains("private", ignoreCase = true) -> "$userName's list is private. Log in as $userName to sync it instead."
+                    m.contains("not found", ignoreCase = true) || m.contains("Invalid user", ignoreCase = true) ->
+                        "There's no AniList user called $userName"
+                    else -> m
+                },
+            )
+        }
+        val collection = data.obj("MediaListCollection") ?: throw AniListException("There's no AniList user called $userName")
+        val user = collection.obj("user")?.let(::parseUser) ?: Viewer(-1, userName, null)
+        val entries = (collection["lists"] as? JsonArray).orEmpty()
+            .flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
+            .mapNotNull { parseListEntry(it.jsonObject) }
+            .distinctBy { it.remoteId }
+        return UserAnimeList(user, entries)
+    }
+
+    private fun parseUser(v: JsonObject) = Viewer(v.int("id")!!, v.string("name") ?: "?", v.obj("avatar")?.string("medium"))
 
     /** All anime list entries of [userId], across custom lists, de-duplicated. */
     suspend fun animeList(userId: Int): List<RemoteListEntry> {
@@ -244,8 +285,8 @@ class AniListClient(
         return AnimePage(items, page.obj("pageInfo")?.bool("hasNextPage") ?: false)
     }
 
-    internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false): JsonObject {
-        val token = tokenProvider()
+    internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): JsonObject {
+        val token = token ?: tokenProvider()
         if (auth && token == null) throw AniListAuthException("Not logged in")
         val body = buildJsonObject {
             put("query", query)

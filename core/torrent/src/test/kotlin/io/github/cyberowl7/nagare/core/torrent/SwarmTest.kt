@@ -13,13 +13,26 @@ class SwarmTest {
     }
 
     @Test
-    fun `startup pieces cover the first megabytes and the end of the file`() {
-        // 1 MiB pieces: 4 head pieces, then the last two.
-        assertThat(Swarm.startupPieces(10, 400, 1 shl 20)).containsExactly(10, 11, 12, 13, 399, 400).inOrder()
-        // 16 MiB pieces: at least two head pieces.
-        assertThat(Swarm.startupPieces(0, 100, 16 shl 20)).containsExactly(0, 1, 99, 100).inOrder()
-        // A tiny file: no duplicates, nothing outside the file.
-        assertThat(Swarm.startupPieces(5, 6, 1 shl 20)).containsExactly(5, 6).inOrder()
+    fun `startup pieces are the file's first piece, its end, then the rest of its start`() {
+        val mib = 1 shl 20
+        // 1 MiB pieces, a 400 MiB file starting at piece 10: four head pieces, the end, in the order players read.
+        assertThat(Swarm.startupPieces(10L * mib, 400L * mib, mib)).containsExactly(10, 409, 11, 12, 13).inOrder()
+        // 16 MiB pieces: one head piece, not 64 MiB of them.
+        assertThat(Swarm.startupPieces(0, 1600L * mib, 16 * mib)).containsExactly(0, 99).inOrder()
+        // The file ends just inside a piece: the previous piece holds most of its last megabyte.
+        assertThat(Swarm.startupPieces(0, 100L * mib + 4096, 4 * mib)).containsExactly(0, 24, 25).inOrder()
+        // A file that's mostly in another file's pieces, and a tiny file: no duplicates, nothing outside the file.
+        assertThat(Swarm.startupPieces(3L * mib - 10, 20, mib)).containsExactly(2, 3).inOrder()
+        assertThat(Swarm.startupPieces(5L * mib, mib.toLong(), mib)).containsExactly(5)
+        assertThat(Swarm.startupPieces(0, 0, mib)).isEmpty()
+        // A preload fetches more of the start.
+        assertThat(Swarm.startupPieces(0, 400L * mib, mib, headBytes = Swarm.PRELOAD_HEAD_BYTES)).hasSize(9)
+    }
+
+    @Test
+    fun `startup deadlines grow with the position`() {
+        assertThat(Swarm.startupDeadlineMs(0)).isEqualTo(0)
+        assertThat(Swarm.startupDeadlineMs(3)).isGreaterThan(Swarm.startupDeadlineMs(1))
     }
 
     @Test

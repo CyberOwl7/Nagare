@@ -101,6 +101,7 @@ object DataModule {
             File(context.externalCacheDir ?: context.cacheDir, "torrents"),
             server,
             stateFile = File(context.filesDir, "torrent-session.state"),
+            metadataDir = File(context.filesDir, "torrent-metadata"),
         )
 
     @Provides @Singleton

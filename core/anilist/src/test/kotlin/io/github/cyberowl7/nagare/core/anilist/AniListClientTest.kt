@@ -152,4 +152,50 @@ class AniListClientTest {
         assertThat(recs.getValue(1).single().anime.id).isEqualTo(10)
         assertThat(recs.getValue(2)).isEmpty()
     }
+
+    @Test
+    fun `login callbacks are read from any redirect, errors explained`() {
+        val ok = AniListAuth.parseCallback("https://anilist.co/api/v2/oauth/pin#access_token=abc.def&token_type=Bearer&expires_in=100", 1000)
+        assertThat(ok).isEqualTo(AniListAuth.Callback.Success(AniListAuth.Token("abc.def", 101_000)))
+        val denied = AniListAuth.parseCallback("nagare://anilist-auth?error=access_denied&error_description=The+user+denied", 0)
+        assertThat((denied as AniListAuth.Callback.Failure).message).contains("declined")
+        assertThat(AniListAuth.parseCallback("https://anilist.co/home", 0)).isNull()
+    }
+
+    @Test
+    fun `pasted tokens are accepted bare or as the token page address, with the JWT expiry`() {
+        // {"exp":2000000000}
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"aud":"1","exp":2000000000}""".toByteArray())
+        val jwt = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.$payload.c2lnbmF0dXJlc2lnbmF0dXJlc2lnbmF0dXJl"
+        assertThat(AniListAuth.extractToken("  $jwt\n", 0)).isEqualTo(AniListAuth.Token(jwt, 2_000_000_000_000))
+        assertThat(AniListAuth.extractToken("https://anilist.co/api/v2/oauth/pin#access_token=$jwt&token_type=Bearer", 0)?.accessToken)
+            .isEqualTo(jwt)
+        assertThat(AniListAuth.extractToken("hello world", 0)).isNull()
+        assertThat(AniListAuth.extractToken("short", 0)).isNull()
+    }
+
+    @Test
+    fun `client ids are numbers`() {
+        assertThat(AniListAuth.isValidClientId(" 12345 ")).isTrue()
+        assertThat(AniListAuth.isValidClientId("abc")).isFalse()
+        assertThat(AniListAuth.isValidClientId("")).isFalse()
+    }
+
+    @Test
+    fun `reads a public list by user name and explains a private one`() = runTest {
+        server.enqueue(
+            MockResponse(
+                body = """{"data":{"MediaListCollection":{"user":{"id":5,"name":"Someone","avatar":{"medium":null}},"lists":[{"entries":[""" +
+                    """{"id":1,"status":"CURRENT","progress":3,"score":0,"updatedAt":10,"media":{"id":20,"title":{"romaji":"A"},"coverImage":{},"genres":[]}}]}]}}}""",
+            ),
+        )
+        val list = client.animeListOf("Someone")
+        assertThat(list.user.name).isEqualTo("Someone")
+        assertThat(list.entries.single().entry.progress).isEqualTo(3)
+        assertThat(server.takeRequest().body!!.utf8()).contains("\"name\":\"Someone\"")
+
+        server.enqueue(MockResponse(code = 404, body = """{"data":{"MediaListCollection":null},"errors":[{"message":"Private User","status":404}]}"""))
+        val e = runCatching { client.animeListOf("Hidden") }.exceptionOrNull()
+        assertThat(e).hasMessageThat().contains("private")
+    }
 }

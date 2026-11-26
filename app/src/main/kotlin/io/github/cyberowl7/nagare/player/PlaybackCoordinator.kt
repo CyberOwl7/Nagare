@@ -65,6 +65,18 @@ class PlaybackCoordinator @Inject constructor(
         engine.warmUp(s.torrent)
     }
 
+    /**
+     * Fetches the start of [request]'s torrent ahead of time (the episode a show page would play next, or the next
+     * episode near the end of this one), so it starts at once when played. Unmetered networks only.
+     */
+    suspend fun preload(request: PlaybackRequest) {
+        val source = request.source as? StreamSource.Torrent ?: return
+        val s = settings.current()
+        if (!s.torrent.preload || isMetered()) return
+        engine.start(s.torrent)
+        engine.preload(source, request.episode, request.title)
+    }
+
     private fun releaseLocked() {
         current?.let { engine.close(it) }
         if (current != null) StreamingService.stop(context)

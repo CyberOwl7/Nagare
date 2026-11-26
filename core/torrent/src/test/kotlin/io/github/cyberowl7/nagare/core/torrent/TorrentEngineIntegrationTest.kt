@@ -63,8 +63,8 @@ class TorrentEngineIntegrationTest {
         return Seeded(info, seeder.swig().listen_port(), ep1, ep2)
     }
 
-    private fun engine(seeded: Seeded? = null, cache: File = tmp.newFolder("cache")): TorrentEngine =
-        TorrentEngine(cache).also { e ->
+    private fun engine(seeded: Seeded? = null, cache: File = tmp.newFolder("cache"), metadata: File? = null): TorrentEngine =
+        TorrentEngine(cache, metadataDir = metadata).also { e ->
             engine = e
             seeded?.let { e.extraPeers = listOf("127.0.0.1:${it.port}") }
         }
@@ -159,5 +159,59 @@ class TorrentEngineIntegrationTest {
         assertThat(job.isCancelled).isTrue()
         // Not turned into a "no peers" error.
         assertThat(e.stats.value).isNull()
+    }
+
+    @Test
+    fun `saved metadata opens a torrent without waiting for peers`() = runBlocking {
+        val seeded = seedBatch()
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        val first = engine(seeded, metadata = metadata)
+        val stream = first.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        val saved = File(metadata, "${source.infoHash}.torrent")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertThat(saved.isFile).isTrue()
+        first.stop()
+
+        // No peers at all this time: only the saved metadata can tell the engine which files the torrent has.
+        val second = engine(cache = tmp.newFolder("cache2"), metadata = metadata)
+        val reopened = second.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 2_000)
+        assertThat(reopened.file.name).isEqualTo(seeded.ep1.name)
+        second.close(reopened)
+    }
+
+    @Test
+    fun `a preloaded episode is taken over by open, even while its metadata is still coming`() = runBlocking {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        // Opened right away: the preload's add is still waiting for metadata, and open() joins it.
+        e.preload(source, episode = 2, displayName = "Show")
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(stream.file.name).isEqualTo(seeded.ep2.name)
+        Thread.sleep(500) // the preload must not reset the priorities open() set, nor remove the torrent
+        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        assertThat(stream.handle.isValid).isTrue()
+        e.close(stream)
+    }
+
+    @Test
+    fun `a preload fetches the start of the episode, and leaves if nobody plays it`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        e.preloadTtlMs = 3_000
+        val source = StreamSource.Torrent(seeded.info.infoHash().toHex())
+        e.preload(source, episode = 2, displayName = "Show")
+        val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
+        var deadline = System.currentTimeMillis() + 15_000
+        while (!(episode.isFile && episode.length() > 0) && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertThat(episode.isFile).isTrue()
+
+        deadline = System.currentTimeMillis() + 20_000
+        while (File(cache, source.infoHash).exists() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertThat(File(cache, source.infoHash).exists()).isFalse()
     }
 }
