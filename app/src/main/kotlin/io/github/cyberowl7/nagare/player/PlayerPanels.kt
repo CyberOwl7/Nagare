@@ -111,8 +111,8 @@ fun SidePanel(
                     // Swallow taps so they don't reach the scrim.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             ) {
-                Column(if (side) Modifier.safeDrawingPadding() else Modifier.navigationBarsPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(if (side) Modifier.safeDrawingPadding().padding(end = 8.dp) else Modifier.navigationBarsPadding()) {
+                    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                         Text(
                             title,
@@ -123,7 +123,7 @@ fun SidePanel(
                         )
                         IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close") }
                     }
-                    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), content = content)
+                    LazyColumn(contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp), content = content)
                 }
             }
         }

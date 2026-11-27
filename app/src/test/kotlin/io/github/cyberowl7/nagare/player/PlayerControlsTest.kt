@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,6 +20,7 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,5 +114,24 @@ class PlayerControlsTest {
     fun `tablet`() {
         show("12-player-tablet")
         compose.onNodeWithContentDescription("Playback settings").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `seek buttons ring the play button, forward clockwise from the top`() {
+        show("13-player-ring")
+        fun center(label: String) = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot().let {
+            Pair((it.left + it.right).value / 2, (it.top + it.bottom).value / 2)
+        }
+        val (px, py) = center("Pause")
+        val back = listOf(5, 10, 30).map { center("Back $it seconds") }
+        val forward = listOf(5, 10, 30).map { center("Forward $it seconds") }
+        back.forEach { (x, _) -> assertTrue("back steps sit left of play", x < px) }
+        forward.forEach { (x, _) -> assertTrue("forward steps sit right of play", x > px) }
+        for (side in listOf(back, forward)) {
+            assertTrue("5 s above play", side[0].second < py - 1)
+            assertTrue("10 s level with play", kotlin.math.abs(side[1].second - py) < 1)
+            assertTrue("30 s below play", side[2].second > py + 1)
+        }
     }
 }

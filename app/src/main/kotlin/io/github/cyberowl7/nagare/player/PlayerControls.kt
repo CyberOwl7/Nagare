@@ -95,7 +95,9 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** The side panels the player opens. */
 enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, CHAPTERS, SOURCES }
@@ -178,6 +180,9 @@ private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val OnVideo = Color.White
 private val OnVideoDim = Color.White.copy(alpha = 0.72f)
 
+/** Space between the bars and the screen's edges (inside the safe area), so corner buttons are easy to reach. */
+val ControlsEdge = 16.dp
+
 /**
  * Taps, double taps and swipes on the video. A tap shows or hides the controls; a double tap on the left or right
  * third seeks back or forward 10 s (taps add up), in the middle it plays or pauses. Swiping sideways seeks,
@@ -258,7 +263,7 @@ fun TopBar(
         Action("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
         Action("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
     )
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = if (all.size <= fit) all else all.take(fit - 1)
@@ -292,34 +297,36 @@ fun TopBar(
 }
 
 /**
- * Play/pause between −30/−10/−5 s and +5/+10/+30 s. Buttons shrink with the width so all seven fit down to about
- * 280 dp; below that the row scrolls instead of clipping. On very short screens only play/pause and ±10 s stay.
+ * Play/pause with the seek steps on a ring around it, like a dial: forward runs clockwise from the top
+ * (+5 s, +10 s, +30 s), back counter-clockwise (−5 s, −10 s, −30 s), so ±10 s sit level with the play button.
+ * The ring shrinks with the window and leaves room for the top and bottom bars; when even that doesn't fit, only
+ * ±10 s stay, beside the play button.
  */
 @Composable
 fun CenterControls(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val minimal = maxHeight < 220.dp
-        val steps = if (minimal) listOf(-10_000L to Icons.Filled.Replay10) else listOf(
-            -30_000L to Icons.Filled.Replay30,
-            -10_000L to Icons.Filled.Replay10,
-            -5_000L to Icons.Filled.Replay5,
-        )
-        val forward = if (minimal) listOf(10_000L to Icons.Filled.Forward10) else listOf(
-            5_000L to Icons.Filled.Forward5,
-            10_000L to Icons.Filled.Forward10,
-            30_000L to Icons.Filled.Forward30,
-        )
-        val buttons = steps.size + forward.size
-        val step: Dp = ((maxWidth - 24.dp) / (buttons + 1.6f)).coerceIn(36.dp, 60.dp)
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        // The full ring is about 3.1 steps tall; keep ~100 dp above and below it for the bars.
+        val byHeight = (maxHeight - 200.dp) / 3.1f
+        val minimal = byHeight < 40.dp
+        val byWidth = maxWidth / 6.5f
+        val step: Dp = (if (minimal) byWidth else minOf(byWidth, byHeight)).coerceIn(40.dp, 56.dp)
         val play: Dp = (step * 1.45f).coerceAtMost(84.dp)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(step * 0.08f),
-        ) {
-            steps.forEach { (delta, icon) -> SeekButton(delta, icon, step, actions) }
+        val radius = play / 2 + step * 0.75f
+        val ring = if (minimal) SeekRing.filter { abs(it.deltaMs) == 10_000L } else SeekRing
+        val ringHeight = if (minimal) play else radius * 2 * cos(Math.toRadians(45.0)).toFloat() + step
+        Box(Modifier.size(width = radius * 2 + step, height = maxOf(play, ringHeight))) {
+            ring.forEach { s ->
+                val angle = Math.toRadians(s.angle)
+                SeekButton(
+                    s.deltaMs,
+                    s.icon,
+                    step,
+                    actions,
+                    Modifier.align(Alignment.Center).offset(x = radius * sin(angle).toFloat(), y = -radius * cos(angle).toFloat()),
+                )
+            }
             Box(
-                Modifier.size(play).background(Color.Black.copy(alpha = 0.35f), CircleShape).clickable { actions.togglePlay() },
+                Modifier.align(Alignment.Center).size(play).background(Color.Black.copy(alpha = 0.35f), CircleShape).clickable { actions.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (chrome.buffering) {
@@ -333,15 +340,26 @@ fun CenterControls(chrome: PlayerChrome, actions: PlayerActions, modifier: Modif
                     )
                 }
             }
-            forward.forEach { (delta, icon) -> SeekButton(delta, icon, step, actions) }
         }
     }
 }
 
+/** A seek step and where it sits on the ring, in degrees clockwise from the top. */
+private class RingStep(val deltaMs: Long, val icon: ImageVector, val angle: Double)
+
+private val SeekRing = listOf(
+    RingStep(-5_000, Icons.Filled.Replay5, -45.0),
+    RingStep(-10_000, Icons.Filled.Replay10, -90.0),
+    RingStep(-30_000, Icons.Filled.Replay30, -135.0),
+    RingStep(5_000, Icons.Filled.Forward5, 45.0),
+    RingStep(10_000, Icons.Filled.Forward10, 90.0),
+    RingStep(30_000, Icons.Filled.Forward30, 135.0),
+)
+
 @Composable
-private fun SeekButton(deltaMs: Long, icon: ImageVector, size: Dp, actions: PlayerActions) {
+private fun SeekButton(deltaMs: Long, icon: ImageVector, size: Dp, actions: PlayerActions, modifier: Modifier = Modifier) {
     val label = (if (deltaMs < 0) "Back " else "Forward ") + "${abs(deltaMs) / 1000} seconds"
-    IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = Modifier.size(size)) {
+    IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = modifier.size(size)) {
         Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
     }
 }
@@ -358,7 +376,7 @@ fun BottomBar(
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(start = ControlsEdge, end = ControlsEdge, bottom = 12.dp)) {
         val compact = maxWidth < 520.dp
         Column {
             Timeline(chrome, chapters, skips, actions, Modifier.fillMaxWidth())

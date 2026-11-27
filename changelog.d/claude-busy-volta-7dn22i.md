@@ -18,6 +18,8 @@
 
 ### Changed
 
+- Player: the seek buttons sit on a ring around the play button (forward clockwise from the top, back
+  counter-clockwise), and the bars, menus and panels keep more space from the screen's edges and corners.
 - The player's controls adapt to the window: actions that don't fit go into a menu, buttons shrink on narrow
   screens and panels open from the side in landscape or from the bottom in portrait, so nothing is clipped.
 - Faster torrents: peers that upload are unchoked by upload rate, uTP peers aren't throttled next to TCP ones,
