@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Changelog fragments: each branch writes changelog.d/<slug>.md; `release` merges them into CHANGELOG.md.
 // Usage: node scripts/changelog.cjs [new | release [x.y.z]]   (no argument: print what's unreleased)
+// If the repo has its own scripts/changelog.js, every command is forwarded to it.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -107,7 +108,14 @@ function versionFromFiles() {
   return '';
 }
 
+// A repo with its own scripts/changelog.js keeps its own changelog format and release flow: forward everything to it.
+const own = path.join(root, 'scripts', 'changelog.js');
 const [cmd, arg] = process.argv.slice(2);
+if (fs.existsSync(own)) {
+  if (cmd === 'init') process.exit(0);
+  const r = spawnSync(process.execPath, [own, ...process.argv.slice(2)], { stdio: 'inherit' });
+  process.exit(r.status === null ? 1 : r.status);
+}
 if (!cmd) {
   console.log(merged(loadChangelog(false)) || '(nothing unreleased)');
 } else if (cmd === 'new') {
