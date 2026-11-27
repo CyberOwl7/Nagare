@@ -4,13 +4,16 @@ import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.anilist.AniListException
 import io.github.cyberowl7.nagare.core.anilist.AniListRateLimitException
+import io.github.cyberowl7.nagare.core.anilist.RemoteListEntry
 import io.github.cyberowl7.nagare.core.data.AccountStore
+import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
 import io.github.cyberowl7.nagare.core.data.db.PendingSyncEntity
 import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.SyncMerge
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -43,6 +46,7 @@ data class ImportResult(val userName: String, val total: Int, val added: Int, va
 @Singleton
 class SyncRepository @Inject constructor(
     private val aniList: AniListClient,
+    private val db: NagareDatabase,
     private val accounts: AccountStore,
     private val libraryDao: LibraryDao,
     private val syncDao: SyncDao,
@@ -234,6 +238,12 @@ class SyncRepository @Inject constructor(
         val remote = aniList.animeList(userId)
         catalog.cache(remote.map { it.anime })
         val remoteById = remote.associateBy { it.entry.anilistId }
+        // One transaction: a local edit can't land between the snapshot and the writes (and be overwritten), and the
+        // library's observers re-query once instead of once per entry.
+        return db.withTransaction { merge(remoteById) }
+    }
+
+    private suspend fun merge(remoteById: Map<Int, RemoteListEntry>): Int {
         val locals = libraryDao.getAll().associateBy { it.anilistId }
         val pending = syncDao.pending().associateBy { it.anilistId }
         val pendingIds = pending.keys

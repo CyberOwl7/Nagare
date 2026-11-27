@@ -71,7 +71,9 @@ class LibraryRepository @Inject constructor(
         val existing = progressDao.get(anime.id, episode)
         val finishedNow = ProgressRules.isFinished(positionMs, durationMs, threshold)
         val watched = finishedNow || existing?.watched == true
-        catalog.cache(listOf(anime))
+        // Only when missing: called every few seconds while playing, and each upsert of the anime row makes the library
+        // and Activity queries run again.
+        if (catalog.cached(anime.id) == null) catalog.cache(listOf(anime))
         progressDao.upsert(
             EpisodeProgressEntity(
                 anilistId = anime.id,

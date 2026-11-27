@@ -9,6 +9,7 @@ import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
@@ -46,6 +47,9 @@ class SyncRepositoryTest {
     private lateinit var library: LibraryRepository
     private lateinit var sync: SyncRepository
     private lateinit var activity: ActivityRepository
+    private lateinit var accountRepo: AccountRepository
+    /** The AniList user a token belongs to. */
+    private var viewerId = 7
     private var syncRequests = 0
 
     /** Remote list state the fake AniList serves; saves update it. */
@@ -72,6 +76,7 @@ class SyncRepositoryTest {
                 if (failAuth) return MockResponse(code = 400, body = """{"errors":[{"message":"Invalid token"}]}""")
                 val body = request.body!!.utf8()
                 return when {
+                    "Viewer" in body -> MockResponse(body = """{"data":{"Viewer":{"id":$viewerId,"name":"u$viewerId","avatar":{}}}}""")
                     "SaveMediaListEntry" in body && save.find(body)!!.groupValues[1].toInt() == refuse ->
                         MockResponse(code = 400, body = """{"errors":[{"message":"Validation error.","status":400}],"data":null}""")
                     "SaveMediaListEntry" in body -> {
@@ -106,7 +111,8 @@ class SyncRepositoryTest {
         val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
         val catalog = CatalogRepository(aniList, db.animeDao())
         library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog) { syncRequests++ }
-        sync = SyncRepository(aniList, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
+        sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
+        accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog)
     }
 
@@ -154,6 +160,17 @@ class SyncRepositoryTest {
         library.remove(1)
         sync.sync()
         assertThat(remote).isEmpty()
+    }
+
+    @Test
+    fun `logging in as another account merges the library instead of deleting it`() = runBlocking {
+        login()
+        db.libraryDao().upsert(LibraryEntryEntity(1, "CURRENT", 2, null, 1, remoteId = 100, everSynced = true))
+        viewerId = 8 // another AniList account, with an empty list
+        accountRepo.loginWithToken("b".repeat(40))
+        sync.sync()
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(2)
+        assertThat(remote[1]?.third).isEqualTo(2) // pushed to the new account
     }
 
     @Test

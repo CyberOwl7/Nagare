@@ -64,7 +64,8 @@ class PieceReaderTest {
         r.read(0, buf, 0, 100)
         r.read(50, buf, 0, 100)
         r.read(800, buf, 0, 100)
-        assertThat(access.requests.map { it.second }).containsExactly(true, false, true).inOrder()
+        // The first read keeps the start-up deadlines; a forward step tightens the next pieces and adds the new one.
+        assertThat(access.requests.map { it.second }).containsExactly(false, false, false, true).inOrder()
         assertThat(r.bufferedAheadBytes()).isEqualTo(300) // pieces 10, 11 and 12 are on disk from the read position
     }
 
@@ -88,10 +89,10 @@ class PieceReaderTest {
         val (r, _) = reader(access, readAhead = { ahead })
         val buf = ByteArray(100)
         r.read(0, buf, 0, 100) // piece 2: window 2..6
-        r.read(50, buf, 0, 100) // piece 3: window 3..7, only 6..7 asked again
+        r.read(50, buf, 0, 100) // piece 3: window 3..7: next pieces 3..5 tightened, only 7 is new
         ahead = 700 // the swarm got faster
         r.read(150, buf, 0, 100) // piece 4: window 4..11
-        assertThat(access.requests.map { it.first }).containsExactly(2..6, 6..7, 7..11).inOrder()
+        assertThat(access.requests.map { it.first }).containsExactly(2..6, 3..5, 7..7, 4..6, 8..11).inOrder()
     }
 
     private fun FakeAccess.addAll(range: IntRange) = range.forEach { have += it }

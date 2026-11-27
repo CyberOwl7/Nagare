@@ -53,7 +53,9 @@ class StreamAggregator(
         var settleDeadline = Long.MAX_VALUE
         while (received < usable.size) {
             val left = settleDeadline - System.currentTimeMillis()
-            val next = if (settleDeadline == Long.MAX_VALUE) done.receive() else withTimeoutOrNull(left.coerceAtLeast(0)) { done.receive() }
+            // Answers already in the channel count even once the settle time is up (a zero timeout never reads it).
+            val next = done.tryReceive().getOrNull()
+                ?: if (settleDeadline == Long.MAX_VALUE) done.receive() else withTimeoutOrNull(left.coerceAtLeast(0)) { done.receive() }
             if (next == null) break // settled: the rest are too slow
             val (i, r) = next
             results[i] = r
@@ -89,13 +91,22 @@ class StreamAggregator(
         return try {
             Result.success(
                 withTimeout(perAddonTimeoutMs) {
-                    // Try ids in order of preference; stop at the first one that yields streams.
-                    var found = emptyList<Stream>()
+                    // Try ids in order of preference; stop at the first one that yields streams. A failed id (an addon
+                    // that errors on ids it doesn't know) still lets the others be tried.
+                    var failure: Exception? = null
                     for (q in queries) {
-                        found = client.fetchStreams(addon, q)
-                        if (found.isNotEmpty()) break
+                        val found = try {
+                            client.fetchStreams(addon, q)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failure = e
+                            continue
+                        }
+                        if (found.isNotEmpty()) return@withTimeout found
                     }
-                    found
+                    failure?.let { throw it }
+                    emptyList()
                 },
             )
         } catch (e: TimeoutCancellationException) {

@@ -78,6 +78,9 @@ class AccountRepository @Inject constructor(
         } catch (e: AniListAuthException) {
             throw IOException("AniList didn't accept this token. It may be cut off, expired or revoked.", e)
         }
+        // Another account: entries still marked as synced with the old one would look removed on the website and be
+        // deleted locally, and its queued changes would go to this account. Log out first, as the user would.
+        if (store.storedUserId().let { it != null && it != viewer.id }) sync.get().logout()
         store.save(token.accessToken, token.expiresAtEpochMs, viewer.id, viewer.name, viewer.avatarUrl)
         syncRequester.requestSync()
         return Account(viewer.id, viewer.name, viewer.avatarUrl, token.expiresAtEpochMs)

@@ -52,13 +52,8 @@ class AnimeMappingClient(
         var mapping = aniZip?.mapping ?: IdMapping(anilistId = anilistId, malId = malId)
         if (mapping.malId == null && malId != null) mapping = mapping.copy(malId = malId)
         if (mapping.kitsuId == null) {
-            val kitsu = try {
-                mapping.malId?.let { kitsuIdFor("myanimelist/anime", it) } ?: kitsuIdFor("anilist/anime", anilistId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
+            // By MAL id first, then by AniList id, also when the first lookup fails rather than finds nothing.
+            val kitsu = mapping.malId?.let { kitsuOrNull("myanimelist/anime", it) } ?: kitsuOrNull("anilist/anime", anilistId)
             if (kitsu != null) mapping = mapping.copy(kitsuId = kitsu)
         }
         if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
@@ -95,6 +90,14 @@ class AnimeMappingClient(
             )
         }?.sortedBy { it.number } ?: emptyList()
         return AnimeMetadata(mapping, episodes)
+    }
+
+    private suspend fun kitsuOrNull(externalSite: String, externalId: Int): Int? = try {
+        kitsuIdFor(externalSite, externalId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     internal suspend fun kitsuIdFor(externalSite: String, externalId: Int): Int? {

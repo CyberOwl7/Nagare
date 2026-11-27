@@ -86,11 +86,18 @@ class PieceReader(
         val seek = previous == -1 || piece < previous || piece > previous + 1
         val windowPieces = maxOf(4L, readAhead() / pieceLength).toInt()
         val end = minOf(lastPieceOfFile, piece + windowPieces)
-        // Moving forward one piece only needs the pieces that entered the window (and refreshed deadlines for the
-        // next few), not the whole window again: a 192 MB window is hundreds of pieces.
-        val from = if (seek || requestedUpTo < piece) piece else minOf(piece + 3, requestedUpTo + 1)
-        if (from <= end) access.prioritize(from..end, seek, urgentFrom = piece)
-        requestedUpTo = if (seek) end else maxOf(end, requestedUpTo)
+        if (seek || requestedUpTo < piece) {
+            // The first read is not a jump: dropping deadlines there would undo the ones the engine gave the
+            // start-up pieces (the index at the end of the file).
+            access.prioritize(piece..end, seek && previous != -1, urgentFrom = piece)
+            requestedUpTo = end
+            return
+        }
+        // Moving forward one piece: tighten the next few deadlines and request only the pieces that entered the
+        // window, not the whole window again (a 192 MB window is hundreds of pieces).
+        access.prioritize(piece..minOf(piece + 2, end), false, urgentFrom = piece)
+        if (requestedUpTo < end) access.prioritize(requestedUpTo + 1..end, false, urgentFrom = piece)
+        requestedUpTo = maxOf(end, requestedUpTo)
     }
 
     private fun awaitPiece(piece: Int) {
@@ -108,6 +115,8 @@ class PieceReader(
 
     @Synchronized
     private fun openFile(): RandomAccessFile {
+        // close() may have run since read() checked; a file opened now would never be closed.
+        if (closed) throw IOException("Stream closed")
         raf?.let { return it }
         if (!file.exists()) throw IOException("File not created yet")
         return RandomAccessFile(file, "r").also { raf = it }
@@ -116,8 +125,11 @@ class PieceReader(
     /** Bytes available contiguously from the current read position (how much is buffered ahead). */
     fun bufferedAheadBytes(): Long {
         val start = lastPiece.takeIf { it >= 0 } ?: firstPiece
+        // Capped at the largest read-ahead: once the file is complete, the scan (run every second) would otherwise
+        // walk every piece of it.
+        val limit = minOf(lastPieceOfFile.toLong(), start + Swarm.MAX_READ_AHEAD_BYTES / pieceLength).toInt()
         var p = start
-        while (p <= lastPieceOfFile && access.havePiece(p)) p++
+        while (p <= limit && access.havePiece(p)) p++
         return ((p - start).toLong() * pieceLength).coerceAtMost(length)
     }
 
