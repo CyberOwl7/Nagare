@@ -163,6 +163,9 @@ fun DetailsScreen(
 private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewModel, onOpen: (Int) -> Unit, onSwitchSeason: (Int) -> Unit) {
     // Remembered: a long show has a thousand episodes, and this recomposes on every state change (the stream sheet).
     val episodes = remember(state.anime, state.episodes) { vm.episodeList(state) }
+    val watchedCount = remember(episodes, state.progress, state.entry?.progress) {
+        episodes.count { (state.progress[it.number]?.watched == true) || (state.entry?.progress ?: 0) >= it.number }
+    }
     val lang = state.titleLanguage
     val chain = state.seasons
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -210,9 +213,6 @@ private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewMod
             }
         }
 
-        val watchedCount = remember(episodes, state.progress, state.entry?.progress) {
-            episodes.count { (state.progress[it.number]?.watched == true) || (state.entry?.progress ?: 0) >= it.number }
-        }
         item {
             SectionHeader(
                 if (anime.isMovie) "Movie" else "Episodes",
