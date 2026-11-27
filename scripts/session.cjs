@@ -180,7 +180,9 @@ function ship(argv) {
   git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
   const note = fs.existsSync(HANDOFF) && fs.readdirSync(HANDOFF).find((f) => noteSlug(f) === slug(b));
   const body = [desc.join(' '), note ? `Handoff note: \`${HANDOFF}/${note}\`` : ''].filter(Boolean).join('\n\n') || title;
-  let pr = gh('api', `repos/{owner}/{repo}/pulls?state=open&head={owner}:${b}`, '--jq', '.[0] // empty | "\\(.number) \\(.html_url)"').out;
+  // gh fills {owner} only in the path, not in a `head=` query, so filter by branch here: an unrelated open PR must never match.
+  let pr = gh('api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq', '.[] | "\\(.number) \\(.head.ref) \\(.html_url)"').out
+    .split('\n').map((l) => l.split(' ')).filter(([, ref]) => ref === b).map(([num, , url]) => `${num} ${url}`)[0];
   if (!pr) {
     const c = gh('api', 'repos/{owner}/{repo}/pulls', '-f', `title=${title}`, '-f', `head=${b}`, '-f', `base=${def}`, '-f', `body=${body}`,
       '--jq', '"\\(.number) \\(.html_url)"');
