@@ -281,7 +281,16 @@ fun SettingsScreen(
             SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
                 vm.update { setAlertStreamable(v) }
             }
-            if (a.whenStreamable) {
+            SwitchRow(
+                "Download new episodes in the background",
+                a.autoDownload,
+                hint = "On Wi-Fi, once a stream meets the limits below, so they play at once and offline. " +
+                    "Also keeps played files; the torrent cache limit under Storage applies.",
+            ) { v -> vm.setAutoDownload(v) }
+            if (a.autoDownload) {
+                SwitchRow("Only while charging", a.downloadWhileChargingOnly) { v -> vm.update { setDownloadWhileChargingOnly(v) } }
+            }
+            if (a.checksStreams) {
                 ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
                     if (q == Quality.UNKNOWN) "Any" else q.label
                 }) { q -> vm.update { setAlertMinQuality(q) } }

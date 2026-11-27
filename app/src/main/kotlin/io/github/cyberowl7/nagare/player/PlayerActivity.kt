@@ -5,18 +5,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.graphics.Typeface
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.util.Rational
+import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,23 +33,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,12 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,21 +68,37 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
-import io.github.cyberowl7.nagare.core.model.Stream
-import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.data.SkipMode
+import io.github.cyberowl7.nagare.core.data.SubtitleEdge
+import io.github.cyberowl7.nagare.core.data.SubtitleStyle
+import io.github.cyberowl7.nagare.core.data.VideoFit
+import io.github.cyberowl7.nagare.core.model.Chapter
+import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -93,17 +106,22 @@ import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.kt.buildWithAssSupport
 import io.github.peerless2012.ass.media.type.AssRenderType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /**
  * Full-screen player: ExoPlayer with libass rendering for ASS/SSA subtitles (styled typesetting, karaoke) and
- * the FFmpeg audio decoder for codecs Android lacks (AC-3, E-AC-3, DTS, TrueHD).
+ * the FFmpeg audio decoder for codecs Android lacks (AC-3, E-AC-3, DTS, TrueHD), under Nagare's own Compose
+ * controls: track and subtitle settings, chapters, skip prompts, gestures, zoom and frame capture.
  */
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : ComponentActivity(), PlayerActions {
     @Inject lateinit var settingsRepository: SettingsRepository
 
     private val vm: PlayerViewModel by viewModels()
@@ -114,13 +132,23 @@ class PlayerActivity : ComponentActivity() {
         .setConnectTimeoutMs(30_000)
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
 
-    private var controlsVisible by mutableStateOf(true)
-    private var buffering by mutableStateOf(false)
-    private var inPip by mutableStateOf(false)
-    private var positionMs by mutableLongStateOf(0L)
-    private var durationMs by mutableLongStateOf(0L)
+    private val chrome = PlayerChrome()
+    private var settings by mutableStateOf(AppSettings())
     private var loadedGeneration = -1
-    private var showSources by mutableStateOf(false)
+    private var readyGeneration = -1
+
+    /** Direct links go through the disk cache (seeking back and rewatching don't download again); torrents are on disk already. */
+    private var useCache = false
+    private var lastChapter: Chapter? = null
+
+    private var doubleTapJob: Job? = null
+    private var messageJob: Job? = null
+    private var popupJob: Job? = null
+    private var gestureJob: Job? = null
+    private var gestureFrom = 0L
+    private var gestureTarget = 0L
+    private var brightness = 0.5f
+    private var volume = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,13 +158,8 @@ class PlayerActivity : ComponentActivity() {
 
         playerView = PlayerView(this).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setShowSubtitleButton(true)
-            setShowNextButton(false)
-            setShowPreviousButton(false)
-            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                controlsVisible = visibility == android.view.View.VISIBLE
-                if (!controlsVisible) hideSystemBars()
-            })
+            useController = false
+            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
         }
 
         setContent {
@@ -146,24 +169,35 @@ class PlayerActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            val settings = settingsRepository.current()
+            settings = settingsRepository.current()
             buildPlayer(settings)
+            applyLook(settings)
+            launch {
+                settingsRepository.settings.collect {
+                    settings = it
+                    applyLook(it)
+                }
+            }
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 vm.state.collect { s ->
                     val media = s.media
-                    if (media != null) load(media) else if (loadedGeneration != -1) unload()
+                    if (media != null) load(media, s.isTorrent) else if (loadedGeneration != -1) unload()
                 }
             }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var tick = 0
                 while (true) {
                     player?.let { p ->
-                        positionMs = p.currentPosition
-                        durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
-                        if (p.isPlaying) vm.onProgress(loadedGeneration, positionMs, durationMs)
+                        chrome.positionMs = p.currentPosition
+                        chrome.bufferedMs = p.bufferedPosition
+                        chrome.durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
+                        if (tick % 4 == 0 && p.isPlaying) vm.onProgress(loadedGeneration, chrome.positionMs, chrome.durationMs)
+                        watchMarkers()
                     }
-                    delay(1_000)
+                    tick++
+                    delay(250)
                 }
             }
         }
@@ -173,7 +207,12 @@ class PlayerActivity : ComponentActivity() {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        val dataSources = DefaultDataSource.Factory(this, httpFactory)
+        val upstream = DefaultDataSource.Factory(this, httpFactory)
+        val cached = CacheDataSource.Factory()
+            .setCache(MediaCache.get(this))
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val dataSources = DataSource.Factory { if (useCache) cached.createDataSource() else upstream.createDataSource() }
         // Bigger buffers than the defaults (50 s): the torrent fills them as fast as the swarm allows, which rides
         // out slow patches. Playback starts after 1.5 s of data instead of 2.5 s.
         val loadControl = DefaultLoadControl.Builder()
@@ -185,8 +224,6 @@ class PlayerActivity : ComponentActivity() {
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000)
             .buildWithAssSupport(
                 context = this,
                 renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name),
@@ -202,14 +239,30 @@ class PlayerActivity : ComponentActivity() {
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                buffering = state == Player.STATE_BUFFERING
-                vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, p.duration.takeIf { it != C.TIME_UNSET } ?: 0)
+                chrome.buffering = state == Player.STATE_BUFFERING
+                val duration = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
+                vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, duration)
+                if (state == Player.STATE_READY && readyGeneration != loadedGeneration && duration > 0) {
+                    readyGeneration = loadedGeneration
+                    vm.onReady(loadedGeneration, duration)
+                }
                 if (state == Player.STATE_ENDED) vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0))
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                chrome.isPlaying = isPlaying
                 if (!isPlaying) saveProgress()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { setPictureInPictureParams(pipParams(autoEnter = isPlaying)) }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) = refreshTracks()
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                chrome.speed = playbackParameters.speed
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { setPictureInPictureParams(pipParams(autoEnter = p.isPlaying)) }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -222,10 +275,13 @@ class PlayerActivity : ComponentActivity() {
         player = p
     }
 
-    private fun load(media: MediaToPlay) {
+    private fun load(media: MediaToPlay, isTorrent: Boolean) {
         val p = player ?: return
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
+        useCache = !isTorrent
+        chrome.handledSkips = emptySet()
+        lastChapter = null
         httpFactory.setDefaultRequestProperties(media.headers)
         p.setMediaItem(MediaItem.fromUri(media.url), vm.startPosition(media))
         p.prepare()
@@ -245,6 +301,266 @@ class PlayerActivity : ComponentActivity() {
         if (duration != C.TIME_UNSET && duration > 0) vm.onProgress(loadedGeneration, p.currentPosition, duration, force = true)
     }
 
+    private fun refreshTracks() {
+        val p = player ?: return
+        chrome.audio = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_AUDIO)
+        chrome.subtitles = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_TEXT)
+        chrome.video = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_VIDEO)
+        chrome.subtitlesOff = PlayerTracks.subtitlesOff(p)
+    }
+
+    /** Subtitle style and picture fit from the settings. */
+    private fun applyLook(s: AppSettings) {
+        playerView.resizeMode = when (s.videoFit) {
+            VideoFit.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoFit.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoFit.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+        val view = playerView.subtitleView ?: return
+        val style = s.subtitleStyle
+        val edge = when (style.edge) {
+            SubtitleEdge.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
+            SubtitleEdge.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            SubtitleEdge.SHADOW -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        }
+        view.setStyle(
+            CaptionStyleCompat(
+                style.textColor,
+                style.backgroundColor,
+                android.graphics.Color.TRANSPARENT,
+                edge,
+                android.graphics.Color.BLACK,
+                if (style.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT,
+            ),
+        )
+        // A style the user changed wins over the colours a subtitle file sets; the default leaves them alone.
+        view.setApplyEmbeddedStyles(style == SubtitleStyle())
+        view.setApplyEmbeddedFontSizes(false)
+        view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.scale)
+        view.setBottomPaddingFraction(style.bottomOffset)
+    }
+
+    /** Auto-skips, and pops up the chapter's name when a new one starts. */
+    private fun watchMarkers() {
+        val s = vm.state.value
+        val position = chrome.positionMs
+        val chapter = Chapters.at(s.chapters, position)
+        if (chapter != lastChapter) {
+            val previous = lastChapter
+            lastChapter = chapter
+            if (chapter != null && s.chapters.size > 1 && (previous != null || position > 1_000)) {
+                val n = s.chapters.indexOf(chapter) + 1
+                showChapterPopup("Chapter $n of ${s.chapters.size}" + chapter.title.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty())
+            }
+        }
+        if (settings.skipMode == SkipMode.AUTO && chrome.isPlaying) {
+            pendingSkip(s.skips, position, chrome.handledSkips)?.let { segment ->
+                chrome.handledSkips = chrome.handledSkips + segment
+                player?.seekTo(segment.endMs)
+                showMessage("Skipped the ${segment.type.label}", "Undo") { player?.seekTo(segment.startMs) }
+            }
+        }
+    }
+
+    private fun showChapterPopup(text: String) {
+        chrome.chapterPopup = text
+        popupJob?.cancel()
+        popupJob = lifecycleScope.launch {
+            delay(3_000)
+            chrome.chapterPopup = null
+        }
+    }
+
+    private fun showMessage(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+        chrome.message = PlayerMessage(text, action, onAction?.let { run -> { chrome.message = null; run() } })
+        messageJob?.cancel()
+        messageJob = lifecycleScope.launch {
+            delay(if (action != null) 6_000 else 3_000)
+            chrome.message = null
+        }
+    }
+
+    // --- PlayerActions ---
+
+    override fun back() = finish()
+
+    override fun togglePlay() {
+        val p = player ?: return
+        if (p.isPlaying) {
+            p.pause()
+        } else {
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            p.play()
+        }
+        touched()
+    }
+
+    override fun seekBy(deltaMs: Long) {
+        val p = player ?: return
+        seekTo(p.currentPosition + deltaMs)
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val p = player ?: return
+        val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        val target = positionMs.coerceAtLeast(0).let { if (duration != null) it.coerceAtMost(duration - 500) else it }
+        p.seekTo(target)
+        chrome.positionMs = target
+        touched()
+    }
+
+    override fun doubleTapSeek(deltaMs: Long) {
+        // Taps on the same side add up; the other side starts over.
+        chrome.doubleTapMs = if (chrome.doubleTapMs != 0L && (chrome.doubleTapMs > 0) == (deltaMs > 0)) chrome.doubleTapMs + deltaMs else deltaMs
+        seekBy(deltaMs)
+        doubleTapJob?.cancel()
+        doubleTapJob = lifecycleScope.launch {
+            delay(800)
+            chrome.doubleTapMs = 0
+        }
+    }
+
+    override fun open(panel: Panel) {
+        if (panel == Panel.TRACKS) refreshTracks()
+        chrome.panel = panel
+        touched()
+    }
+
+    override fun screenshot() {
+        val p = player ?: return
+        val surface = playerView.videoSurfaceView as? SurfaceView
+        val size = p.videoSize
+        if (surface == null || size.width <= 0 || size.height <= 0) {
+            showMessage("No video frame to save yet")
+            return
+        }
+        val name = vm.state.value.title + " " + formatClock(p.currentPosition).replace(':', '.')
+        lifecycleScope.launch {
+            try {
+                val bitmap = FrameCapture.grab(surface, (size.width * size.pixelWidthHeightRatio).roundToInt(), size.height)
+                val uri = try {
+                    FrameCapture.save(this@PlayerActivity, bitmap, name)
+                } finally {
+                    bitmap.recycle()
+                }
+                val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Frame saved to Pictures/Nagare" else "Frame saved"
+                showMessage(where, "Share") { runCatching { startActivity(FrameCapture.shareIntent(uri)) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Frame capture failed", e)
+                showMessage("Couldn't save the frame" + (e.message?.let { ": $it" } ?: ""))
+            }
+        }
+    }
+
+    override fun enterPip() {
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            showMessage("Picture in picture isn't available on this device")
+            return
+        }
+        runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
+    }
+
+    override fun playNext() = vm.playNext()
+
+    override fun skip(segment: SkipSegment) {
+        chrome.handledSkips = chrome.handledSkips + segment
+        seekTo(segment.endMs)
+    }
+
+    override fun toggleControls() {
+        chrome.controlsVisible = !chrome.controlsVisible
+        if (!chrome.controlsVisible) hideSystemBars()
+        touched()
+    }
+
+    override fun touched() {
+        chrome.interaction++
+    }
+
+    override fun gestureStart(kind: GestureKind) {
+        when (kind) {
+            GestureKind.SEEK -> {
+                gestureFrom = player?.currentPosition ?: 0
+                gestureTarget = gestureFrom
+            }
+            GestureKind.BRIGHTNESS -> {
+                val current = window.attributes.screenBrightness
+                brightness = if (current >= 0) current else runCatching {
+                    Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                }.getOrDefault(0.5f)
+            }
+            GestureKind.VOLUME -> {
+                val audio = getSystemService(AudioManager::class.java)
+                volume = audio?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) } ?: 0f
+            }
+        }
+        gestureJob?.cancel()
+    }
+
+    override fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float) {
+        when (kind) {
+            GestureKind.SEEK -> {
+                val duration = chrome.durationMs.takeIf { it > 0 } ?: return
+                // The full width is 90 s (less for short videos), so a swipe can land on a precise moment.
+                val range = minOf(SWIPE_SEEK_RANGE_MS, duration)
+                gestureTarget = (gestureTarget + (dx / width * range).toLong()).coerceIn(0, duration)
+                chrome.gesture = GestureFeedback.Seek(gestureTarget, gestureTarget - gestureFrom)
+            }
+            GestureKind.BRIGHTNESS -> {
+                brightness = (brightness - dy / (height * 0.8f)).coerceIn(0.01f, 1f)
+                window.attributes = window.attributes.apply { screenBrightness = brightness }
+                chrome.gesture = GestureFeedback.Brightness(brightness)
+            }
+            GestureKind.VOLUME -> {
+                val audio = getSystemService(AudioManager::class.java) ?: return
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                volume = (volume - dy / (height * 0.8f)).coerceIn(0f, 1f)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * max).roundToInt(), 0)
+                chrome.gesture = GestureFeedback.Volume(volume)
+            }
+        }
+    }
+
+    override fun gestureEnd(kind: GestureKind) {
+        if (kind == GestureKind.SEEK && gestureTarget != gestureFrom) seekTo(gestureTarget)
+        clearGestureSoon()
+    }
+
+    override fun pinch(zoomChange: Float) {
+        setZoom(chrome.zoom * zoomChange)
+        chrome.gesture = GestureFeedback.Zoom(chrome.zoom)
+        clearGestureSoon()
+    }
+
+    private fun clearGestureSoon() {
+        gestureJob?.cancel()
+        gestureJob = lifecycleScope.launch {
+            delay(600)
+            chrome.gesture = null
+        }
+    }
+
+    /** Zooms the picture only; subtitles stay where they are, and readable. */
+    private fun setZoom(level: Float) {
+        val z = level.coerceIn(1f, MAX_ZOOM)
+        chrome.zoom = z
+        playerView.videoSurfaceView?.apply {
+            scaleX = z
+            scaleY = z
+        }
+    }
+
+    private fun setSpeed(speed: Float) {
+        player?.setPlaybackSpeed(speed)
+        chrome.speed = speed
+    }
+
+    private fun save(block: suspend SettingsRepository.() -> Unit) {
+        lifecycleScope.launch { settingsRepository.block() }
+    }
+
     /** singleTask: asked for another episode while open (from PiP, a notification), play that one. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -252,6 +568,36 @@ class PlayerActivity : ComponentActivity() {
         val request = intent.getStringExtra(EXTRA_REQUEST) ?: return
         saveProgress()
         vm.play(PlaybackRequest.decode(request))
+    }
+
+    /** Keyboards, remotes and game pads: space/K play or pause, J/L and the arrows seek, media keys work. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val handled = when (keyCode) {
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
+                togglePlay()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> player?.play() != null
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> player?.pause() != null
+            KeyEvent.KEYCODE_J -> seekKey(-10_000)
+            KeyEvent.KEYCODE_L -> seekKey(10_000)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> seekKey(-30_000)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekKey(30_000)
+            KeyEvent.KEYCODE_MEDIA_NEXT -> vm.state.value.hasNextEpisode.also { if (it) vm.playNext() }
+            // With the controls hidden, the arrows seek and OK shows them; with them up, the arrows move focus.
+            KeyEvent.KEYCODE_DPAD_LEFT -> !chrome.controlsVisible && seekKey(-10_000)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> !chrome.controlsVisible && seekKey(10_000)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN ->
+                (!chrome.controlsVisible).also { if (it) chrome.controlsVisible = true }
+            else -> false
+        }
+        return handled || super.onKeyDown(keyCode, event)
+    }
+
+    private fun seekKey(deltaMs: Long): Boolean {
+        seekBy(deltaMs)
+        chrome.controlsVisible = true
+        return true
     }
 
     override fun onUserLeaveHint() {
@@ -265,8 +611,12 @@ class PlayerActivity : ComponentActivity() {
     private fun pipParams(autoEnter: Boolean): PictureInPictureParams {
         // Where the video is on screen: the system animates from there into the PiP window.
         val videoBounds = Rect().takeIf { playerView.getGlobalVisibleRect(it) }
+        // The video's own shape, within what Android allows for PiP (2.39:1 at most either way).
+        val size = player?.videoSize
+        val ratio = size?.takeIf { it.width > 0 && it.height > 0 }
+            ?.let { (it.width * it.pixelWidthHeightRatio / it.height).coerceIn(1 / 2.39f, 2.39f) } ?: (16 / 9f)
         return PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+            .setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000))
             .apply { videoBounds?.let(::setSourceRectHint) }
             .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(autoEnter) }
             .build()
@@ -274,8 +624,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        inPip = isInPictureInPictureMode
-        playerView.useController = !isInPictureInPictureMode
+        chrome.inPip = isInPictureInPictureMode
+        if (isInPictureInPictureMode) chrome.panel = Panel.NONE
     }
 
     override fun onStop() {
@@ -314,32 +664,54 @@ class PlayerActivity : ComponentActivity() {
     private fun PlayerScreen() {
         val state by vm.state.collectAsStateWithLifecycle()
         val stats by vm.stats.collectAsStateWithLifecycle()
+        val c = chrome
+        // The controls hide after a few seconds of playing untouched.
+        LaunchedEffect(c.controlsVisible, c.interaction, c.isPlaying, c.panel) {
+            if (c.controlsVisible && c.isPlaying && c.panel == Panel.NONE) {
+                delay(CONTROLS_TIMEOUT_MS)
+                c.controlsVisible = false
+                hideSystemBars()
+            }
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { playerView }, modifier = Modifier.fillMaxSize())
-            if (inPip) return@Box
+            if (c.inPip) return@Box
 
-            if (controlsVisible || state.resolving || state.error != null) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .safeDrawingPadding()
-                        .padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-                    Column(Modifier.weight(1f)) {
-                        Text(state.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        state.current?.let {
-                            Text(PlayerViewModel.describe(it), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        }
+            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures))
+            DoubleTapBadge(
+                c.doubleTapMs,
+                Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
+            )
+
+            val busy = state.resolving || state.error != null
+            AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding().padding(horizontal = 4.dp)) {
+                        TopBar(
+                            title = state.title,
+                            subtitle = state.current?.let { PlayerViewModel.describe(it) },
+                            hasChapters = state.chapters.isNotEmpty(),
+                            hasSources = state.candidates.size > 1,
+                            actions = this@PlayerActivity,
+                        )
                     }
-                    if (state.candidates.size > 1) {
-                        IconButton(onClick = { showSources = true }) { Icon(Icons.Filled.Layers, "Sources", tint = Color.White) }
+                    if (!busy) {
+                        CenterControls(c, this@PlayerActivity, Modifier.align(Alignment.Center).safeDrawingPadding())
+                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().safeDrawingPadding().padding(bottom = 4.dp)) {
+                            BottomBar(
+                                chrome = c,
+                                chapters = state.chapters,
+                                skips = state.skips,
+                                stats = stats?.takeIf { state.isTorrent }?.short(),
+                                hasNext = state.hasNextEpisode,
+                                loadingNext = state.loadingNext,
+                                actions = this@PlayerActivity,
+                            )
+                        }
                     }
                 }
             }
 
-            val showStats = state.isTorrent && (buffering || controlsVisible)
             when {
                 state.error != null -> ErrorOverlay(state.error!!, state.nextBest, hasOthers = state.candidates.size > 1)
                 state.resolving -> Status(
@@ -349,34 +721,88 @@ class PlayerActivity : ComponentActivity() {
                         else -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
                     },
                 )
-                buffering && state.isTorrent -> Status(stats.describe(resolving = false))
+                // With the controls up, the play button spins; the torrent's numbers go below it.
+                c.buffering -> Status(if (state.isTorrent) stats.describe(resolving = false) else null, spinner = !c.controlsVisible)
             }
             if (state.slow && state.error == null) {
-                SlowBanner(state, stats, Modifier.align(Alignment.BottomCenter))
-            }
-            val current = stats
-            if (showStats && !buffering && current != null) {
-                Text(
-                    current.short(),
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(16.dp),
-                )
+                SlowBanner(state, stats, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 56.dp))
             }
 
-            val nearEnd = durationMs > 0 && durationMs - positionMs < 90_000
-            if (state.hasNextEpisode && (nearEnd || controlsVisible) && state.error == null && !state.resolving) {
+            val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
+            val lift = if (c.controlsVisible) 104.dp else 28.dp
+            SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift))
+            val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
+            if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
                 FilledTonalButton(
                     onClick = vm::playNext,
                     enabled = !state.loadingNext,
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = 96.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift),
                 ) {
                     Icon(Icons.Filled.SkipNext, null)
                     Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
                 }
             }
+            ChapterPopup(c.chapterPopup, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 60.dp else 16.dp))
+            GestureIndicator(c.gesture, Modifier.align(Alignment.Center))
+            MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 16.dp, end = 16.dp, bottom = lift))
+
+            Panels(state)
         }
-        if (showSources && state.candidates.isNotEmpty() && !inPip) SourcesSheet(state)
+    }
+
+    @Composable
+    private fun Panels(state: PlayerUiState) {
+        val c = chrome
+        // Keeps the content of a closing panel while it animates out.
+        val last = remember { object { var panel = Panel.TRACKS } }
+        if (c.panel != Panel.NONE) last.panel = c.panel
+        val shown = last.panel
+        val close = { c.panel = Panel.NONE }
+        SidePanel(
+            visible = c.panel != Panel.NONE,
+            title = when (shown) {
+                Panel.TRACKS -> "Audio & subtitles"
+                Panel.SUBTITLE_STYLE -> "Subtitle style"
+                Panel.PLAYBACK -> "Playback"
+                Panel.CHAPTERS -> "Chapters"
+                Panel.SOURCES -> "Sources"
+                Panel.NONE -> ""
+            },
+            onDismiss = close,
+            onBack = if (shown == Panel.SUBTITLE_STYLE) ({ c.panel = Panel.TRACKS }) else null,
+        ) {
+            when (shown) {
+                Panel.TRACKS -> tracksPanel(
+                    c,
+                    onSelect = { t -> player?.let { PlayerTracks.select(it, t) } },
+                    onSubtitlesOff = { player?.let { PlayerTracks.setSubtitlesOff(it, true) } },
+                    onStyle = { c.panel = Panel.SUBTITLE_STYLE },
+                )
+                Panel.SUBTITLE_STYLE -> subtitleStylePanel(settings.subtitleStyle) { s -> save { setSubtitleStyle(s) } }
+                Panel.PLAYBACK -> playbackPanel(
+                    c,
+                    fit = settings.videoFit,
+                    skipMode = settings.skipMode,
+                    gestures = settings.playerGestures,
+                    hasSources = state.candidates.size > 1,
+                    onSpeed = ::setSpeed,
+                    onFit = { f -> save { setVideoFit(f) } },
+                    onZoom = ::setZoom,
+                    onSkipMode = { m -> save { setSkipMode(m) } },
+                    onGestures = { g -> save { setPlayerGestures(g) } },
+                    onSources = { c.panel = Panel.SOURCES },
+                )
+                Panel.CHAPTERS -> chaptersPanel(state.chapters, c.positionMs) { ms ->
+                    seekTo(ms)
+                    close()
+                }
+                Panel.SOURCES -> sourcesPanel(state) { stream ->
+                    close()
+                    if (stream.key != state.currentKey) vm.switchTo(stream)
+                }
+                Panel.NONE -> Unit
+            }
+        }
     }
 
     /** The stream can't keep up: offer the next best one, or the whole list. */
@@ -384,13 +810,13 @@ class PlayerActivity : ComponentActivity() {
     private fun SlowBanner(state: PlayerUiState, stats: StreamStats?, modifier: Modifier) {
         Surface(
             color = Color.Black.copy(alpha = 0.8f),
+            contentColor = Color.White,
             shape = RoundedCornerShape(16.dp),
-            modifier = modifier.safeDrawingPadding().padding(16.dp).widthIn(max = 560.dp),
+            modifier = modifier.padding(16.dp).widthIn(max = 560.dp),
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
                     "This stream is loading slowly" + (stats?.takeIf { it.state != StreamStats.State.FETCHING_METADATA }?.let { " (${formatRate(it.downloadRate)})" } ?: ""),
-                    color = Color.White,
                     style = MaterialTheme.typography.titleSmall,
                 )
                 val next = state.nextBest
@@ -402,72 +828,31 @@ class PlayerActivity : ComponentActivity() {
                 )
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (next != null) Button(onClick = vm::tryNextBest) { Text("Switch") }
-                    if (state.candidates.size > 1) OutlinedButton(onClick = { showSources = true }) { Text("All sources") }
+                    if (state.candidates.size > 1) OutlinedButton(onClick = { open(Panel.SOURCES) }) { Text("All sources") }
                     TextButton(onClick = vm::dismissSlow) { Text("Keep waiting") }
                 }
             }
         }
     }
 
-    @kotlin.OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun SourcesSheet(state: PlayerUiState) {
-        ModalBottomSheet(onDismissRequest = { showSources = false }) {
-            Text("Sources", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
-            LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
-                items(state.candidates, key = { it.key }) { stream ->
-                    SourceRow(stream, current = stream.key == state.currentKey, tried = stream.key in state.tried) {
-                        showSources = false
-                        if (stream.key != state.currentKey) vm.switchTo(stream)
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun SourceRow(stream: Stream, current: Boolean, tried: Boolean, onClick: () -> Unit) {
-        ListItem(
-            supportingContent = {
-                Text(
-                    listOfNotNull(
-                        PlayerViewModel.describe(stream),
-                        stream.sizeBytes?.let { formatBytes(it) },
-                        "Direct".takeIf { stream.source is StreamSource.Http },
-                        "tried".takeIf { tried },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            },
-            trailingContent = { if (current) Icon(Icons.Filled.Check, "Playing") },
-            modifier = Modifier.clickable(onClick = onClick),
-        ) {
-            Text(
-                stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-
-    @Composable
-    private fun Status(text: String) {
+    private fun Status(text: String?, spinner: Boolean = true) {
+        if (text == null && !spinner) return
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(24.dp),
+                Modifier.padding(top = if (spinner) 0.dp else 140.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator()
-                Text(text, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
+                if (spinner) CircularProgressIndicator(Modifier.padding(bottom = if (text != null) 12.dp else 0.dp))
+                if (text != null) Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 
     @Composable
-    private fun ErrorOverlay(message: String, next: Stream?, hasOthers: Boolean) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+    private fun ErrorOverlay(message: String, next: io.github.cyberowl7.nagare.core.model.Stream?, hasOthers: Boolean) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp).widthIn(max = 560.dp)) {
                 Text(message, color = Color.White, textAlign = TextAlign.Center)
                 if (next != null) {
                     Button(onClick = vm::tryNextBest, modifier = Modifier.padding(top = 16.dp)) {
@@ -476,7 +861,7 @@ class PlayerActivity : ComponentActivity() {
                 }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (hasOthers) {
-                        OutlinedButton(onClick = { showSources = true }) { Text("All sources") }
+                        OutlinedButton(onClick = { open(Panel.SOURCES) }) { Text("All sources") }
                     } else {
                         OutlinedButton(onClick = { finish() }) { Text("Pick another stream") }
                     }
@@ -489,9 +874,28 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST = "request"
         private const val TAG = "NagarePlayer"
+        private const val CONTROLS_TIMEOUT_MS = 4_000L
+        private const val SWIPE_SEEK_RANGE_MS = 90_000L
+        private const val MAX_ZOOM = 4f
 
         fun intent(context: Context, request: PlaybackRequest): Intent =
             Intent(context, PlayerActivity::class.java).putExtra(EXTRA_REQUEST, request.encode())
+    }
+}
+
+/** The disk cache for direct (HTTP) streams: one per process, as SimpleCache requires. */
+@OptIn(UnstableApi::class)
+object MediaCache {
+    private const val MAX_BYTES = 512L shl 20
+
+    @Volatile private var cache: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache = cache ?: synchronized(this) {
+        cache ?: SimpleCache(
+            File(context.applicationContext.cacheDir, "media"),
+            LeastRecentlyUsedCacheEvictor(MAX_BYTES),
+            StandaloneDatabaseProvider(context.applicationContext),
+        ).also { cache = it }
     }
 }
 

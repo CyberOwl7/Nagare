@@ -88,6 +88,19 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   positioning and animation, plus an **FFmpeg** audio decoder for AC-3, E-AC-3, DTS and TrueHD. It picks your
   preferred audio and subtitle languages, resumes where you stopped, offers the next episode near the end
   (staying with the same release when possible), and supports picture-in-picture.
+  - Controls that fit any window: −30/−10/−5 s and +5/+10/+30 s buttons, a seek bar with buffered range, chapter
+    marks and skippable parts, and side panels that open on the right in landscape or from the bottom in portrait.
+  - Audio and subtitle track choice, subtitle style (size, colour, background, edges, position), speed 0.25–3×,
+    Fit / Fill / Stretch and zoom up to 400%.
+  - Gestures: double tap the sides to seek 10 s, swipe sideways to seek, up and down for brightness and volume,
+    pinch to zoom. Keyboards, remotes and media keys work too.
+  - MKV chapters on the seek bar, in a list and as a pop-up; "Skip opening/ending" from chapters or
+    [AniSkip](https://aniskip.com), or automatic skipping.
+  - A button saves the current frame as a PNG in Pictures/Nagare.
+  - Direct (debrid) streams are cached on disk (512 MB), so seeking back doesn't download again.
+- **Background downloads** (Settings → Notifications): new episodes of shows you follow download on Wi-Fi once a
+  good stream is up (optionally only while charging), so they play at once and offline. They live in the torrent
+  cache, whose limit applies.
 - **Progress tracking.**
   - Positions save every few seconds, and an episode counts as watched at 85% (configurable).
   - The list entry then moves forward: watching, then completed on the last episode.

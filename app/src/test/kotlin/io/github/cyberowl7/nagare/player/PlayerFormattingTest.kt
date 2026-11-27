@@ -1,0 +1,46 @@
+package io.github.cyberowl7.nagare.player
+
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+import java.util.Locale
+
+class PlayerFormattingTest {
+    @Test
+    fun `track titles name the language and the release's label`() {
+        Locale.setDefault(Locale.ENGLISH)
+        assertThat(PlayerTracks.title("jpn", null, 1, C.TRACK_TYPE_AUDIO)).isEqualTo("Japanese")
+        assertThat(PlayerTracks.title("en", "Signs & Songs", 2, C.TRACK_TYPE_TEXT)).isEqualTo("English · Signs & Songs")
+        assertThat(PlayerTracks.title("en", "English", 2, C.TRACK_TYPE_TEXT)).isEqualTo("English")
+        assertThat(PlayerTracks.title("pt-BR", null, 3, C.TRACK_TYPE_TEXT)).isEqualTo("Portuguese (Brazil)")
+        assertThat(PlayerTracks.title(null, null, 3, C.TRACK_TYPE_TEXT)).isEqualTo("Subtitles 3")
+        assertThat(PlayerTracks.title("und", null, 2, C.TRACK_TYPE_AUDIO)).isEqualTo("Track 2")
+    }
+
+    @Test
+    fun `track details`() {
+        assertThat(PlayerTracks.detail(MimeTypes.AUDIO_FLAC, null, 6, -1, -1, forced = false, default = true)).isEqualTo("FLAC · 5.1 · default")
+        assertThat(PlayerTracks.detail(MimeTypes.TEXT_SSA, null, -1, -1, -1, forced = false, default = false, label = "Forced")).isEqualTo("ASS · forced")
+        assertThat(PlayerTracks.detail(MimeTypes.VIDEO_H265, null, -1, 1920, 1080, forced = false, default = false)).isEqualTo("1920×1080 · HEVC")
+    }
+
+    @Test
+    fun `times and speeds`() {
+        assertThat(formatClock(0)).isEqualTo("0:00")
+        assertThat(formatClock(754_000)).isEqualTo("12:34")
+        assertThat(formatClock(3_723_000)).isEqualTo("1:02:03")
+        assertThat(formatDelta(-45_000)).isEqualTo("−0:45")
+        assertThat(formatDelta(70_000)).isEqualTo("+1:10")
+        assertThat(speedLabel(1f)).isEqualTo("1×")
+        assertThat(speedLabel(1.25f)).isEqualTo("1.25×")
+        assertThat(speedLabel(1.5f)).isEqualTo("1.5×")
+    }
+
+    @Test
+    fun `frame file names are safe`() {
+        assertThat(FrameCapture.safeName("Show: Part 2 · Episode 3 12.04")).isEqualTo("Show_ Part 2 · Episode 3 12.04")
+        assertThat(FrameCapture.safeName("a/b\\c?")).isEqualTo("a_b_c_")
+        assertThat(FrameCapture.safeName("   ")).isEqualTo("Nagare")
+    }
+}

@@ -7,4 +7,7 @@
     <string name="play">Play</string>
     <string name="releases_channel">New episodes</string>
     <string name="releases_channel_description">When an episode of a show in your library airs, is about to, or has a good stream</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_description">New episodes downloading in the background</string>
+    <string name="cancel">Cancel</string>
 </resources>
