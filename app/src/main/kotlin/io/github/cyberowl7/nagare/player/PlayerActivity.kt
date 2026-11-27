@@ -182,6 +182,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 vm.state.collect { s ->
                     val media = s.media
                     if (media != null) load(media, s.isTorrent) else if (loadedGeneration != -1) unload()
+                    updateKeepScreenOn()
                 }
             }
         }
@@ -257,11 +258,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             override fun onTracksChanged(tracks: Tracks) = refreshTracks()
 
-            override fun onEvents(player: Player, events: Player.Events) {
-                // On while playing or buffering towards it; paused, ended or failed, the screen may sleep.
-                playerView.keepScreenOn = player.playWhenReady &&
-                    player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
-            }
+            override fun onEvents(player: Player, events: Player.Events) = updateKeepScreenOn()
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                 chrome.speed = playbackParameters.speed
@@ -647,6 +644,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         player?.release()
         player = null
         super.onDestroy()
+    }
+
+    /**
+     * On while a stream is being found (the player is idle then) and while playing or buffering towards it; paused,
+     * ended or failed, the screen may sleep.
+     */
+    private fun updateKeepScreenOn() {
+        val p = player
+        val playing = p != null && p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED
+        playerView.keepScreenOn = vm.state.value.resolving || playing
     }
 
     private fun hideSystemBars() {

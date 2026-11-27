@@ -50,7 +50,8 @@ class SyncWorker @AssistedInject constructor(
 class SyncScheduler(private val workManager: () -> WorkManager) : SyncRequester {
     private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     private val lock = Any()
-    private var syncing = false
+    /** Syncs running now: the periodic and the one-time worker can overlap. */
+    private var active = 0
     private var requestedWhileSyncing = false
 
     /** Enqueues the one-time sync; replaced in tests. */
@@ -60,7 +61,7 @@ class SyncScheduler(private val workManager: () -> WorkManager) : SyncRequester 
         synchronized(lock) {
             // Replacing a sync that's running would cancel it halfway and download the whole list again: one more
             // sync once it's done covers what changed meanwhile.
-            if (syncing) {
+            if (active > 0) {
                 requestedWhileSyncing = true
                 return
             }
@@ -71,13 +72,13 @@ class SyncScheduler(private val workManager: () -> WorkManager) : SyncRequester 
 
     /** Runs a sync; requests made meanwhile queue one more sync, after it. */
     internal suspend fun <T> whileSyncing(block: suspend () -> T): T {
-        synchronized(lock) { syncing = true }
+        synchronized(lock) { active++ }
         try {
             return block()
         } finally {
             val again = synchronized(lock) {
-                syncing = false
-                requestedWhileSyncing.also { requestedWhileSyncing = false }
+                active--
+                (active == 0 && requestedWhileSyncing).also { if (it) requestedWhileSyncing = false }
             }
             // Appended: this worker is still running, and replacing it now would cancel it.
             if (again) enqueue(ExistingWorkPolicy.APPEND_OR_REPLACE)

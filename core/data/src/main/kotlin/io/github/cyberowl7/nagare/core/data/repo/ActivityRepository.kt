@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
+import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.model.ActivityBuilder
@@ -9,6 +10,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import java.time.ZoneId
@@ -24,7 +26,7 @@ class ActivityRepository @Inject constructor(
     private val catalog: CatalogRepository,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
-    val feed: Flow<ActivityFeed> = combine(libraryDao.observeAll(), progressDao.observeRecent()) { rows, history -> rows to history }
+    val feed: Flow<ActivityFeed> = combine(libraryDao.observeAll(), progressDao.observeRecent().distinctUntilChanged(::sameForFeed)) { rows, history -> rows to history }
         .mapLatest { (rows, history) ->
             val library = rows.map { it.entry.toModel() to it.anime?.toModel() }
             val known = rows.map { it.entry.anilistId }.toSet()
@@ -39,5 +41,19 @@ class ActivityRepository @Inject constructor(
         val ids = rows.filter { ListStatus.parse(it.entry.status) != ListStatus.DROPPED }.map { it.entry.anilistId } +
             progressDao.observeLatestPerAnime(50).first().map { it.anilistId }
         catalog.refreshAll(ids.toSet())
+    }
+
+    internal companion object {
+        /** How finely the feed follows playback: progress is saved every 5 s, and rebuilding the feed each time is waste. */
+        const val FEED_STEP_MS = 60_000L
+
+        /** Whether two history snapshots show the same feed, to the minute. */
+        fun sameForFeed(a: List<EpisodeProgressEntity>, b: List<EpisodeProgressEntity>): Boolean =
+            a.size == b.size && a.indices.all { i ->
+                val x = a[i]
+                val y = b[i]
+                x.anilistId == y.anilistId && x.episode == y.episode && x.watched == y.watched &&
+                    x.positionMs / FEED_STEP_MS == y.positionMs / FEED_STEP_MS && x.updatedAt / FEED_STEP_MS == y.updatedAt / FEED_STEP_MS
+            }
     }
 }
