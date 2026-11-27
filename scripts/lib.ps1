@@ -248,8 +248,10 @@ function Require-Sdk {
 # checkout or on a detached HEAD. If the pull fails (offline, local commits, uncommitted changes in the way), it warns
 # and builds the local copy; it never stashes, resets or discards anything.
 function Update-FromGitHub([string]$Script, [object[]]$ScriptArgs = @()) {
-    if ($env:NAGARE_PULLED) { return }
-    $env:NAGARE_PULLED = '1'
+    # NAGARE_PULLED is set by the .cmd launchers and for the restarted run below. Scripts called from this one in the
+    # same process see $NagarePulled instead, which ends with the script (an env var would stay set in the console).
+    if ($env:NAGARE_PULLED -or (Get-Variable NagarePulled -ValueOnly -ErrorAction SilentlyContinue)) { return }
+    $script:NagarePulled = $true
     if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Test-Path (Join-Path $Root '.git'))) { return }
     $ErrorActionPreference = 'Continue'
     $branch = "$(git symbolic-ref --short -q HEAD 2>$null)".Trim()
@@ -273,8 +275,11 @@ function Update-FromGitHub([string]$Script, [object[]]$ScriptArgs = @()) {
     Write-Host "Updated to $("$(git log -1 --format='%h %s')".Trim())."
     if ($Script) {
         Write-Host 'Restarting with the new scripts.'
+        $env:NAGARE_PULLED = '1'
         & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $Script @ScriptArgs
-        exit $LASTEXITCODE
+        $code = $LASTEXITCODE
+        Remove-Item Env:NAGARE_PULLED -ErrorAction SilentlyContinue
+        exit $code
     }
 }
 
