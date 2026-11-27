@@ -71,3 +71,15 @@ background downloads of new episodes, and torrent/caching speed-ups.
 - A downloads screen (list, cancel, delete) — today there's only the notification's Cancel and the setting.
 - While a background download runs, a stream of another torrent pauses it (from the moment its `open()` starts,
   woken by `streamChanges`, not polled); there's no bandwidth split.
+
+## Review pass (PR #21)
+
+- `PieceReader`: the first read is not a seek (keeps `stream()`'s start-up deadlines); a forward step re-requests
+  only `piece..piece+2` plus pieces that entered the window. `bufferedAheadBytes` scans at most 192 MB.
+- `finishLogin` logs out first when the AniList user id changes; `SyncRepository.pull` merges in one Room
+  transaction (`SyncRepository` now takes `NagareDatabase`).
+- Open, not done (need a device or a design call): seeks leave old-window pieces at TOP_PRIORITY; a dropped
+  HTTP connection leaves its handler blocked in `awaitPiece` up to 120 s; `PlaybackCoordinator.stop` can run
+  before `StreamingService` calls `startForeground` (crash risk); `SyncScheduler` REPLACE cancels running syncs;
+  `DownloadWorker.notificationId` collides for ids 100000 apart; `NagareApp.newImageLoader` blocks main ≤1 s.
+- Tests ran via an uncommitted init script pointing at Google's Maven Central mirror (Central returned 429).

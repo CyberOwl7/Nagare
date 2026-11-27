@@ -70,7 +70,7 @@ data class PlayerUiState(
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
-    savedState: SavedStateHandle,
+    private val savedState: SavedStateHandle,
     private val coordinator: PlaybackCoordinator,
     private val catalog: CatalogRepository,
     private val library: LibraryRepository,
@@ -85,6 +85,7 @@ class PlayerViewModel @Inject constructor(
     private var anime: Anime? = null
     private var generation = 0
     private var prepareJob: Job? = null
+    private var nextJob: Job? = null
     private var lastSavedAt = 0L
 
     /** The latest position the player reported for the current episode; a source switch resumes there. */
@@ -125,7 +126,10 @@ class PlayerViewModel @Inject constructor(
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
     private fun start(r: PlaybackRequest, candidates: List<Stream> = emptyList(), tried: Set<String> = emptySet()) {
-        request = r
+        setRequest(r)
+        // A next-episode lookup still running would otherwise replace what was just chosen.
+        nextJob?.cancel()
+        nextJob = null
         prepareJob?.cancel()
         playerBuffering = true
         bufferingSince = System.currentTimeMillis()
@@ -143,7 +147,7 @@ class PlayerViewModel @Inject constructor(
                 val a = anime?.takeIf { it.id == r.anilistId } ?: catalog.cached(r.anilistId) ?: catalog.refresh(r.anilistId)
                 anime = a
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
-                request = concrete
+                setRequest(concrete)
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
                 val resumeAt = lastPosition?.takeIf { it.first == concrete.episode }?.second
@@ -378,13 +382,19 @@ class PlayerViewModel @Inject constructor(
         results.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup }
             ?: StreamRanker.pickBest(results, library.lastStreamKey(anilistId, episode))
 
+    /** Also saved, so after process death the player comes back to this episode, not the one it was opened with. */
+    private fun setRequest(r: PlaybackRequest) {
+        request = r
+        savedState[PlayerActivity.EXTRA_REQUEST] = r.encode()
+    }
+
     /** Finds the next episode's stream, preferring the same release (binge group, e.g. the same batch torrent). */
     fun playNext() {
         val a = anime ?: return
         val next = request.episode + 1
         if (_state.value.loadingNext) return
         _state.update { it.copy(loadingNext = true) }
-        viewModelScope.launch {
+        nextJob = viewModelScope.launch {
             try {
                 val found = streams.streams(a.id, next, quick = true)
                 val results = found.streams

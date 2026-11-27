@@ -15,7 +15,6 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -26,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -152,7 +153,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
 
@@ -256,6 +256,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
 
             override fun onTracksChanged(tracks: Tracks) = refreshTracks()
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                // On while playing or buffering towards it; paused, ended or failed, the screen may sleep.
+                playerView.keepScreenOn = player.playWhenReady &&
+                    player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
+            }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                 chrome.speed = playbackParameters.speed
@@ -660,6 +666,28 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         else -> error.localizedMessage ?: "Playback failed"
     }
 
+    /**
+     * The skip prompt and the next-episode button. Their own scope: they read the position, which ticks four times a
+     * second, and reading it in [PlayerScreen] would recompose the whole screen each time.
+     */
+    @Composable
+    private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, lift: Dp) {
+        val c = chrome
+        val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
+        SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift))
+        val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
+        if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
+            FilledTonalButton(
+                onClick = vm::playNext,
+                enabled = !state.loadingNext,
+                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift),
+            ) {
+                Icon(Icons.Filled.SkipNext, null)
+                Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
+            }
+        }
+    }
+
     @Composable
     private fun PlayerScreen() {
         val state by vm.state.collectAsStateWithLifecycle()
@@ -728,20 +756,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 SlowBanner(state, stats, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp))
             }
 
-            val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
             val lift = if (c.controlsVisible) 116.dp else 32.dp
-            SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift))
-            val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
-            if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
-                FilledTonalButton(
-                    onClick = vm::playNext,
-                    enabled = !state.loadingNext,
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift),
-                ) {
-                    Icon(Icons.Filled.SkipNext, null)
-                    Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
-                }
-            }
+            EndPrompts(state, busy, lift)
             ChapterPopup(c.chapterPopup, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp))
             GestureIndicator(c.gesture, Modifier.align(Alignment.Center))
             MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = lift))

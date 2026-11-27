@@ -38,7 +38,7 @@ class PieceReaderTest {
         val n = r.read(0, buf, 0, 500)
         assertThat(n).isEqualTo(50) // piece 2 covers torrent bytes 200..299 = file bytes 0..49
         assertThat(buf.copyOf(n)).isEqualTo(bytes.copyOf(50))
-        assertThat(access.requests.first()).isEqualTo((2..6) to true)
+        assertThat(access.requests.first()).isEqualTo((2..6) to false) // the first read keeps the start-up deadlines
     }
 
     @Test
