@@ -21,7 +21,9 @@ Release with `scripts/release.sh X.Y.Z` (Windows: `scripts/release.ps1`); it rep
 - Handoff note, only when the work continues in a later session or leaves decisions, failed approaches or open items worth
   keeping (otherwise the commit message is enough): one per branch, at the path `start` prints, updated before a push
   whenever its content changes: a one-line summary, then decisions, rejected or failed approaches (and why), what's
-  untested, open items.
+  untested, open items. No list of what changed (the diff and commits hold that); keep it under 30 lines by replacing
+  outdated lines, not appending.
+- Long docs (notes, HANDOFF.md, conventions): read the headings (`grep -n '^#'`) and only the sections the task needs.
 - Release, only when asked, on an up-to-date default branch: `node scripts/changelog.cjs release [x.y.z]`, fold the handoff
   notes into the shared notes as a concise summary (dropping done items) and delete them, then
   `node scripts/session.cjs save --default --tag v<x.y.z> "Release <x.y.z>" CHANGELOG.md changelog.d docs/handoff <shared notes>`.
