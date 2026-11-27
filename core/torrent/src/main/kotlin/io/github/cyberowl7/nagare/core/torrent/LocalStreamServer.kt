@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -100,7 +101,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 if (!path.startsWith("/stream/")) return respondStatus(output, 404, "Not Found")
                 val token = path.removePrefix("/stream/").substringBefore('/')
                 val source = sources[token] ?: return respondStatus(output, 404, "Not Found")
-                serve(source, method == "HEAD", headers["range"], output)
+                serve(source, method == "HEAD", headers["range"], output) { clientGone(s, input) }
             } catch (_: SocketException) {
                 // Client went away (seek, stop): normal.
             } catch (_: IOException) {
@@ -108,7 +109,22 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
         }
     }
 
-    private fun serve(source: RangeSource, headOnly: Boolean, rangeHeader: String?, out: OutputStream) {
+    /**
+     * Whether the client hung up. It sends nothing after its request, so a read that ends the stream means it closed
+     * the connection (as the player does to seek); a short timeout means it's still there.
+     */
+    private fun clientGone(s: Socket, input: InputStream): Boolean = try {
+        s.soTimeout = 1
+        input.read() == -1
+    } catch (_: SocketTimeoutException) {
+        false
+    } catch (_: IOException) {
+        true
+    } finally {
+        runCatching { s.soTimeout = 60_000 }
+    }
+
+    private fun serve(source: RangeSource, headOnly: Boolean, rangeHeader: String?, out: OutputStream, gone: () -> Boolean) {
         val total = source.length
         val range = rangeHeader?.let { parseRange(it, total) }
         if (rangeHeader != null && range == null) {
@@ -134,7 +150,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
         var position = start
         while (position <= end) {
             val want = minOf(buffer.size.toLong(), end - position + 1).toInt()
-            val n = source.read(position, buffer, 0, want)
+            val n = source.read(position, buffer, 0, want, gone)
             if (n <= 0) break
             out.write(buffer, 0, n)
             position += n

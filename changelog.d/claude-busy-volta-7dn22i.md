@@ -44,3 +44,11 @@
 - The screen can turn off again while the player is paused or shows an error.
 - Less work while playing: the library and Activity no longer reload every 5 s, and the player screen no longer
   redraws everything four times a second. New-episode checks run several addons' lookups at once.
+- A possible crash when a stream was stopped right after it started (switching sources quickly, backing out at
+  once) is fixed.
+- After a seek, the torrent stops spending bandwidth on the part of the video it jumped away from, and a stream
+  abandoned by a seek frees its connection within a second instead of up to two minutes.
+- An AniList edit made during a sync no longer restarts it from scratch; one more sync follows instead.
+- "Downloaded" notifications no longer replace each other for different shows or long-running episodes, and
+  tapping one opens the right episode.
+- Start-up no longer waits up to a second on the image cache setting.

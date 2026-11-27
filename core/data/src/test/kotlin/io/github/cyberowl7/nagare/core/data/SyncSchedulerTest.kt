@@ -1,0 +1,31 @@
+package io.github.cyberowl7.nagare.core.data
+
+import androidx.work.ExistingWorkPolicy
+import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+
+class SyncSchedulerTest {
+    private val enqueued = mutableListOf<ExistingWorkPolicy>()
+    private val scheduler = SyncScheduler { error("no WorkManager in this test") }.also { it.enqueue = { p -> enqueued += p } }
+
+    @Test
+    fun `requests while idle replace the pending sync, so bursts coalesce`() {
+        scheduler.requestSync()
+        scheduler.requestSync()
+        assertThat(enqueued).containsExactly(ExistingWorkPolicy.REPLACE, ExistingWorkPolicy.REPLACE)
+    }
+
+    @Test
+    fun `requests during a sync don't cancel it and queue one more after it`() = runBlocking {
+        scheduler.whileSyncing {
+            scheduler.requestSync()
+            scheduler.requestSync()
+            assertThat(enqueued).isEmpty()
+        }
+        assertThat(enqueued).containsExactly(ExistingWorkPolicy.APPEND_OR_REPLACE)
+        scheduler.whileSyncing { }
+        assertThat(enqueued).hasSize(1) // nothing new asked: no extra sync
+    }
+}

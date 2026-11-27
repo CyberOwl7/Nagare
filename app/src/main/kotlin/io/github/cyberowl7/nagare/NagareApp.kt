@@ -56,9 +56,11 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     /** Coil with the artwork cache size from Settings → Storage (read once; a change applies after a restart). */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val mb = runBlocking { withTimeoutOrNull(1_000) { settings.current().imageCacheMb } } ?: AppSettings().imageCacheMb
         return ImageLoader.Builder(context)
             .diskCache {
+                // Here, not above: Coil builds the disk cache lazily on its own IO thread, so reading the setting
+                // doesn't block the main thread at start-up.
+                val mb = runBlocking { withTimeoutOrNull(1_000) { settings.current().imageCacheMb } } ?: AppSettings().imageCacheMb
                 DiskCache.Builder()
                     .directory(imageCacheDir(context))
                     .maxSizeBytes(mb.toLong() shl 20)

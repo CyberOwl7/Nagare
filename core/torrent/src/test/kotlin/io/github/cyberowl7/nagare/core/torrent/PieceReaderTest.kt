@@ -15,7 +15,9 @@ class PieceReaderTest {
         val have = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val requests = CopyOnWriteArrayList<Pair<IntRange, Boolean>>()
         override fun havePiece(piece: Int) = piece in have
+        val lowered = CopyOnWriteArrayList<Int>()
         override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) { requests += pieces to seek }
+        override fun deprioritize(pieces: List<Int>) { lowered += pieces }
     }
 
     // A 3-file torrent with 100-byte pieces; our file starts at offset 250 and is 1000 bytes long.
@@ -93,6 +95,27 @@ class PieceReaderTest {
         ahead = 700 // the swarm got faster
         r.read(150, buf, 0, 100) // piece 4: window 4..11
         assertThat(access.requests.map { it.first }).containsExactly(2..6, 3..5, 7..7, 4..6, 8..11).inOrder()
+    }
+
+    @Test
+    fun `a jump lowers the old window's pieces it no longer needs`() {
+        val access = FakeAccess().apply { addAll(2..3); addAll(9..12) }
+        val (r, _) = reader(access)
+        val buf = ByteArray(100)
+        r.read(0, buf, 0, 100) // piece 2: window 2..6
+        r.read(50, buf, 0, 100) // piece 3: window up to 7
+        assertThat(access.lowered).isEmpty()
+        r.read(750, buf, 0, 100) // piece 10: window 10..12 (the file's end); 2..7 left behind, nothing overlaps
+        assertThat(access.lowered).containsExactly(2, 3, 4, 5, 6, 7).inOrder()
+    }
+
+    @Test
+    fun `a reader that went away stops waiting long before the timeout`() {
+        val (r, _) = reader(FakeAccess(), timeoutMs = 30_000)
+        val started = System.currentTimeMillis()
+        val e = runCatching { r.read(0, ByteArray(10), 0, 10) { System.currentTimeMillis() - started > 300 } }.exceptionOrNull()
+        assertThat(e).isInstanceOf(IOException::class.java)
+        assertThat(System.currentTimeMillis() - started).isLessThan(3_000)
     }
 
     private fun FakeAccess.addAll(range: IntRange) = range.forEach { have += it }

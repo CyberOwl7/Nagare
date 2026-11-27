@@ -923,6 +923,11 @@ class TorrentEngine(
     private class HandlePieceAccess(private val handle: TorrentHandle) : PieceAccess {
         override fun havePiece(piece: Int): Boolean = handle.isValid && handle.havePiece(piece)
 
+        override fun deprioritize(pieces: List<Int>) {
+            if (!handle.isValid) return
+            for (p in pieces) if (!handle.havePiece(p)) handle.piecePriority(p, Priority.DEFAULT)
+        }
+
         override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) {
             if (!handle.isValid) return
             if (seek) handle.clearPieceDeadlines()

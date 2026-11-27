@@ -78,8 +78,10 @@ background downloads of new episodes, and torrent/caching speed-ups.
   only `piece..piece+2` plus pieces that entered the window. `bufferedAheadBytes` scans at most 192 MB.
 - `finishLogin` logs out first when the AniList user id changes; `SyncRepository.pull` merges in one Room
   transaction (`SyncRepository` now takes `NagareDatabase`).
-- Open, not done (need a device or a design call): seeks leave old-window pieces at TOP_PRIORITY; a dropped
-  HTTP connection leaves its handler blocked in `awaitPiece` up to 120 s; `PlaybackCoordinator.stop` can run
-  before `StreamingService` calls `startForeground` (crash risk); `SyncScheduler` REPLACE cancels running syncs;
-  `DownloadWorker.notificationId` collides for ids 100000 apart; `NagareApp.newImageLoader` blocks main ≤1 s.
+- Also fixed after review, untested on a device: `StreamingService.stop` counts starts not yet delivered and,
+  while one is pending, stops through a queued `stop_self` intent instead of `stopService` (crash otherwise);
+  `PieceAccess.deprioritize` lowers the old window after a jump; reads poll `clientGone` (1 ms socket read) at
+  most every 400 ms while waiting. `SyncScheduler` no longer replaces a running sync: requests meanwhile append
+  one more. Download notifications: negative ids, "done" ones by tag. Coil reads the cache size in its lazy
+  disk-cache initializer (off the main thread).
 - Tests ran via an uncommitted init script pointing at Google's Maven Central mirror (Central returned 429).

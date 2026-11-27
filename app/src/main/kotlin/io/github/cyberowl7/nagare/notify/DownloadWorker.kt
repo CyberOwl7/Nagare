@@ -140,7 +140,7 @@ class DownloadWorker @AssistedInject constructor(
         ensureChannel(applicationContext)
         val open = PendingIntent.getActivity(
             applicationContext,
-            notificationId(request) + 1,
+            doneTag(request).hashCode(),
             Intent(applicationContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_OPEN_ANIME, request.anilistId)
@@ -154,7 +154,7 @@ class DownloadWorker @AssistedInject constructor(
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(notificationId(request) + DONE_OFFSET, n) }
+        runCatching { NotificationManagerCompat.from(applicationContext).notify(doneTag(request), DONE_ID, n) }
     }
 
     companion object {
@@ -163,9 +163,16 @@ class DownloadWorker @AssistedInject constructor(
         private const val KEY_REQUEST = "request"
         const val KEY_PROGRESS = "progress"
         private const val MAX_ATTEMPTS = 4
-        private const val DONE_OFFSET = 300_000_000
+        private const val DONE_ID = 1
 
-        private fun notificationId(r: PlaybackRequest) = 700_000_000 + (r.anilistId * 1000 + r.episode % 1000) % 100_000_000
+        /**
+         * The progress notification's id, one per episode. Negative: release alerts use positive ids, and the
+         * streaming service 1. Distinct for AniList ids below 214,748 and episodes below 10,000.
+         */
+        internal fun notificationId(r: PlaybackRequest): Int = -1 - ((r.anilistId.toLong() * 10_000 + r.episode) % Int.MAX_VALUE).toInt()
+
+        /** "Downloaded" notifications are told apart by tag, which is exact. */
+        internal fun doneTag(r: PlaybackRequest) = "download-done:${r.anilistId}:${r.episode}"
 
         fun ensureChannel(context: Context) {
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
