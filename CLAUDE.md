@@ -1,3 +1,6 @@
+# Nagare
+Release with `scripts/release.sh X.Y.Z` (Windows: `scripts/release.ps1`); it replaces the rules block's release steps, except folding the handoff notes, which you commit to the default branch first.
+
 <!-- repo-kit:start (managed by repo-kit: change the kit, not this block) -->
 # Git (several sessions share this repo, one branch each)
 - Session start: `node scripts/session.cjs start`. It restarts your branch if its PR merged, fetches, and prints the
