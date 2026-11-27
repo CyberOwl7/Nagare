@@ -26,3 +26,5 @@
   bigger receive buffers and faster DHT lookups.
 - Kept torrents remember which pieces they have, so reopening one doesn't re-check the whole file.
 - Direct (debrid) streams are cached on disk (512 MB), so seeking back and rewatching don't download again.
+- Background downloads step aside the moment you start playing something else (before its stream is even
+  found), resume as soon as you stop, and the notification shows "paused while you watch" right away.
