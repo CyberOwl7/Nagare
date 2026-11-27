@@ -12,6 +12,7 @@ import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import android.content.Context
 import coil3.SingletonImageLoader
@@ -88,6 +89,14 @@ class SettingsViewModel @Inject constructor(
             loader.diskCache?.clear()
         }
         refreshCacheSize()
+    }
+
+    /** Turning background downloads off also drops the ones queued or running. */
+    fun setAutoDownload(on: Boolean) {
+        viewModelScope.launch {
+            repo.setAutoDownload(on)
+            if (!on) DownloadWorker.cancelAll(context)
+        }
     }
 
     fun checkReleasesNow() {

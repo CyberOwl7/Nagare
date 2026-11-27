@@ -10,7 +10,13 @@ import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
+import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.Chapter
+import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.SkipSegment
+import io.github.cyberowl7.nagare.core.sources.AniSkipClient
+import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamRanker
@@ -19,6 +25,7 @@ import io.github.cyberowl7.nagare.core.torrent.Swarm
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 /** A URL to load, with a counter so the same URL can be reloaded. */
@@ -48,6 +56,10 @@ data class PlayerUiState(
     val tried: Set<String> = emptySet(),
     /** The stream loads too slowly to play smoothly: offer the others. */
     val slow: Boolean = false,
+    /** The file's chapters, each with its end filled in; empty when it has none (or isn't Matroska). */
+    val chapters: List<Chapter> = emptyList(),
+    /** Openings, endings, recaps and previews: from the chapters, else from AniSkip. */
+    val skips: List<SkipSegment> = emptyList(),
 ) {
     val current: Stream? get() = candidates.firstOrNull { it.key == currentKey }
 
@@ -65,6 +77,8 @@ class PlayerViewModel @Inject constructor(
     private val streams: StreamRepository,
     private val addons: AddonRepository,
     private val settings: SettingsRepository,
+    private val chapterReader: ChapterReader,
+    private val aniSkip: AniSkipClient,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -96,6 +110,9 @@ class PlayerViewModel @Inject constructor(
 
     /** The episode whose next episode was already preloaded. */
     private var preloadedAfter = -1
+
+    /** The media generation whose chapters and skip times were asked for. */
+    private var markersFor = -1
 
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -189,6 +206,49 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * From the player, once [generation]'s media is ready and its length known: reads the file's chapters and asks
+     * AniSkip for opening and ending times, once per media.
+     */
+    fun onReady(generation: Int, durationMs: Long) {
+        val (playing, r) = published ?: return
+        val media = _state.value.media ?: return
+        if (generation != playing || markersFor == generation || media.generation != generation || durationMs <= 0) return
+        markersFor = generation
+        val a = anime
+        var fromChapters = emptyList<SkipSegment>()
+        var fromAniSkip = emptyList<SkipSegment>()
+        fun publish(chapters: List<Chapter>? = null) {
+            if (published?.first != generation) return
+            _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
+        }
+        viewModelScope.launch {
+            val chapters = quietly { withTimeout(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, media.headers) } }.orEmpty()
+            if (chapters.isEmpty()) return@launch
+            fromChapters = Chapters.skipSegments(chapters, durationMs)
+            publish(Chapters.withEnds(chapters, durationMs))
+        }
+        val malId = a?.malId
+        if (a != null && malId != null && !a.isMovie) {
+            viewModelScope.launch {
+                if (settings.current().skipMode == SkipMode.OFF) return@launch
+                fromAniSkip = quietly { withTimeout(MARKERS_TIMEOUT_MS) { aniSkip.skipTimes(malId, r.episode, durationMs) } }.orEmpty()
+                if (fromAniSkip.isNotEmpty()) publish()
+            }
+        }
+    }
+
+    /** [block]'s result, or null when it fails; cancellation still cancels. */
+    private suspend fun <T> quietly(block: suspend () -> T): T? = try {
+        block()
+    } catch (_: TimeoutCancellationException) {
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /** Switches to [stream] for the current episode, resuming where playback was. */
@@ -351,6 +411,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     companion object {
+        /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
+        const val MARKERS_TIMEOUT_MS = 90_000L
+
         /** How long before an episode's end the next one is preloaded: the last 5 minutes, or the last fifth. */
         fun preloadLeadMs(durationMs: Long): Long = maxOf(5 * 60_000L, durationMs / 5)
 

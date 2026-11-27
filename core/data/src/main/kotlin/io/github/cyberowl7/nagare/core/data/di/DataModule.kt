@@ -24,7 +24,9 @@ import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
+import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.sources.StreamAggregator
 import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
 import io.github.cyberowl7.nagare.core.sources.TmdbClient
@@ -92,6 +94,12 @@ object DataModule {
 
     @Provides @Singleton
     fun tmdbClient(http: OkHttpClient) = TmdbClient(http)
+
+    @Provides @Singleton
+    fun aniSkipClient(http: OkHttpClient) = AniSkipClient(http)
+
+    @Provides @Singleton
+    fun chapterReader(http: OkHttpClient) = ChapterReader(http)
 
     @Provides @Singleton
     fun streamServer() = LocalStreamServer()

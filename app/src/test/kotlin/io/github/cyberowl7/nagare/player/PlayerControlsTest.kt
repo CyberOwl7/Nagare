@@ -1,0 +1,116 @@
+package io.github.cyberowl7.nagare.player
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import io.github.cyberowl7.nagare.core.model.Chapter
+import io.github.cyberowl7.nagare.core.model.SkipSegment
+import io.github.cyberowl7.nagare.core.model.SkipType
+import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** The player's controls fit, unclipped, from a narrow split-screen window to a tablet. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PlayerControlsTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val noop = object : PlayerActions {
+        override fun back() = Unit
+        override fun togglePlay() = Unit
+        override fun seekBy(deltaMs: Long) = Unit
+        override fun seekTo(positionMs: Long) = Unit
+        override fun doubleTapSeek(deltaMs: Long) = Unit
+        override fun open(panel: Panel) = Unit
+        override fun screenshot() = Unit
+        override fun enterPip() = Unit
+        override fun playNext() = Unit
+        override fun skip(segment: SkipSegment) = Unit
+        override fun toggleControls() = Unit
+        override fun touched() = Unit
+        override fun gestureStart(kind: GestureKind) = Unit
+        override fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float) = Unit
+        override fun gestureEnd(kind: GestureKind) = Unit
+        override fun pinch(zoomChange: Float) = Unit
+    }
+
+    private val chapters = listOf(
+        Chapter(0, 90_000, "Prologue"),
+        Chapter(90_000, 180_000, "Opening"),
+        Chapter(180_000, 1_300_000, "Part A"),
+        Chapter(1_300_000, 1_420_000, "Ending"),
+    )
+
+    private fun show(name: String) {
+        val chrome = PlayerChrome().apply {
+            isPlaying = true
+            positionMs = 125_000
+            bufferedMs = 400_000
+            durationMs = 1_420_000
+        }
+        compose.setContent {
+            NagareTheme {
+                Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim()) {
+                        TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", hasChapters = true, hasSources = true, actions = noop)
+                    }
+                    CenterControls(chrome, noop, Modifier.align(Alignment.Center))
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {
+                        BottomBar(chrome, chapters, listOf(SkipSegment(SkipType.OPENING, 90_000, 180_000)), "24 of 310 peers · 5.2 MB/s · 40%", hasNext = true, loadingNext = false, actions = noop)
+                    }
+                    SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, Modifier.align(Alignment.CenterEnd))
+                }
+            }
+        }
+        for (label in listOf("Back 30 seconds", "Back 10 seconds", "Back 5 seconds", "Pause", "Forward 5 seconds", "Forward 10 seconds", "Forward 30 seconds", "Back")) {
+            compose.onNodeWithContentDescription(label).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Skip opening").assertIsDisplayed()
+        System.getProperty("nagare.screenshotDir")?.let { dir ->
+            compose.waitForIdle()
+            File(dir).mkdirs()
+            File(dir, "$name.png").outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `phone in landscape`() {
+        show("10-player-phone")
+        compose.onNodeWithContentDescription("Audio & subtitles").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Save frame").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h560dp-xhdpi")
+    fun `narrow window keeps every seek step and folds actions into a menu`() {
+        show("11-player-narrow")
+        compose.onNodeWithContentDescription("More").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-xhdpi")
+    fun `tablet`() {
+        show("12-player-tablet")
+        compose.onNodeWithContentDescription("Playback settings").assertIsDisplayed()
+    }
+}

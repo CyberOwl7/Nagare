@@ -105,4 +105,16 @@ class ReleaseAlertsTest {
         assertThat(ReleaseAlerts.meetsThreshold(torrent(Quality.P1080, 50, "Other"), groups, listOf("SubsPlease"))).isFalse()
         assertThat(ReleaseAlerts.meetsThreshold(torrent(Quality.UNKNOWN, 50), s.copy(minQuality = Quality.UNKNOWN), emptyList())).isTrue()
     }
+
+    @Test
+    fun `background downloads look for streams even with ready notifications off`() {
+        val known = mapOf(1 to AiredSnapshot(5, now - 600))
+        val shows = listOf(entry(1, 4) to airing(1, 6, now + 86_400))
+        val quiet = ReleaseAlertSettings(onAir = false, whenStreamable = false)
+        assertThat(quiet.enabled).isFalse()
+        assertThat(ReleaseAlerts.plan(shows, emptySet(), known, emptySet(), now, quiet).streamChecks).isEmpty()
+        val downloading = quiet.copy(autoDownload = true)
+        assertThat(downloading.enabled).isTrue()
+        assertThat(ReleaseAlerts.plan(shows, emptySet(), known, emptySet(), now, downloading).streamChecks.map { it.episode }).containsExactly(5)
+    }
 }

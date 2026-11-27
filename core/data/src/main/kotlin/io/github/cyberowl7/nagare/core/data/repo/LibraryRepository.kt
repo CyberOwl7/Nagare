@@ -53,6 +53,18 @@ class LibraryRepository @Inject constructor(
 
     suspend fun lastStreamKey(anilistId: Int, episode: Int): String? = progressDao.get(anilistId, episode)?.streamKey
 
+    /**
+     * Makes [streamKey] the stream offered first for the episode (auto-pick prefers it), e.g. the one downloaded in
+     * the background, without touching its position or watched mark.
+     */
+    suspend fun rememberStream(anilistId: Int, episode: Int, streamKey: String) {
+        val existing = progressDao.get(anilistId, episode)
+        progressDao.upsert(
+            existing?.copy(streamKey = streamKey)
+                ?: EpisodeProgressEntity(anilistId, episode, positionMs = 0, durationMs = 0, watched = false, updatedAt = 0, streamKey = streamKey),
+        )
+    }
+
     /** Records playback position; finishing an episode advances the list entry. Returns true if just finished. */
     suspend fun savePlayback(anime: Anime, episode: Int, positionMs: Long, durationMs: Long, streamKey: String?): Boolean {
         val threshold = settings.current().completionThreshold

@@ -36,6 +36,31 @@ enum class ClockFormat { SYSTEM, H12, H24 }
 /** How dates are written. */
 enum class DateStyle { SYSTEM, ISO, DAY_MONTH_YEAR, MONTH_DAY_YEAR }
 
+/** Whether the player offers, or does by itself, skipping openings, endings, recaps and previews. */
+enum class SkipMode { OFF, ASK, AUTO }
+
+/** How the video fills the screen; a pinch zooms further. */
+enum class VideoFit { FIT, CROP, STRETCH }
+
+enum class SubtitleEdge { NONE, OUTLINE, SHADOW }
+
+/**
+ * How plain-text subtitles (SRT, WebVTT, and ASS in the CUES render mode) look. ASS drawn by libass keeps its own
+ * typesetting, except for [scale] and [bottomOffset] where the renderer allows it.
+ */
+data class SubtitleStyle(
+    /** Text size relative to the default. */
+    val scale: Float = 1f,
+    /** ARGB. */
+    val textColor: Int = 0xFFFFFFFF.toInt(),
+    /** ARGB; 0 = no box behind the text. */
+    val backgroundColor: Int = 0,
+    val edge: SubtitleEdge = SubtitleEdge.OUTLINE,
+    /** Distance from the bottom, as a fraction of the video's height. */
+    val bottomOffset: Float = 0.08f,
+    val bold: Boolean = false,
+)
+
 /** How big and dense the interface is. */
 enum class UiSize(val scale: Float) { COMPACT(0.88f), STANDARD(1f), COMFY(1.12f) }
 
@@ -73,6 +98,11 @@ data class AppSettings(
     /** Disk cache for artwork, in MiB; applies after a restart. */
     val imageCacheMb: Int = 512,
     val alerts: ReleaseAlertSettings = ReleaseAlertSettings(),
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    val skipMode: SkipMode = SkipMode.ASK,
+    val videoFit: VideoFit = VideoFit.FIT,
+    /** Swipes on the video: sideways to seek, up and down for brightness (left) and volume (right). */
+    val playerGestures: Boolean = true,
 )
 
 /** Presets offered for the torrent cache, in MiB; 0 = no limit. */
@@ -125,6 +155,17 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val alertStatuses = stringPreferencesKey("alert_statuses")
         val alertInterval = intPreferencesKey("alert_interval_min")
         val mutedAlerts = stringSetPreferencesKey("muted_alerts")
+        val alertAutoDownload = booleanPreferencesKey("alert_auto_download")
+        val alertDownloadCharging = booleanPreferencesKey("alert_download_charging")
+        val subScale = floatPreferencesKey("sub_scale")
+        val subColor = intPreferencesKey("sub_color")
+        val subBackground = intPreferencesKey("sub_background")
+        val subEdge = stringPreferencesKey("sub_edge")
+        val subOffset = floatPreferencesKey("sub_offset")
+        val subBold = booleanPreferencesKey("sub_bold")
+        val skipMode = stringPreferencesKey("skip_mode")
+        val videoFit = stringPreferencesKey("video_fit")
+        val playerGestures = booleanPreferencesKey("player_gestures")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -175,7 +216,20 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 preferredGroupsOnly = p[K.alertGroupsOnly] ?: d.alerts.preferredGroupsOnly,
                 statuses = p[K.alertStatuses]?.split(',')?.mapNotNull { ListStatus.parse(it) }?.toSet() ?: d.alerts.statuses,
                 checkIntervalMinutes = p[K.alertInterval] ?: d.alerts.checkIntervalMinutes,
+                autoDownload = p[K.alertAutoDownload] ?: d.alerts.autoDownload,
+                downloadWhileChargingOnly = p[K.alertDownloadCharging] ?: d.alerts.downloadWhileChargingOnly,
             ),
+            subtitleStyle = SubtitleStyle(
+                scale = p[K.subScale] ?: d.subtitleStyle.scale,
+                textColor = p[K.subColor] ?: d.subtitleStyle.textColor,
+                backgroundColor = p[K.subBackground] ?: d.subtitleStyle.backgroundColor,
+                edge = enumOr(p[K.subEdge], d.subtitleStyle.edge),
+                bottomOffset = p[K.subOffset] ?: d.subtitleStyle.bottomOffset,
+                bold = p[K.subBold] ?: d.subtitleStyle.bold,
+            ),
+            skipMode = enumOr(p[K.skipMode], d.skipMode),
+            videoFit = enumOr(p[K.videoFit], d.videoFit),
+            playerGestures = p[K.playerGestures] ?: d.playerGestures,
         )
     }
 
@@ -231,6 +285,23 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setAlertGroupsOnly(v: Boolean) = store.edit { it[K.alertGroupsOnly] = v }
     suspend fun setAlertStatuses(v: Set<ListStatus>) = store.edit { it[K.alertStatuses] = v.joinToString(",") { s -> s.name } }
     suspend fun setAlertInterval(minutes: Int) = store.edit { it[K.alertInterval] = minutes.coerceIn(15, 24 * 60) }
+    /** Background downloads keep what they fetch, so turning them on also keeps played files (the cache limit applies). */
+    suspend fun setAutoDownload(v: Boolean) = store.edit {
+        it[K.alertAutoDownload] = v
+        if (v) it[K.keepFiles] = true
+    }
+    suspend fun setDownloadWhileChargingOnly(v: Boolean) = store.edit { it[K.alertDownloadCharging] = v }
+    suspend fun setSubtitleStyle(v: SubtitleStyle) = store.edit {
+        it[K.subScale] = v.scale.coerceIn(0.5f, 2.5f)
+        it[K.subColor] = v.textColor
+        it[K.subBackground] = v.backgroundColor
+        it[K.subEdge] = v.edge.name
+        it[K.subOffset] = v.bottomOffset.coerceIn(0f, 0.4f)
+        it[K.subBold] = v.bold
+    }
+    suspend fun setSkipMode(v: SkipMode) = store.edit { it[K.skipMode] = v.name }
+    suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
+    suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
         val current = it[K.mutedAlerts].orEmpty()
         it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()

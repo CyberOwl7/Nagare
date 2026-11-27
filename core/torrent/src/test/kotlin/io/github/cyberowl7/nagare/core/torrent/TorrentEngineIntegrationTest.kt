@@ -225,4 +225,29 @@ class TorrentEngineIntegrationTest {
         while (File(cache, source.infoHash).exists() && System.currentTimeMillis() < deadline) Thread.sleep(100)
         assertThat(File(cache, source.infoHash).exists()).isFalse()
     }
+
+    @Test
+    fun `a background download keeps the whole episode, which then plays without peers`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.hash)
+        val first = engine(seeded, cache, metadata)
+        var last: DownloadProgress? = null
+        assertThat(first.download(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000) { last = it }).isTrue()
+        assertThat(last!!.doneBytes).isEqualTo(seeded.ep2.length())
+        val saved = File(metadata, "${source.infoHash}.torrent")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        first.stop()
+        assertThat(File(cache, "${source.infoHash}/Show/${seeded.ep2.name}").readBytes()).isEqualTo(seeded.ep2.readBytes())
+        assertThat(File(cache, "${source.infoHash}/.nagare-pieces").isFile).isTrue()
+        seeder?.stop()
+
+        // The seeder is gone: everything has to come from the kept files.
+        val second = engine(cache = cache, metadata = metadata)
+        val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
+        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        second.close(stream)
+    }
 }

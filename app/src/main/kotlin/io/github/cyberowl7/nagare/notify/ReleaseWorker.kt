@@ -51,7 +51,13 @@ class ReleaseWorker @AssistedInject constructor(
         return try {
             val alerts = releases.check()
             val formats = AppFormats.from(s, applicationContext)
-            alerts.forEach { ReleaseNotifier.post(applicationContext, it, s, formats) }
+            // Streams are also looked up for background downloads; "ready" is announced only when asked for.
+            alerts.filter { it !is ReleaseAlert.Streamable || s.alerts.whenStreamable }.forEach { ReleaseNotifier.post(applicationContext, it, s, formats) }
+            if (s.alerts.autoDownload) {
+                alerts.filterIsInstance<ReleaseAlert.Streamable>().forEach {
+                    DownloadWorker.enqueue(applicationContext, it, it.anime.title.preferred(s.titleLanguage), s.alerts)
+                }
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e

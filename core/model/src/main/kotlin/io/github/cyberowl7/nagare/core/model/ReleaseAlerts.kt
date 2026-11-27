@@ -20,8 +20,15 @@ data class ReleaseAlertSettings(
     val checkIntervalMinutes: Int = 30,
     /** How long after an episode airs to keep looking for a good stream. */
     val lookForStreamsHours: Int = 72,
+    /** Download a new episode in the background (on Wi-Fi) once a stream meets the thresholds. */
+    val autoDownload: Boolean = false,
+    /** Background downloads only while the phone charges. */
+    val downloadWhileChargingOnly: Boolean = false,
 ) {
-    val enabled: Boolean get() = onAir || remindBeforeMinutes > 0 || whenStreamable
+    val enabled: Boolean get() = onAir || remindBeforeMinutes > 0 || whenStreamable || autoDownload
+
+    /** Whether new episodes' streams are looked up: to announce them, or to download them. */
+    val checksStreams: Boolean get() = whenStreamable || autoDownload
 }
 
 /** The latest episode seen as aired for one show, and when it was first seen (0 = before the watcher knew the show). */
@@ -109,7 +116,7 @@ object ReleaseAlerts {
             }
 
             // Look for streams of a recent, unwatched episode until one is good enough.
-            if (settings.whenStreamable && snapshot != null && snapshot.seenAtSec > 0 &&
+            if (settings.checksStreams && snapshot != null && snapshot.seenAtSec > 0 &&
                 nowSec - snapshot.seenAtSec <= settings.lookForStreamsHours * 3600L &&
                 entry.progress < snapshot.episode && "ready:${anime.id}:${snapshot.episode}" !in posted
             ) {
