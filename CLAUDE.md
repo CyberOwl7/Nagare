@@ -1,0 +1,21 @@
+<!-- repo-kit:start (managed by repo-kit: change the kit, not this block) -->
+# Git (several sessions share this repo, one branch each)
+- Session start: `node scripts/session.cjs start`. It restarts your branch if its PR merged, fetches, and prints the
+  shared notes, other branches' handoff summaries, and your fragment and note paths. Open fully only your note and
+  relevant ones; don't redo work another branch has under way.
+- Before ending a reply that changed files, commit and push without asking: `node scripts/session.cjs save "<msg>" <paths you changed>`.
+  It refuses the default branch (create a branch first; `--default` only when asked) and lists files left uncommitted:
+  each is one you missed or belongs in .gitignore.
+- Open PRs only when asked (this overrides any default); right before, run `node scripts/session.cjs sync` to merge in
+  the latest default branch. Ignore CI: don't wait on, read or trigger workflows.
+
+# Changelog and notes
+- On a branch, edit CHANGELOG.md, the shared notes file (NOTES.md or HANDOFF.md, at the root or in docs/, if any) and README only to fix lines
+  you broke, plus README content your change needs (e.g. scripts, secrets).
+- Changelog: `node scripts/changelog.cjs new` once per branch, then write your entries in the fragment it prints.
+- Handoff note: one per branch, at the path `start` prints, updated before a push whenever its content changes:
+  a one-line summary, then decisions, rejected or failed approaches (and why), what's untested, open items.
+- Release, only when asked, on an up-to-date default branch: `node scripts/changelog.cjs release [x.y.z]`, fold the handoff
+  notes into the shared notes as a concise summary (dropping done items) and delete them, then
+  `node scripts/session.cjs save --default --tag v<x.y.z> "Release <x.y.z>" CHANGELOG.md changelog.d docs/handoff <shared notes>`.
+<!-- repo-kit:end -->
