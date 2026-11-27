@@ -11,10 +11,11 @@ interface RangeSource : Closeable {
 
     /**
      * Reads up to [length] bytes at [position] into [buffer], blocking until at least one byte is available.
-     * Returns the number of bytes read, or -1 at the end. Throws [IOException] when closed or on timeout.
+     * Returns the number of bytes read, or -1 at the end. Throws [IOException] when closed, on timeout, or once
+     * [cancelled] (asked while waiting) says the reader went away.
      */
     @Throws(IOException::class)
-    fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int
+    fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean = { false }): Int
 
     companion object {
         fun mimeTypeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {

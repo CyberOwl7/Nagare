@@ -29,7 +29,7 @@ class ActivityRepository @Inject constructor(
             val library = rows.map { it.entry.toModel() to it.anime?.toModel() }
             val known = rows.map { it.entry.anilistId }.toSet()
             val historyOnly = history.map { it.anilistId }.filter { it !in known }.distinct()
-            val anime = animeDao.getAll(historyOnly).associate { it.id to it.toModel() }
+            val anime = historyOnly.chunked(500).flatMap { animeDao.getAll(it) }.associate { it.id to it.toModel() }
             ActivityBuilder.build(library, history.map { it.toModel() }, anime, System.currentTimeMillis(), ZoneId.systemDefault())
         }
 

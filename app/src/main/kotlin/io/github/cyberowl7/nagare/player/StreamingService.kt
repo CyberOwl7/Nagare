@@ -38,8 +38,12 @@ class StreamingService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
+        // Every start, a stop included: Android kills an app whose startForegroundService() isn't followed by this.
         startInForeground(title)
+        synchronized(lock) { pendingStarts = (pendingStarts - 1).coerceAtLeast(0) }
         when (intent?.action) {
+            // Only if no newer start is queued behind this stop (a stream opened again at once).
+            ACTION_STOP_SELF -> stopSelf(startId)
             ACTION_STOP -> {
                 val app = applicationContext
                 appScope.launch {
@@ -55,6 +59,7 @@ class StreamingService : LifecycleService() {
         }
         return START_NOT_STICKY
     }
+
 
     private suspend fun openExternally(app: Context, request: PlaybackRequest) {
         try {
@@ -99,13 +104,32 @@ class StreamingService : LifecycleService() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_KEEP_ALIVE = "keep_alive"
         private const val ACTION_STOP = "stop"
+        private const val ACTION_STOP_SELF = "stop_self"
         private const val ACTION_EXTERNAL = "external"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_REQUEST = "request"
 
+        private val lock = Any()
+
+        /**
+         * startForegroundService() calls whose onStartCommand hasn't run yet. Stopping the service while one is
+         * pending crashes the app ("did not then call startForeground"), even when it's in the foreground already.
+         */
+        private var pendingStarts = 0
+
+        private fun requestStart(context: Context, intent: Intent) = synchronized(lock) {
+            pendingStarts++
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: RuntimeException) {
+                pendingStarts--
+                throw e
+            }
+        }
+
         fun keepAlive(context: Context, title: String) {
             val intent = Intent(context, StreamingService::class.java).setAction(ACTION_KEEP_ALIVE).putExtra(EXTRA_TITLE, title)
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            runCatching { requestStart(context, intent) }
         }
 
         fun startExternal(context: Context, request: PlaybackRequest) {
@@ -113,11 +137,17 @@ class StreamingService : LifecycleService() {
                 .setAction(ACTION_EXTERNAL)
                 .putExtra(EXTRA_TITLE, request.title)
                 .putExtra(EXTRA_REQUEST, request.encode())
-            ContextCompat.startForegroundService(context, intent)
+            requestStart(context, intent)
         }
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, StreamingService::class.java))
+        fun stop(context: Context) = synchronized(lock) {
+            if (pendingStarts > 0) {
+                // A start hasn't reached the service yet: queued behind it, the stop runs once it has.
+                runCatching { requestStart(context, Intent(context, StreamingService::class.java).setAction(ACTION_STOP_SELF)) }
+            } else {
+                context.stopService(Intent(context, StreamingService::class.java))
+            }
+            Unit
         }
     }
 }

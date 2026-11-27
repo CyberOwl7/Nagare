@@ -127,6 +127,9 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         }
     }
 
+    /** The AniList user the stored login belongs to, even when its token was rejected. */
+    suspend fun storedUserId(): Int? = store.data.first()[K.userId]
+
     suspend fun markNeedsReauth() = store.edit { it[K.reauth] = "1" }
 
     /** Remembers that a login was started from the app, so a redirect that arrives later can be trusted. */

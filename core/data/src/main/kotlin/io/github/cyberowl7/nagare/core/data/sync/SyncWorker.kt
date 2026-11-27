@@ -29,11 +29,12 @@ class SyncWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val sync: SyncRepository,
     private val settings: SettingsRepository,
+    private val scheduler: SyncScheduler,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         if (!settings.current().syncEnabled) return Result.success()
         return try {
-            sync.sync()
+            scheduler.whileSyncing { sync.sync() }
             Result.success()
         } catch (e: AniListAuthException) {
             Result.failure() // needs a new login; the UI shows it
@@ -48,15 +49,49 @@ class SyncWorker @AssistedInject constructor(
 /** Schedules AniList syncs: right after changes (when online) and every few hours to pull remote edits. */
 class SyncScheduler(private val workManager: () -> WorkManager) : SyncRequester {
     private val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    private val lock = Any()
+    private var syncing = false
+    private var requestedWhileSyncing = false
+
+    /** Enqueues the one-time sync; replaced in tests. */
+    internal var enqueue: (ExistingWorkPolicy) -> Unit = ::enqueueOneTime
 
     override fun requestSync() {
+        synchronized(lock) {
+            // Replacing a sync that's running would cancel it halfway and download the whole list again: one more
+            // sync once it's done covers what changed meanwhile.
+            if (syncing) {
+                requestedWhileSyncing = true
+                return
+            }
+        }
+        // Not running yet: replacing restarts the short delay, so a burst of edits becomes one sync.
+        enqueue(ExistingWorkPolicy.REPLACE)
+    }
+
+    /** Runs a sync; requests made meanwhile queue one more sync, after it. */
+    internal suspend fun <T> whileSyncing(block: suspend () -> T): T {
+        synchronized(lock) { syncing = true }
+        try {
+            return block()
+        } finally {
+            val again = synchronized(lock) {
+                syncing = false
+                requestedWhileSyncing.also { requestedWhileSyncing = false }
+            }
+            // Appended: this worker is still running, and replacing it now would cancel it.
+            if (again) enqueue(ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+    }
+
+    private fun enqueueOneTime(policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             // Coalesce bursts of edits (e.g. marking several episodes) into one sync.
             .setInitialDelay(3, TimeUnit.SECONDS)
             .build()
-        workManager().enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.REPLACE, request)
+        workManager().enqueueUniqueWork(ONE_TIME, policy, request)
     }
 
     fun schedulePeriodic() {

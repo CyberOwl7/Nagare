@@ -11,6 +11,11 @@ import io.github.cyberowl7.nagare.core.model.AiredSnapshot
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,15 +62,24 @@ class ReleaseRepository @Inject constructor(
 
         val alerts = plan.alerts.toMutableList()
         if (plan.streamChecks.isNotEmpty() && addons.enabledAddons().isNotEmpty()) {
-            for (check in plan.streamChecks) {
-                val found = try {
-                    withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    null
-                }
-                val good = found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
-                if (good != null) alerts += ReleaseAlert.Streamable(check.anime, check.episode, good)
+            // A few at a time: one by one, a slow addon (up to its timeout per check) could push a run past
+            // WorkManager's limit, and then nothing is recorded and the next run repeats it all.
+            val permits = Semaphore(PARALLEL_STREAM_CHECKS)
+            alerts += coroutineScope {
+                plan.streamChecks.map { check ->
+                    async {
+                        permits.withPermit {
+                            val found = try {
+                                withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                null
+                            }
+                            found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
+                                ?.let { ReleaseAlert.Streamable(check.anime, check.episode, it) }
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
         }
 
@@ -81,6 +95,7 @@ class ReleaseRepository @Inject constructor(
 
     internal companion object {
         const val STREAM_CHECK_TIMEOUT_MS = 45_000L
+        const val PARALLEL_STREAM_CHECKS = 4
 
         fun encodeSnapshots(map: Map<Int, AiredSnapshot>): String =
             map.entries.joinToString(";") { (id, s) -> "$id:${s.episode}:${s.seenAtSec}" }

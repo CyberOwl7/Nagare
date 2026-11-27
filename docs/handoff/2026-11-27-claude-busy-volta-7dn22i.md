@@ -71,3 +71,17 @@ background downloads of new episodes, and torrent/caching speed-ups.
 - A downloads screen (list, cancel, delete) — today there's only the notification's Cancel and the setting.
 - While a background download runs, a stream of another torrent pauses it (from the moment its `open()` starts,
   woken by `streamChanges`, not polled); there's no bandwidth split.
+
+## Review pass (PR #21)
+
+- `PieceReader`: the first read is not a seek (keeps `stream()`'s start-up deadlines); a forward step re-requests
+  only `piece..piece+2` plus pieces that entered the window. `bufferedAheadBytes` scans at most 192 MB.
+- `finishLogin` logs out first when the AniList user id changes; `SyncRepository.pull` merges in one Room
+  transaction (`SyncRepository` now takes `NagareDatabase`).
+- Also fixed after review, untested on a device: `StreamingService.stop` counts starts not yet delivered and,
+  while one is pending, stops through a queued `stop_self` intent instead of `stopService` (crash otherwise);
+  `PieceAccess.deprioritize` lowers the old window after a jump; reads poll `clientGone` (1 ms socket read) at
+  most every 400 ms while waiting. `SyncScheduler` no longer replaces a running sync: requests meanwhile append
+  one more. Download notifications: negative ids, "done" ones by tag. Coil reads the cache size in its lazy
+  disk-cache initializer (off the main thread).
+- Tests ran via an uncommitted init script pointing at Google's Maven Central mirror (Central returned 429).

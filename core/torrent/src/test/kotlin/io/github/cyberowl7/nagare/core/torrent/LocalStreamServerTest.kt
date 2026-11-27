@@ -17,7 +17,7 @@ class LocalStreamServerTest {
         override val length = data.size.toLong()
         override val mimeType = "video/x-matroska"
         override val fileName = "Show - 01.mkv"
-        override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
             // Return short reads to exercise the server's loop.
             val n = minOf(length, 1000, data.size - position.toInt())
             System.arraycopy(data, position.toInt(), buffer, offset, n)
@@ -33,6 +33,30 @@ class LocalStreamServerTest {
             requestMethod = method
             range?.let { setRequestProperty("Range", it) }
         }
+
+    @Test
+    fun `a client that hangs up frees a read waiting for data`() {
+        val gave = java.util.concurrent.CountDownLatch(1)
+        val waiting = object : RangeSource {
+            override val length = 1000L
+            override val mimeType = "video/x-matroska"
+            override val fileName = "slow.mkv"
+            override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
+                // Data that never comes, like a piece no peer has.
+                while (!cancelled()) Thread.sleep(50)
+                gave.countDown()
+                throw java.io.IOException("Reader went away")
+            }
+            override fun close() = Unit
+        }
+        val url = URL(server.register(waiting))
+        java.net.Socket(url.host, url.port).use { s ->
+            s.getOutputStream().write("GET ${url.path} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
+            s.getOutputStream().flush()
+            s.getInputStream().read() // the response head arrives before the body blocks
+        }
+        assertThat(gave.await(3, java.util.concurrent.TimeUnit.SECONDS)).isTrue()
+    }
 
     @Test
     fun `serves whole file`() {

@@ -16,6 +16,9 @@ interface PieceAccess {
      * so stale deadlines can be dropped. Deadlines are counted from [urgentFrom], the piece being read now.
      */
     fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int = pieces.first)
+
+    /** Drops [pieces], requested earlier and left behind by a seek, back to normal priority. */
+    fun deprioritize(pieces: List<Int>)
 }
 
 /**
@@ -50,6 +53,10 @@ class PieceReader(
     @Volatile
     private var requestedUpTo = -1
 
+    /** First piece of the window requested since the last jump; up to [requestedUpTo], they're at top priority. */
+    @Volatile
+    private var windowStart = -1
+
     private var raf: RandomAccessFile? = null
 
     /** The piece most recently read; the engine reports buffer health ahead of it. */
@@ -63,12 +70,12 @@ class PieceReader(
     /** Called by the engine whenever a piece finishes downloading. */
     fun onPieceFinished() = lock.withLock { pieceArrived.signalAll() }
 
-    override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+    override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
         if (closed) throw IOException("Stream closed")
         if (position >= this.length) return -1
         val piece = pieceAt(position)
         requestAround(piece)
-        awaitPiece(piece)
+        awaitPiece(piece, cancelled)
         // Read at most to the end of this piece so we never return bytes that aren't verified yet.
         val pieceEnd = (piece + 1).toLong() * pieceLength - fileOffset
         val n = minOf(length.toLong(), this.length - position, pieceEnd - position).toInt()
@@ -86,18 +93,39 @@ class PieceReader(
         val seek = previous == -1 || piece < previous || piece > previous + 1
         val windowPieces = maxOf(4L, readAhead() / pieceLength).toInt()
         val end = minOf(lastPieceOfFile, piece + windowPieces)
-        // Moving forward one piece only needs the pieces that entered the window (and refreshed deadlines for the
-        // next few), not the whole window again: a 192 MB window is hundreds of pieces.
-        val from = if (seek || requestedUpTo < piece) piece else minOf(piece + 3, requestedUpTo + 1)
-        if (from <= end) access.prioritize(from..end, seek, urgentFrom = piece)
-        requestedUpTo = if (seek) end else maxOf(end, requestedUpTo)
+        if (seek || requestedUpTo < piece) {
+            // The old window's missing pieces would otherwise keep competing with the new one for bandwidth.
+            if (windowStart >= 0) {
+                val stale = (windowStart..requestedUpTo).filter { it < piece || it > end }
+                if (stale.isNotEmpty()) access.deprioritize(stale)
+            }
+            // The first read is not a jump: dropping deadlines there would undo the ones the engine gave the
+            // start-up pieces (the index at the end of the file).
+            access.prioritize(piece..end, seek && previous != -1, urgentFrom = piece)
+            windowStart = piece
+            requestedUpTo = end
+            return
+        }
+        // Moving forward one piece: tighten the next few deadlines and request only the pieces that entered the
+        // window, not the whole window again (a 192 MB window is hundreds of pieces).
+        access.prioritize(piece..minOf(piece + 2, end), false, urgentFrom = piece)
+        if (requestedUpTo < end) access.prioritize(requestedUpTo + 1..end, false, urgentFrom = piece)
+        requestedUpTo = maxOf(end, requestedUpTo)
     }
 
-    private fun awaitPiece(piece: Int) {
+    private fun awaitPiece(piece: Int, cancelled: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
+        var checkedAt = 0L
         lock.withLock {
             while (!access.havePiece(piece)) {
                 if (closed) throw IOException("Stream closed")
+                // A reader that went away (the player seeked) mustn't wait out the timeout; asked twice a second at
+                // most, as pieces can finish hundreds of times a second.
+                val now = System.nanoTime()
+                if (now - checkedAt >= CANCEL_CHECK_NS) {
+                    checkedAt = now
+                    if (cancelled()) throw IOException("Reader went away")
+                }
                 val left = deadline - System.nanoTime()
                 if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
                 // Poll as a safety net in case a piece-finished notification is missed.
@@ -108,6 +136,8 @@ class PieceReader(
 
     @Synchronized
     private fun openFile(): RandomAccessFile {
+        // close() may have run since read() checked; a file opened now would never be closed.
+        if (closed) throw IOException("Stream closed")
         raf?.let { return it }
         if (!file.exists()) throw IOException("File not created yet")
         return RandomAccessFile(file, "r").also { raf = it }
@@ -116,9 +146,16 @@ class PieceReader(
     /** Bytes available contiguously from the current read position (how much is buffered ahead). */
     fun bufferedAheadBytes(): Long {
         val start = lastPiece.takeIf { it >= 0 } ?: firstPiece
+        // Capped at the largest read-ahead: once the file is complete, the scan (run every second) would otherwise
+        // walk every piece of it.
+        val limit = minOf(lastPieceOfFile.toLong(), start + Swarm.MAX_READ_AHEAD_BYTES / pieceLength).toInt()
         var p = start
-        while (p <= lastPieceOfFile && access.havePiece(p)) p++
+        while (p <= limit && access.havePiece(p)) p++
         return ((p - start).toLong() * pieceLength).coerceAtMost(length)
+    }
+
+    private companion object {
+        val CANCEL_CHECK_NS = TimeUnit.MILLISECONDS.toNanos(400)
     }
 
     override fun close() {
