@@ -3,6 +3,7 @@
 # Needs: NAGARE_KEYSTORE (path), NAGARE_KEYSTORE_PASSWORD, NAGARE_KEY_ALIAS, NAGARE_KEY_PASSWORD
 # (or the same as nagare.* Gradle properties). Optional: ANILIST_CLIENT_ID. Create a keystore with make-keystore.sh.
 source "$(dirname "$0")/lib.sh"
+pull_latest "$@"
 require_java; require_sdk
 for v in NAGARE_KEYSTORE NAGARE_KEYSTORE_PASSWORD NAGARE_KEY_ALIAS NAGARE_KEY_PASSWORD; do
   [ -n "${!v:-}" ] || die "$v is not set (see the header of this script)"

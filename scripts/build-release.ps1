@@ -3,6 +3,7 @@
 # GitHub releases, so it updates them in place. Optional: ANILIST_CLIENT_ID.
 # Double-click "Build Nagare (release).cmd".
 . "$PSScriptRoot\lib.ps1"
+Update-FromGitHub $PSCommandPath $args
 Step 'Checking Java'; Require-Java
 Step 'Checking the Android SDK'; Require-Sdk
 Step 'Checking the release key'; Resolve-ReleaseSigning
