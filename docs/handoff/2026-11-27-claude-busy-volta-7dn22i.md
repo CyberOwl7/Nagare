@@ -54,6 +54,9 @@ background downloads of new episodes, and torrent/caching speed-ups.
 - `setForeground` from the background on Android 12+ may be refused; the worker then runs without it and
   WorkManager stops it after 10 minutes. The next attempt resumes from the kept pieces.
 - Real throughput gains from the swarm settings.
+- `a background download holds while another torrent opens…` wasn't run: Maven Central returned 429 and the
+  mirror init script was refused in that session. It may race if the seeder sends the whole file in the ms
+  between metadata and the first pause.
 
 ## Gotchas
 
@@ -66,4 +69,5 @@ background downloads of new episodes, and torrent/caching speed-ups.
 
 - Subtitle delay (Media3 has no offset API for text cues), panning a zoomed picture, MP4 chapters.
 - A downloads screen (list, cancel, delete) — today there's only the notification's Cancel and the setting.
-- While a background download runs, a stream of another torrent pauses it; there's no bandwidth split.
+- While a background download runs, a stream of another torrent pauses it (from the moment its `open()` starts,
+  woken by `streamChanges`, not polled); there's no bandwidth split.

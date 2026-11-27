@@ -17,6 +17,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -94,7 +96,14 @@ data class StreamStats(
 }
 
 /** How far a background [TorrentEngine.download] has got. */
-data class DownloadProgress(val doneBytes: Long, val totalBytes: Long, val downloadRate: Long, val peers: Int) {
+data class DownloadProgress(
+    val doneBytes: Long,
+    val totalBytes: Long,
+    val downloadRate: Long,
+    val peers: Int,
+    /** Held back while another torrent opens or streams. */
+    val paused: Boolean = false,
+) {
     val fraction: Float get() = if (totalBytes > 0) doneBytes.toFloat() / totalBytes else 0f
 }
 
@@ -142,6 +151,8 @@ class TorrentEngine(
     private val downloads = ConcurrentHashMap<String, Download>()
     /** Torrents [open] is opening right now; no preload may start on them (it would later remove the stream). */
     private val opening = HashSet<String>()
+    /** Bumped whenever [opening] or [active] changes, so a [download] yields to a stream (and resumes) at once. */
+    private val streamChanges = MutableStateFlow(0L)
     /**
      * Guards handing a preloaded torrent over to [open], so the preload never touches it afterwards, and the
      * hand-offs between [opening], [active] and [teardowns], so [preload] never sees a torrent in none of them.
@@ -331,7 +342,7 @@ class TorrentEngine(
         active?.let { close(it) }
         val hash = source.infoHash.lowercase()
         // Keeps new preloads off this torrent until it's the active stream (see preload()).
-        synchronized(claimLock) { opening += hash }
+        synchronized(claimLock) { opening += hash; streamChanges.update { it + 1 } }
         try {
             _stats.value = StreamStats(StreamStats.State.FETCHING_METADATA)
             // Reopening a torrent that was just closed (Retry, the next episode of a batch) takes over its handle, or
@@ -375,7 +386,7 @@ class TorrentEngine(
                 throw failOpen(e, "Torrent has no playable file")
             }
         } finally {
-            synchronized(claimLock) { opening -= hash }
+            synchronized(claimLock) { opening -= hash; streamChanges.update { it + 1 } }
         }
     }
 
@@ -429,7 +440,7 @@ class TorrentEngine(
         readers[alertKey] = reader
         val url = server.register(reader)
         val stream = TorrentStream(hash, file, url, reader, handle, alertKey)
-        synchronized(claimLock) { active = stream }
+        synchronized(claimLock) { active = stream; streamChanges.update { it + 1 } }
         currentRate = 0
         startStats(stream, openedAt)
         return stream
@@ -599,7 +610,8 @@ class TorrentEngine(
     /**
      * Downloads [source]'s file for [episode] whole, in the background, and keeps it on disk (within the cache
      * limit), so playing it later starts at once and needs no peers. Pieces are fetched rarest first, which fills a
-     * whole file fastest. While something else streams, the download pauses so the stream gets the bandwidth.
+     * whole file fastest. From the moment another torrent starts opening until its stream closes, the download
+     * pauses so the stream gets the bandwidth, and it resumes as soon as the stream is gone.
      *
      * Returns true once the file is complete, false when there was nothing to do: the torrent is streaming or
      * already downloading, or the user started watching it meanwhile ([open] takes the torrent over). Throws when
@@ -632,23 +644,24 @@ class TorrentEngine(
                 handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
                 // Paused and resumed by hand below; the queue would otherwise resume it, or hold a stream back for it.
                 handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
-                handle.resume()
             }
-            var paused = false
+            var paused: Boolean? = null
             while (!download.claimed) {
-                val streaming = active?.let { it.infoHash != hash } == true
-                if (streaming != paused) {
-                    if (streaming) handle.pause() else handle.resume()
-                    paused = streaming
+                val seen = streamChanges.value
+                val yielding = yieldsToStream(hash)
+                if (yielding != paused) {
+                    if (yielding) handle.pause() else handle.resume()
+                    paused = yielding
                 }
                 val done = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file.index) ?: 0L
                 val st = handle.status()
-                onProgress(DownloadProgress(done, file.size, if (paused) 0 else st.downloadPayloadRate().toLong(), st.numPeers()))
+                onProgress(DownloadProgress(done, file.size, if (yielding) 0 else st.downloadPayloadRate().toLong(), st.numPeers(), yielding))
                 if (done >= file.size) {
                     dir.setLastModified(System.currentTimeMillis())
                     return@withContext true
                 }
-                delay(DOWNLOAD_POLL_MS)
+                // Wakes early when a stream starts or ends, so the download never holds back a starting stream.
+                withTimeoutOrNull(DOWNLOAD_POLL_MS) { streamChanges.first { it != seen } }
             }
             false
         } finally {
@@ -656,6 +669,11 @@ class TorrentEngine(
             val owned = synchronized(claimLock) { !download.claimed && downloads.remove(hash, download) }
             if (owned) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true) }
         }
+    }
+
+    /** True while a torrent other than [hash] is opening or streaming. */
+    private fun yieldsToStream(hash: String): Boolean = synchronized(claimLock) {
+        active?.let { it.infoHash != hash } == true || opening.any { it != hash }
     }
 
     /** A torrent [download] is fetching; [open] claims it, under [claimLock]. */
@@ -736,7 +754,7 @@ class TorrentEngine(
         // In one step, so a preload never finds the torrent neither streaming nor leaving, and takes it over.
         val wasActive = synchronized(claimLock) {
             teardowns.put(stream.infoHash, teardown)?.reclaim() // superseded; the new one removes the torrent
-            (active === stream).also { if (it) active = null }
+            (active === stream).also { if (it) { active = null; streamChanges.update { v -> v + 1 } } }
         }
         if (wasActive) {
             statsJob?.cancel()
@@ -893,7 +911,7 @@ class TorrentEngine(
         const val PRELOAD_METADATA_TIMEOUT_MS = 120_000L
         const val MAX_PRELOADS = 2
         const val DOWNLOAD_METADATA_TIMEOUT_MS = 5 * 60_000L
-        const val DOWNLOAD_POLL_MS = 2_000L
+        const val DOWNLOAD_POLL_MS = 1_000L
         const val HAVE_FILE = ".nagare-pieces"
         const val MAX_SAVED_METADATA = 300
         /** libtorrent's `write_flags::allow_missing_piece_layer`. */

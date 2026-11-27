@@ -69,10 +69,13 @@ class DownloadWorker @AssistedInject constructor(
         return try {
             withContext(Dispatchers.IO) { engine.start(s.torrent) }
             var lastShown = 0L
+            var shownPaused: Boolean? = null
             val done = engine.download(source, request.episode, request.title) { p ->
                 val now = System.currentTimeMillis()
-                if (now - lastShown < 2_000) return@download
+                // Pausing for a stream (and resuming) shows at once; progress at most every 2 s.
+                if (p.paused == shownPaused && now - lastShown < 2_000) return@download
                 lastShown = now
+                shownPaused = p.paused
                 setProgressAsync(workDataOf(KEY_PROGRESS to p.fraction))
                 notify(id, progressNotification(request, p))
             }
@@ -101,7 +104,11 @@ class DownloadWorker @AssistedInject constructor(
     private fun progressNotification(request: PlaybackRequest, p: DownloadProgress?): Notification {
         ensureChannel(applicationContext)
         val text = p?.let {
-            "${formatBytes(it.doneBytes)} of ${formatBytes(it.totalBytes)}" + if (it.downloadRate > 0) " · ${formatRate(it.downloadRate)}" else " · waiting"
+            "${formatBytes(it.doneBytes)} of ${formatBytes(it.totalBytes)}" + when {
+                it.paused -> " · paused while you watch"
+                it.downloadRate > 0 -> " · ${formatRate(it.downloadRate)}"
+                else -> " · waiting"
+            }
         } ?: "Starting…"
         return NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)

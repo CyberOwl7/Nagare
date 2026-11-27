@@ -3,8 +3,11 @@ package io.github.cyberowl7.nagare.core.torrent
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -249,5 +252,29 @@ class TorrentEngineIntegrationTest {
         val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
         assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
         second.close(stream)
+    }
+
+    @Test
+    fun `a background download holds while another torrent opens and goes on once it's gone`() = runBlocking {
+        val seeded = seedBatch()
+        val torrents = engine(seeded)
+        torrents.start()
+        // Nobody has this torrent: its open waits for metadata until cancelled.
+        val other = launch(Dispatchers.IO) {
+            runCatching { torrents.open(StreamSource.Torrent("ab".repeat(20)), episode = null, displayName = null, metadataTimeoutMs = 60_000) }
+        }
+        withTimeout(10_000) { torrents.stats.first { it?.state == StreamStats.State.FETCHING_METADATA } }
+
+        val reports = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+        val download = async { torrents.download(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000) { reports += it } }
+        withTimeout(30_000) { while (reports.none { it.paused }) kotlinx.coroutines.delay(20) }
+        kotlinx.coroutines.delay(1_500)
+        assertThat(download.isCompleted).isFalse()
+        assertThat(reports.last().downloadRate).isEqualTo(0)
+
+        other.cancel()
+        assertThat(withTimeout(30_000) { download.await() }).isTrue()
+        assertThat(reports.last().paused).isFalse()
+        assertThat(reports.last().doneBytes).isEqualTo(seeded.ep2.length())
     }
 }
