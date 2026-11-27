@@ -3,6 +3,7 @@
 //   start                                               restart the branch if its PR merged, fetch, print notes
 //   save [--default] [--tag <tag>] "<message>" [paths]  stage paths, commit, push, list files left uncommitted
 //   sync                                                merge in the latest default branch (run before opening a PR)
+//   ship [--no-merge] "<title>" ["<description>"]        sync, push, open the PR, merge it, return to the default branch
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +11,7 @@ const { spawnSync } = require('child_process');
 
 const NOTES_FILES = ['NOTES.md', 'HANDOFF.md', 'docs/NOTES.md', 'docs/HANDOFF.md'];
 const HANDOFF = 'docs/handoff';
+const NOTES_LINES = 40; // `start` prints this much of the shared notes; the rest is read only when needed
 
 function git(...args) {
   const r = spawnSync('git', args, { encoding: 'utf8' });
@@ -107,7 +109,11 @@ function start() {
     out.push(`note: ${HANDOFF}/${mine || `${today()}-${own}.md (create)`}`);
   }
   const notes = NOTES_FILES.find((f) => fs.existsSync(f));
-  if (notes) out.push('', `=== ${notes} ===`, fs.readFileSync(notes, 'utf8').trim());
+  if (notes) {
+    const lines = fs.readFileSync(notes, 'utf8').trim().split(/\r?\n/);
+    out.push('', `=== ${notes} ===`, ...lines.slice(0, NOTES_LINES));
+    if (lines.length > NOTES_LINES) out.push(`(${lines.length - NOTES_LINES} more lines in ${notes}: read them only if the task needs them)`);
+  }
   out.push('', '=== handoff notes on other branches ===', ...summaries(def, own));
   console.log(out.join('\n'));
 }
@@ -155,8 +161,54 @@ function sync() {
   }
 }
 
+function gh(...args) {
+  const r = spawnSync('gh', args, { encoding: 'utf8' });
+  return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || (r.error && r.error.message) || '').trim() };
+}
+
+// GitHub's REST API (cloud sessions block GraphQL, which `gh pr` uses). {owner}/{repo} come from the origin remote.
+function ship(argv) {
+  const noMerge = argv.includes('--no-merge');
+  const [title, ...desc] = argv.filter((a) => a !== '--no-merge');
+  if (!title) die('usage: node scripts/session.cjs ship [--no-merge] "<title>" ["<description>"]');
+  const def = defaultBranch();
+  const b = branch() || die('detached HEAD: check out a branch first');
+  if (b === def) die(`On ${def}: nothing to ship.`);
+  if (git('status', '--porcelain', '--untracked-files=no').out) die('Uncommitted changes: save them first.');
+  sync();
+  push('-u', 'origin', 'HEAD');
+  git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
+  const note = fs.existsSync(HANDOFF) && fs.readdirSync(HANDOFF).find((f) => noteSlug(f) === slug(b));
+  const body = [desc.join(' '), note ? `Handoff note: \`${HANDOFF}/${note}\`` : ''].filter(Boolean).join('\n\n') || title;
+  let pr = gh('api', `repos/{owner}/{repo}/pulls?state=open&head={owner}:${b}`, '--jq', '.[0] // empty | "\\(.number) \\(.html_url)"').out;
+  if (!pr) {
+    const c = gh('api', 'repos/{owner}/{repo}/pulls', '-f', `title=${title}`, '-f', `head=${b}`, '-f', `base=${def}`, '-f', `body=${body}`,
+      '--jq', '"\\(.number) \\(.html_url)"');
+    if (!c.ok) die(`Pushed ${b}, but could not open the PR: ${c.err.split('\n')[0]}`);
+    pr = c.out;
+  }
+  const [n, url] = pr.split(' ');
+  if (noMerge) { console.log(`PR ${url} is open.`); return; }
+  let why = '';
+  for (const method of ['squash', 'merge', 'rebase']) { // the first one the repo allows
+    const m = gh('api', '-X', 'PUT', `repos/{owner}/{repo}/pulls/${n}/merge`, '-f', `merge_method=${method}`, '--jq', '.sha');
+    if (m.ok) {
+      must('fetch', '-q', 'origin', `+refs/heads/${def}:refs/remotes/origin/${def}`);
+      must('checkout', '-q', '-B', def, `origin/${def}`);
+      git('branch', '-D', b);
+      git('config', '--remove-section', `branch.${b}`);
+      console.log(`Merged ${url}; now on ${def} @ ${must('rev-parse', '--short', 'HEAD')}.`);
+      return;
+    }
+    why = m.err.split('\n')[0];
+    if (!/not allowed|405/i.test(m.err)) break;
+  }
+  die(`PR ${url} is open but not merged: ${why}`);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === 'start') start();
 else if (cmd === 'save') save(rest);
 else if (cmd === 'sync') sync();
-else die('usage: node scripts/session.cjs start | save [--default] [--tag <tag>] "<message>" [paths...] | sync');
+else if (cmd === 'ship') ship(rest);
+else die('usage: node scripts/session.cjs start | save [--default] [--tag <tag>] "<message>" [paths...] | sync | ship [--no-merge] "<title>" ["<description>"]');
