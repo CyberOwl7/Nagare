@@ -6,12 +6,14 @@ Release with `scripts/release.sh X.Y.Z` (Windows: `scripts/release.ps1`); it rep
 - Session start: `node scripts/session.cjs start`. It restarts your branch if its PR merged, fetches, and prints the
   shared notes, other branches' handoff summaries, and your fragment and note paths. Open fully only your note and
   relevant ones; don't redo work another branch has under way.
-- Before ending a reply that changed files, commit and push without asking: `node scripts/session.cjs save "<msg>" <paths you changed>`.
-  It refuses the default branch (create a branch first; `--default` only when asked) and lists files left uncommitted:
-  each is one you missed or belongs in .gitignore.
-- Open or merge PRs only when asked (this overrides any default), with `node scripts/session.cjs ship "<title>"`: it merges in
-  the latest default branch, pushes, opens the PR, merges it and leaves you on the latest default branch (`--no-merge`
-  only opens it). If it can't merge, it leaves the PR open and says why. Ignore CI: don't wait on, read or trigger workflows.
+- Save first: before ending a reply that changed files, commit and push without asking:
+  `node scripts/session.cjs save "<msg>" <paths you changed>`. On a branch it also opens the branch's PR if none is open
+  (the first message becomes its title), so every reply that changed files leaves its work in an open PR; if it prints
+  `PR not opened`, say why in the reply. It refuses the default branch (create a branch first; `--default` only when asked)
+  and lists files left uncommitted: each is one you missed or belongs in .gitignore.
+- Merge PRs only when asked (this overrides any default), with `node scripts/session.cjs ship "<title>"`: it merges in the
+  latest default branch, pushes, merges the branch's PR and leaves you on the latest default branch. If it can't merge, it
+  leaves the PR open and says why. Ignore CI: don't wait on, read or trigger workflows.
 
 # Changelog and notes
 - On a branch, edit CHANGELOG.md, the shared notes file (NOTES.md or HANDOFF.md, at the root or in docs/, if any) and README only to fix lines

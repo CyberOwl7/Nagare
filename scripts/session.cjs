@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Session helper for repos where several sessions work in parallel, one branch each. Node, no dependencies.
 //   start                                               restart the branch if its PR merged, fetch, print notes
-//   save [--default] [--tag <tag>] "<message>" [paths]  stage paths, commit, push, list files left uncommitted
-//   sync                                                merge in the latest default branch (run before opening a PR)
+//   save [--default] [--tag <tag>] "<message>" [paths]  stage paths, commit, push, open the branch's PR if none, list files left uncommitted
+//   sync                                                merge in the latest default branch (ship runs it)
 //   ship [--no-merge] "<title>" ["<description>"]        sync, push, open the PR, merge it, return to the default branch
 'use strict';
 const fs = require('fs');
@@ -142,6 +142,11 @@ function save(argv) {
   git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
   if (tag) { must('tag', tag); push('origin', `refs/tags/${tag}`); }
   console.log(`${b} @ ${must('rev-parse', '--short', 'HEAD')}: pushed${tag ? `, tag ${tag}` : ''}`);
+  // Every saved branch has a PR: the first save opens it (its message becomes the title), later ones reuse it.
+  if (b !== def) {
+    const pr = openPr(b, def, msg, []);
+    console.log(pr.url ? `PR ${pr.url} ${pr.created ? 'opened' : 'is open'}.` : `PR not opened: ${pr.err}`);
+  }
   const left = git('status', '-s').out;
   if (left) console.log(`Not committed (stage what you missed; add the rest to .gitignore):\n${left}`);
 }
@@ -167,6 +172,22 @@ function gh(...args) {
 }
 
 // GitHub's REST API (cloud sessions block GraphQL, which `gh pr` uses). {owner}/{repo} come from the origin remote.
+// The branch's open PR, or a new one: { n, url, created } or { err }.
+function openPr(b, def, title, desc) {
+  // gh fills {owner} only in the path, not in a `head=` query, so filter by branch here: an unrelated open PR must never match.
+  const list = gh('api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq', '.[] | "\\(.number) \\(.head.ref) \\(.html_url)"');
+  if (!list.ok) return { err: list.err.split('\n')[0] || 'gh failed' };
+  const open = list.out.split('\n').map((l) => l.split(' ')).find(([, ref]) => ref === b);
+  if (open) return { n: open[0], url: open[2], created: false };
+  const note = fs.existsSync(HANDOFF) && fs.readdirSync(HANDOFF).find((f) => noteSlug(f) === slug(b));
+  const body = [desc.join(' '), note ? `Handoff note: \`${HANDOFF}/${note}\`` : ''].filter(Boolean).join('\n\n') || title;
+  const c = gh('api', 'repos/{owner}/{repo}/pulls', '-f', `title=${title}`, '-f', `head=${b}`, '-f', `base=${def}`, '-f', `body=${body}`,
+    '--jq', '"\\(.number) \\(.html_url)"');
+  if (!c.ok) return { err: c.err.split('\n')[0] || 'gh failed' };
+  const [n, url] = c.out.split(' ');
+  return { n, url, created: true };
+}
+
 function ship(argv) {
   const noMerge = argv.includes('--no-merge');
   const [title, ...desc] = argv.filter((a) => a !== '--no-merge');
@@ -178,18 +199,9 @@ function ship(argv) {
   sync();
   push('-u', 'origin', 'HEAD');
   git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
-  const note = fs.existsSync(HANDOFF) && fs.readdirSync(HANDOFF).find((f) => noteSlug(f) === slug(b));
-  const body = [desc.join(' '), note ? `Handoff note: \`${HANDOFF}/${note}\`` : ''].filter(Boolean).join('\n\n') || title;
-  // gh fills {owner} only in the path, not in a `head=` query, so filter by branch here: an unrelated open PR must never match.
-  let pr = gh('api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq', '.[] | "\\(.number) \\(.head.ref) \\(.html_url)"').out
-    .split('\n').map((l) => l.split(' ')).filter(([, ref]) => ref === b).map(([num, , url]) => `${num} ${url}`)[0];
-  if (!pr) {
-    const c = gh('api', 'repos/{owner}/{repo}/pulls', '-f', `title=${title}`, '-f', `head=${b}`, '-f', `base=${def}`, '-f', `body=${body}`,
-      '--jq', '"\\(.number) \\(.html_url)"');
-    if (!c.ok) die(`Pushed ${b}, but could not open the PR: ${c.err.split('\n')[0]}`);
-    pr = c.out;
-  }
-  const [n, url] = pr.split(' ');
+  const pr = openPr(b, def, title, desc);
+  if (!pr.url) die(`Pushed ${b}, but could not open the PR: ${pr.err}`);
+  const { n, url } = pr;
   if (noMerge) { console.log(`PR ${url} is open.`); return; }
   let why = '';
   for (const method of ['squash', 'merge', 'rebase']) { // the first one the repo allows
