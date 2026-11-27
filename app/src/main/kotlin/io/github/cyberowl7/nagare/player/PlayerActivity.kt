@@ -686,7 +686,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             val busy = state.resolving || state.error != null
             AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
-                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding().padding(horizontal = 4.dp)) {
+                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding()) {
                         TopBar(
                             title = state.title,
                             subtitle = state.current?.let { PlayerViewModel.describe(it) },
@@ -697,7 +697,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     }
                     if (!busy) {
                         CenterControls(c, this@PlayerActivity, Modifier.align(Alignment.Center).safeDrawingPadding())
-                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().safeDrawingPadding().padding(bottom = 4.dp)) {
+                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().safeDrawingPadding()) {
                             BottomBar(
                                 chrome = c,
                                 chapters = state.chapters,
@@ -725,26 +725,26 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 c.buffering -> Status(if (state.isTorrent) stats.describe(resolving = false) else null, spinner = !c.controlsVisible)
             }
             if (state.slow && state.error == null) {
-                SlowBanner(state, stats, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 56.dp))
+                SlowBanner(state, stats, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp))
             }
 
             val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-            val lift = if (c.controlsVisible) 104.dp else 28.dp
-            SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift))
+            val lift = if (c.controlsVisible) 116.dp else 32.dp
+            SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift))
             val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
             if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
                 FilledTonalButton(
                     onClick = vm::playNext,
                     enabled = !state.loadingNext,
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = lift),
+                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift),
                 ) {
                     Icon(Icons.Filled.SkipNext, null)
                     Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
                 }
             }
-            ChapterPopup(c.chapterPopup, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 60.dp else 16.dp))
+            ChapterPopup(c.chapterPopup, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp))
             GestureIndicator(c.gesture, Modifier.align(Alignment.Center))
-            MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 16.dp, end = 16.dp, bottom = lift))
+            MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = lift))
 
             Panels(state)
         }
