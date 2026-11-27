@@ -242,6 +242,47 @@ function Require-Sdk {
 
 # --- Building --------------------------------------------------------------------------------------------------
 
+# Build scripts call this first, so they always build the latest pull: gets the checked-out branch's newest commits
+# from GitHub (fast-forward only) and, if that changed anything, runs $Script again with $ScriptArgs so its new version
+# is used (the .cmd files call this without $Script and re-run themselves). Skips quietly without git, outside a git
+# checkout or on a detached HEAD. If the pull fails (offline, local commits, uncommitted changes in the way), it warns
+# and builds the local copy; it never stashes, resets or discards anything.
+function Update-FromGitHub([string]$Script, [object[]]$ScriptArgs = @()) {
+    # NAGARE_PULLED is set by the .cmd launchers and for the restarted run below. Scripts called from this one in the
+    # same process see $NagarePulled instead, which ends with the script (an env var would stay set in the console).
+    if ($env:NAGARE_PULLED -or (Get-Variable NagarePulled -ValueOnly -ErrorAction SilentlyContinue)) { return }
+    $script:NagarePulled = $true
+    if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Test-Path (Join-Path $Root '.git'))) { return }
+    $ErrorActionPreference = 'Continue'
+    $branch = "$(git symbolic-ref --short -q HEAD 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $branch) { return }
+    $before = "$(git rev-parse HEAD)".Trim()
+    Step "Getting the latest $branch from GitHub"
+    $out = @(git pull --ff-only origin $branch 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) {
+        $text = $out -join "`n"
+        $why = ''
+        if ($text -match 'would be overwritten|commit your changes') { $why = ' (you have uncommitted changes in files it would update)' }
+        elseif ($text -match 'fast-forward|diverg') { $why = " (this branch has local commits that aren't on GitHub)" }
+        elseif ($text -match "couldn't find remote ref") { $why = " (the branch isn't on GitHub)" }
+        elseif ($text -match 'resolve host|unable to access|Could not read from remote') { $why = " (GitHub couldn't be reached; offline?)" }
+        Note "Warning: couldn't get the latest $branch from GitHub$why."
+        Note 'Building the local copy, which may not be the latest. Git said:'
+        $out | Where-Object { $_ -notmatch '^hint:' } | Select-Object -Last 5 | ForEach-Object { Write-Host "  $_" }
+        return
+    }
+    if ("$(git rev-parse HEAD)".Trim() -eq $before) { Write-Host 'Already up to date.'; return }
+    Write-Host "Updated to $("$(git log -1 --format='%h %s')".Trim())."
+    if ($Script) {
+        Write-Host 'Restarting with the new scripts.'
+        $env:NAGARE_PULLED = '1'
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $Script @ScriptArgs
+        $code = $LASTEXITCODE
+        Remove-Item Env:NAGARE_PULLED -ErrorAction SilentlyContinue
+        exit $code
+    }
+}
+
 function Invoke-Gradle {
     $gradlew = Join-Path $Root 'gradlew.bat'
     if (-not (Test-Path $gradlew)) { Die "gradlew.bat not found in $Root" }
