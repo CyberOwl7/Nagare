@@ -166,8 +166,7 @@ class LibraryRepository @Inject constructor(
     suspend fun clearHistory() = progressDao.deleteAll()
 
     private suspend fun save(entry: LibraryEntry) {
-        val existing = libraryDao.get(entry.anilistId)
-        libraryDao.upsert(LibraryEntryEntity.from(entry, existing?.remoteId, existing?.everSynced ?: false))
+        libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
         syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, System.currentTimeMillis()))
         syncRequester.requestSync()
     }

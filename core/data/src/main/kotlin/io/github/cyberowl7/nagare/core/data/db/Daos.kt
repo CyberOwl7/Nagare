@@ -55,6 +55,16 @@ interface LibraryDao {
     @Query("UPDATE library SET remoteId = NULL, everSynced = 0")
     suspend fun forgetRemote()
 
+    /**
+     * Saves [entry]'s list fields and keeps the sync columns the row has now. One transaction: a sync's pull may be
+     * setting them at the same moment, and a read before its commit would write them back as they were.
+     */
+    @Transaction
+    suspend fun saveKeepingSync(entry: LibraryEntryEntity) {
+        val existing = get(entry.anilistId)
+        upsert(entry.copy(remoteId = existing?.remoteId, everSynced = existing?.everSynced ?: false))
+    }
+
     @Transaction
     @Query("SELECT * FROM library ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<LibraryRow>>

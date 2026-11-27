@@ -52,6 +52,18 @@ class AnimeMappingClientTest {
     }
 
     @Test
+    fun `a failed kitsu lookup by mal id still tries the anilist id`() = runTest {
+        server.enqueue(MockResponse(code = 404))
+        server.enqueue(MockResponse(code = 503))
+        server.enqueue(MockResponse(body = """{"data":[{"id":"9","relationships":{"item":{"data":{"type":"anime","id":"777"}}}}]}"""))
+        val meta = client.fetch(1, malId = 55)
+        server.takeRequest()
+        server.takeRequest()
+        assertThat(server.takeRequest().url.queryParameter("filter[externalSite]")).isEqualTo("anilist/anime")
+        assertThat(meta.mapping.kitsuId).isEqualTo(777)
+    }
+
+    @Test
     fun `fails instead of answering with no ids when neither source can be reached`() = runTest {
         server.enqueue(MockResponse(code = 503))
         server.enqueue(MockResponse(code = 503))

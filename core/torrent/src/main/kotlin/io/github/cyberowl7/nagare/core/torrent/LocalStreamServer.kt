@@ -48,7 +48,11 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                     // Only stop() ends the loop; a transient failure (e.g. out of file descriptors) must not leave
                     // register() handing out URLs to a dead port.
                     if (socket.isClosed) break
-                    Thread.sleep(100)
+                    try {
+                        Thread.sleep(100)
+                    } catch (_: InterruptedException) {
+                        break // stop(): shutdownNow interrupts
+                    }
                     continue
                 }
                 executor.execute { handle(client) }

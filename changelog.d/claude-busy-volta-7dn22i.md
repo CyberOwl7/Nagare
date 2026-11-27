@@ -41,9 +41,10 @@
   already arrived are no longer reported as "Still loading".
 - After the app is killed in the background, the player comes back to the episode it was on, not the one it was
   opened with. A slow "Next episode" lookup no longer replaces a source picked in the meantime.
-- The screen can turn off again while the player is paused or shows an error.
-- Less work while playing: the library and Activity no longer reload every 5 s, and the player screen no longer
-  redraws everything four times a second. New-episode checks run several addons' lookups at once.
+- The screen can turn off again while the player is paused or shows an error (it stays on while a stream is
+  being found).
+- Less work while playing: the library no longer reloads every 5 s and the Activity tab at most once a minute,
+  and the player screen no longer redraws everything four times a second. New-episode checks run several addons' lookups at once.
 - A possible crash when a stream was stopped right after it started (switching sources quickly, backing out at
   once) is fixed.
 - After a seek, the torrent stops spending bandwidth on the part of the video it jumped away from, and a stream

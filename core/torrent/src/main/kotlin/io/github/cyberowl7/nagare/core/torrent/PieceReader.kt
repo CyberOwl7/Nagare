@@ -115,23 +115,29 @@ class PieceReader(
 
     private fun awaitPiece(piece: Int, cancelled: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
-        var checkedAt = 0L
-        lock.withLock {
-            while (!access.havePiece(piece)) {
-                if (closed) throw IOException("Stream closed")
-                // A reader that went away (the player seeked) mustn't wait out the timeout; asked twice a second at
-                // most, as pieces can finish hundreds of times a second.
-                val now = System.nanoTime()
-                if (now - checkedAt >= CANCEL_CHECK_NS) {
-                    checkedAt = now
-                    if (cancelled()) throw IOException("Reader went away")
-                }
-                val left = deadline - System.nanoTime()
-                if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
-                // Poll as a safety net in case a piece-finished notification is missed.
-                pieceArrived.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(500)), TimeUnit.NANOSECONDS)
-            }
+        var checkedAt = System.nanoTime() - CANCEL_CHECK_NS
+        while (true) {
+            // A reader that went away (the player seeked) mustn't wait out the timeout. Asked about twice a second
+            // (pieces can finish hundreds of times a second), and outside the lock: the check blocks for a moment,
+            // and the engine's thread takes the lock to report finished pieces.
+            val askNow = lock.withLock { waitForPiece(piece, deadline, checkedAt) }
+            if (!askNow) return
+            checkedAt = System.nanoTime()
+            if (cancelled()) throw IOException("Reader went away")
         }
+    }
+
+    /** Waits under the lock; true when it's time to ask whether the reader went away, false once [piece] is there. */
+    private fun waitForPiece(piece: Int, deadline: Long, checkedAt: Long): Boolean {
+        while (!access.havePiece(piece)) {
+            if (closed) throw IOException("Stream closed")
+            if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) return true
+            val left = deadline - System.nanoTime()
+            if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
+            // Poll as a safety net in case a piece-finished notification is missed.
+            pieceArrived.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(500)), TimeUnit.NANOSECONDS)
+        }
+        return false
     }
 
     @Synchronized

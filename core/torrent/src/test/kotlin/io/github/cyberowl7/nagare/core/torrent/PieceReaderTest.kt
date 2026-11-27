@@ -118,5 +118,19 @@ class PieceReaderTest {
         assertThat(System.currentTimeMillis() - started).isLessThan(3_000)
     }
 
+    @Test(expected = IOException::class)
+    fun `a read that a close overtakes doesn't open the file again`() {
+        lateinit var r: PieceReader
+        val access = object : PieceAccess {
+            // The piece arrives just as the stream is closed (the episode was deleted, say).
+            override fun havePiece(piece: Int) = true.also { r.close() }
+            override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) = Unit
+            override fun deprioritize(pieces: List<Int>) = Unit
+        }
+        val f = tmp.newFile("ep.mkv").apply { writeBytes(ByteArray(1000)) }
+        r = PieceReader(f, fileOffset = 0, length = 1000, pieceLength = 100, numPieces = 10, access = access)
+        r.read(0, ByteArray(10), 0, 10)
+    }
+
     private fun FakeAccess.addAll(range: IntRange) = range.forEach { have += it }
 }

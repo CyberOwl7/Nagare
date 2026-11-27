@@ -2,6 +2,8 @@ package io.github.cyberowl7.nagare.core.data
 
 import androidx.work.ExistingWorkPolicy
 import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -27,5 +29,23 @@ class SyncSchedulerTest {
         assertThat(enqueued).containsExactly(ExistingWorkPolicy.APPEND_OR_REPLACE)
         scheduler.whileSyncing { }
         assertThat(enqueued).hasSize(1) // nothing new asked: no extra sync
+    }
+
+    @Test
+    fun `overlapping syncs keep requests from replacing the one still running`() = runBlocking<Unit> {
+        scheduler.whileSyncing { // the one-time sync
+            scheduler.whileSyncing { } // the periodic one, finishing first
+            scheduler.requestSync()
+            assertThat(enqueued).isEmpty()
+        }
+        assertThat(enqueued).containsExactly(ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    @Test
+    fun `the activity feed ignores playback progress finer than a minute`() {
+        val a = listOf(EpisodeProgressEntity(1, 2, positionMs = 61_000, durationMs = 1_400_000, watched = false, updatedAt = 120_000))
+        assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(positionMs = 66_000, updatedAt = 125_000)))).isTrue()
+        assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(positionMs = 121_000, updatedAt = 185_000)))).isFalse()
+        assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(watched = true)))).isFalse()
     }
 }
