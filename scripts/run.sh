@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the debug app, installs it on the connected device/emulator and launches it.
 source "$(dirname "$0")/lib.sh"
+pull_latest "$@"
 require_java; require_sdk; require_device
 gradle assembleDebug
 adb=$(adb_bin)

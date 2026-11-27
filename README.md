@@ -161,6 +161,9 @@ settings.
 Notes:
 - Each `.cmd` runs the `.ps1` script it names with Windows PowerShell, and bypasses the execution policy for that
   run only.
+- The build files first get the latest commits of the checked-out branch from GitHub (fast-forward only), so you
+  always build the newest version. Offline, or with local commits or changes in the way, they warn and build your
+  local copy as it is; they never discard anything.
 - The window stays open at the end so you can read the output. Set `NAGARE_NO_PAUSE=1` to turn that off.
 - The release build reads the key's password from `%USERPROFILE%\.android\nagare-release.password.txt`:
   - Line 1 is the store password.
@@ -172,7 +175,8 @@ Notes:
 ### Linux and macOS
 
 You need JDK 17+ (21 recommended). Each script checks its prerequisites and stops with a clear message if one is
-missing.
+missing. `build-debug.sh`, `build-release.sh` and `run.sh` first get the latest commits of the checked-out branch from
+GitHub, like the Windows build files.
 
 | Script | What it does |
 |---|---|

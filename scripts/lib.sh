@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"  # the script that sourced this, for pull_latest's re-run
 cd "$ROOT"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -31,6 +32,36 @@ adb_bin() {
 require_device() {
   local adb; adb=$(adb_bin)
   [ "$("$adb" devices | sed 1d | grep -c 'device$')" -ge 1 ] || die "No device or emulator connected (check 'adb devices', enable USB debugging)."
+}
+
+# Build scripts call this first, so they always build the latest pull: gets the checked-out branch's newest commits
+# from GitHub (fast-forward only) and, if that changed anything, runs the calling script again so its new version is
+# used. Skips quietly without git, outside a git checkout or on a detached HEAD. If the pull fails (offline, local
+# commits, uncommitted changes in the way), it warns and builds the local copy; it never stashes, resets or discards.
+# A function, so bash has read all of it before git can rewrite the running script.
+pull_latest() {
+  [ -z "${NAGARE_PULLED:-}" ] || return 0
+  export NAGARE_PULLED=1
+  command -v git >/dev/null 2>&1 && [ -e "$ROOT/.git" ] || return 0
+  local branch before out why=""
+  branch=$(git symbolic-ref --short -q HEAD 2>/dev/null) || return 0
+  before=$(git rev-parse HEAD)
+  echo "==> Getting the latest $branch from GitHub"
+  if ! out=$(git pull --ff-only origin "$branch" 2>&1); then
+    case "$out" in
+      *"would be overwritten"*|*"commit your changes"*) why=" (you have uncommitted changes in files it would update)" ;;
+      *"fast-forward"*|*"diverg"*) why=" (this branch has local commits that aren't on GitHub)" ;;
+      *"couldn't find remote ref"*) why=" (the branch isn't on GitHub)" ;;
+      *"resolve host"*|*"unable to access"*|*"Could not read from remote"*) why=" (GitHub couldn't be reached; offline?)" ;;
+    esac
+    echo "warning: couldn't get the latest $branch from GitHub$why." >&2
+    echo "warning: building the local copy, which may not be the latest. Git said:" >&2
+    printf '%s\n' "$out" | sed '/^hint:/d' | tail -n 5 | sed 's/^/  /' >&2
+    return 0
+  fi
+  if [ "$(git rev-parse HEAD)" = "$before" ]; then echo "Already up to date."; return 0; fi
+  echo "Updated to $(git log -1 --format='%h %s'). Restarting with the new scripts."
+  exec "$BASH" "$SELF" "$@"
 }
 
 gradle() { ./gradlew --console=plain "$@"; }
