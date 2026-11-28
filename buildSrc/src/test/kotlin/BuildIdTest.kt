@@ -42,8 +42,27 @@ class BuildIdTest {
         assertNotEquals(second, BuildId.compute(dir, override = null))
     }
 
-    @Test fun `env override wins and no git gives nogit`() {
-        assertEquals("ci-42", BuildId.compute(dir, override = "ci-42"))
-        assertEquals("nogit", BuildId.compute(dir, override = ""))
+    @Test fun `editing an untracked file changes the ID`() {
+        commitFile()
+        val file = File(dir, "new.txt")
+        file.writeText("first")
+        val first = BuildId.compute(dir, override = null)
+        file.writeText("second")
+        assertNotEquals(first, BuildId.compute(dir, override = null))
+    }
+
+    @Test fun `env override wins and warns when it differs from git`() {
+        val sha = commitFile()
+        val warnings = mutableListOf<String>()
+        assertEquals("ci-42", BuildId.compute(dir, override = "ci-42") { warnings += it })
+        assertEquals(1, warnings.size)
+        assertEquals(sha, BuildId.compute(dir, override = sha) { warnings += it })
+        assertEquals(1, warnings.size)
+    }
+
+    @Test fun `no commit gives nogit with a warning`() {
+        val warnings = mutableListOf<String>()
+        assertEquals("nogit", BuildId.compute(dir, override = "") { warnings += it })
+        assertEquals(1, warnings.size)
     }
 }
