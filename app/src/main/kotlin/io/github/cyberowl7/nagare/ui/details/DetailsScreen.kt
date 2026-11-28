@@ -86,8 +86,10 @@ import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.NetworkOutlook
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.StreamOutlook
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.player.PlayerActivity
 import io.github.cyberowl7.nagare.player.StreamingService
@@ -102,6 +104,7 @@ import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.stripHtml
@@ -144,7 +147,8 @@ fun DetailsScreen(
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
     }
     state.sheet?.let { sheet ->
-        StreamsSheet(sheet, onDismiss = vm::closeStreams, onPlay = { vm.play(it, external = false) }, onExternal = { vm.play(it, external = true) }, onAddSources = {
+        val network by vm.networkOutlook.collectAsStateWithLifecycle()
+        StreamsSheet(sheet, network, state.anime?.durationMinutes?.times(60), onDismiss = vm::closeStreams, onPlay = { vm.play(it, external = false) }, onExternal = { vm.play(it, external = true) }, onAddSources = {
             vm.closeStreams()
             onAddSources()
         }, onRetry = { vm.openStreams(sheet.episode) })
@@ -546,6 +550,9 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
 @Composable
 private fun StreamsSheet(
     sheet: StreamSheet,
+    network: NetworkOutlook,
+    /** The episode's length, which turns a file's size into the bitrate it needs. */
+    durationSec: Int?,
     onDismiss: () -> Unit,
     onPlay: (Stream) -> Unit,
     onExternal: (Stream) -> Unit,
@@ -576,7 +583,13 @@ private fun StreamsSheet(
                         }
                     }
                     items(sheet.streams, key = { it.key }) { stream ->
-                        StreamRow(stream, lastUsed = stream.key == sheet.lastStreamKey, onClick = { onPlay(stream) }, onExternal = { onExternal(stream) })
+                        StreamRow(
+                            stream,
+                            lastUsed = stream.key == sheet.lastStreamKey,
+                            outlook = remember(stream, network, durationSec) { network.of(stream, durationSec) },
+                            onClick = { onPlay(stream) },
+                            onExternal = { onExternal(stream) },
+                        )
                     }
                 }
             }
@@ -585,7 +598,7 @@ private fun StreamsSheet(
 }
 
 @Composable
-private fun StreamRow(stream: Stream, lastUsed: Boolean, onClick: () -> Unit, onExternal: () -> Unit) {
+private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?, onClick: () -> Unit, onExternal: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Surface(
             color = if (stream.quality.height >= Quality.P1080.height) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -610,6 +623,7 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, onClick: () -> Unit, on
             ).joinToString(" · ")
             Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                outlook?.takeIf { it.verdict != StreamOutlook.Verdict.UNKNOWN }?.let { OutlookBadge(it) }
                 if (lastUsed) Badge("Last used", MaterialTheme.colorScheme.tertiaryContainer)
                 if (stream.source is StreamSource.Http) Badge("Direct", MaterialTheme.colorScheme.primaryContainer)
                 stream.tags.forEach { Badge(it.label) }
@@ -619,4 +633,16 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, onClick: () -> Unit, on
             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
         }
     }
+}
+
+/** How a torrent should play on the network in use: "Smooth · ~12 MB/s", "May buffer", "Too slow". */
+@Composable
+private fun OutlookBadge(outlook: StreamOutlook) {
+    val color = when (outlook.verdict) {
+        StreamOutlook.Verdict.SMOOTH, StreamOutlook.Verdict.GOOD -> MaterialTheme.colorScheme.primaryContainer
+        StreamOutlook.Verdict.MAY_BUFFER -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.errorContainer
+    }
+    val rate = outlook.expectedBytesPerSec?.takeIf { it > 0 }?.let { " · ~${formatRate(it)}" }.orEmpty()
+    Badge(outlook.verdict.label + rate, color)
 }

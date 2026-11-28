@@ -1,3 +1,13 @@
+### Added
+
+- Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
+  no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
+  speed-test servers. It shows how many seeders each quality needs there and suggests download and upload limits,
+  which apply whenever that network is in use.
+- The stream list estimates how each torrent will play on the network in use (Smooth, Should play, May buffer, Too
+  slow) from its seeders, size and the network's speed.
+- The player's torrent status shows the swarm's seeders and leechers, and the upload rate.
+
 ### Changed
 
 - Torrent streams download much faster on fast connections: disk writes and hash checks no longer run on the thread

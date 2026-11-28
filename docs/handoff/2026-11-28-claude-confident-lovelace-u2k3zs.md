@@ -1,30 +1,29 @@
 # 2026-11-28 · claude/confident-lovelace-u2k3zs
 
-Torrent throughput, start-up and seek latency (owner: slow starts/seeks, a few MB/s on Gigabit). Based on reading
-libtorrent RC_2_0 sources, not on a device.
+Torrent throughput/start-up/seek fixes, then per-network speed, stream outlook and limits. Nothing ran on a device.
 
 ## Decisions
-- `setDefaultDiskIO` (mmap on 64-bit, POSIX on 32-bit): the POSIX back-end does every block write, piece hash and
-  upload read on the network thread, with an fopen/fclose per 16 KiB block.
-- Alert mask cut to error/status/storage/piece progress/port mapping, re-applied after `session.start`
-  (SessionManager forces all categories there). `request_queue_time` 1 s: deadline requests only go to peers with
-  < 2 s queued.
-- Deadlines only on the next ~8 MB (`Swarm.urgentPieces`) and missing start-up pieces. Sequential mode skips
-  top-priority pieces in its cursor loop and picks them early only if they sort first (availability × (8 − prio)),
-  so the old 24–192 MB deadline window was left to libtorrent's once-a-second time-critical pass.
-- Read-ahead raised only while pieces before it are missing. Start-up pieces stay urgent across ExoPlayer's
-  header → cues → header jumps; jumps clear deadlines on purpose (libtorrent then cancels stale requests).
-- `prioritizeFiles` applies when its disk job returns and rewrites all piece priorities: `awaitFilePriorities`
-  waits for `filePriorities()` to match before piece priorities/deadlines (stream, preload).
-- Readers' piece state is a `BitSet` fed by piece-finished alerts (`handle.havePiece` blocks on the network
-  thread); waiting readers recheck the handle every ~400 ms.
-
-## Rejected
-- Non-sequential 7/6/4 priorities (random picks below 4 pieces; priority only weighs availability);
-  `set_sequential_range` (libtorrent4j patch, semantics unknown); priority 0 behind the read position ("finished").
+- Engine: `setDefaultDiskIO` (POSIX back-end did all disk I/O and hashing on the network thread); alert mask cut
+  to what's used, re-applied after `session.start`; `request_queue_time` 1 s; deadlines only on the next ~8 MB and
+  missing start-up pieces (sequential mode skips top-priority pieces unless they sort first); read-ahead raised only
+  past missing pieces; start-up pieces stay urgent across jumps; `awaitFilePriorities` before piece priorities;
+  reader piece state is a `BitSet` from piece-finished alerts. Rejected: non-sequential 7/6/4 priorities,
+  `set_sequential_range` (semantics unknown), priority 0 behind the read position.
+- Networks (owner chose): no location permission, so Wi-Fi/Ethernet/VPN ids hash gateway + subnet + IPv4 DNS +
+  search domain (`NetworkIds`); mobile = MCC+MNC. Identical router defaults collide.
+- Measuring (owner chose): streams' best 10 s download/upload (`SustainedRate`, ≥ 15 s, marked capped near the
+  network's limit) + a "Test speed" button against speed.cloudflare.com (~25 MB down, 10 MB up, 8 s cap each,
+  4/3 connections, `Accept-Encoding: identity`, no HTTP cache). Confirm dialog on metered networks.
+- Estimates (`NetworkSpeeds`): capacity = median of last 3 tests (60 days), else best stream (a lower bound), else
+  Android's link estimate. Swarm ≈ k × (seeders + 0.25 leechers)^0.7, k learned from streams not held back by
+  the line (default 300 KB/s). Verdict by expected/needed: ≥2 smooth, ≥1.25 should play, ≥0.9 may buffer.
+  Torrentio gives no leechers, so the stream list uses seeders only; the player shows trackers' counts live.
+- Limits: per-network download/upload override `TorrentSettings` in the engine (`setNetworkLimits`), applied by
+  `NetworkSpeedTracker` (started in `NagareApp`) so background downloads get them too. Suggestions: metered →
+  64 KiB/s up, 2× the max quality's bitrate down; else 80% of measured up / 85% of down, none above ~400 Mbit/s.
 
 ## Untested
-- Gradle blocked (Maven Central 429). Built core:model/core:torrent with kotlinc 2.4.21; all 37 core:torrent
-  tests pass. Not run: app build, lint, other modules. Run `scripts/check.sh` before merging.
-- New preload test fails without the fix (IGNORE, 3/3); the stream-side one passes either way.
-- On a device: throughput, mmap on Android storage, start/seek times vs 0.1.1. Upload stays unlimited.
+- Gradle blocked (Maven Central 429), no Android SDK. kotlinc 2.4.21: core:model (75), SpeedTestClient (3),
+  core:torrent (38) tests pass; store/monitor/tracker type-check against android-36 `android.jar`. Not compiled:
+  Compose screens (`NetworksScreen`, Details badge, Settings row), Hilt graph, lint. Run `scripts/check.sh`.
+- The swarm model's constants are guesses: compare estimates with real streams, tune `SWARM_EXPONENT`/k.

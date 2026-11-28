@@ -14,6 +14,7 @@ import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.notify.ReleaseNotifier
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
+    @Inject lateinit var networks: NetworkSpeedTracker
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -45,6 +48,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSync()
         ReleaseNotifier.ensureChannel(this)
+        // Per-network rate limits apply to background downloads too, so this starts with the app, not with a screen.
+        networks.start()
         // Keep the release watcher in line with Settings → Notifications; check at once after a change.
         appScope.launch {
             settings.settings.map { it.alerts }.distinctUntilChanged().collect { alerts -> releaseScheduler.apply(alerts) }

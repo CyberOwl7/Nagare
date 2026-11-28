@@ -931,9 +931,12 @@ private fun StreamStats?.describe(resolving: Boolean): String {
     }
 }
 
-/** "24 of 310 peers" when the trackers told us the swarm's size. */
-private fun StreamStats.swarm(): String =
-    if (swarmPeers > peers) "$peers of $swarmPeers peers" else "$peers peers"
+/** "24 of 310 peers (120 seeders, 190 leechers)" when the trackers told us the swarm's size. */
+private fun StreamStats.swarm(): String {
+    val connected = if (swarmPeers > peers) "$peers of $swarmPeers peers" else "$peers peers"
+    val counts = listOfNotNull(swarmSeeders.takeIf { it >= 0 }?.let { "$it seeders" }, swarmLeechers.takeIf { it >= 0 }?.let { "$it leechers" })
+    return if (counts.isEmpty()) connected else "$connected (${counts.joinToString(", ")})"
+}
 
 private fun StreamStats.short(): String =
-    "${swarm()} · ${formatRate(downloadRate)} · ${(fileProgress * 100).toInt()}%"
+    "${swarm()} · ↓ ${formatRate(downloadRate)} ↑ ${formatRate(uploadRate)} · ${(fileProgress * 100).toInt()}%"

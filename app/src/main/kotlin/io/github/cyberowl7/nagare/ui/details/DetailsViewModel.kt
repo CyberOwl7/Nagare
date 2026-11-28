@@ -18,12 +18,14 @@ import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.NetworkOutlook
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.SeasonChain
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
+import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.player.PlaybackCoordinator
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.DetailsRoute
@@ -101,9 +103,13 @@ class DetailsViewModel @Inject constructor(
     private val artwork: ArtworkRepository,
     private val settings: SettingsRepository,
     private val coordinator: PlaybackCoordinator,
+    networks: NetworkSpeedTracker,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
     val animeId = route.id
+
+    /** The network in use, to tell how each torrent in the stream list would play on it. */
+    val networkOutlook: StateFlow<NetworkOutlook> = networks.outlook
 
     private val local = MutableStateFlow(DetailsState())
     private val events = Channel<DetailsEvent>(Channel.BUFFERED)
