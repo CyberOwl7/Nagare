@@ -12,6 +12,12 @@ fun setting(env: String, prop: String): String? =
 
 val releaseKeystore = setting("NAGARE_KEYSTORE", "nagare.keystore")
 
+// Git short sha (+ -dirty.<hash>) shown next to the version; see buildSrc/src/main/kotlin/BuildId.kt.
+val buildId: String = providers.of(BuildIdSource::class) {
+    parameters.rootDir.set(rootProject.layout.projectDirectory)
+    parameters.override.set(providers.environmentVariable(BuildId.ENV))
+}.get()
+
 android {
     namespace = "io.github.cyberowl7.nagare"
     compileSdk {
@@ -26,6 +32,7 @@ android {
         versionName = setting("NAGARE_VERSION_NAME", "nagare.versionName") ?: "0.1.0"
         // AniList client ID for the OAuth login (not a secret: implicit grant). Users can also set one in Settings.
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${setting("ANILIST_CLIENT_ID", "nagare.anilistClientId") ?: ""}\"")
+        buildConfigField("String", "BUILD_ID", "\"$buildId\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

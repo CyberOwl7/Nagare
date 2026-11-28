@@ -299,7 +299,11 @@ function Copy-ToDist([string]$variant) {
         $name = $_.Name -replace '^app-', "nagare-$version-" -replace '-unsigned', ''
         Copy-Item $_.FullName (Join-Path dist $name) -Force
     }
-    Write-Host "`nAPKs in $Root\dist:"
+    $id = Get-ChildItem -Recurse "app\build\generated\source\buildConfig\$variant" -Filter BuildConfig.java -ErrorAction SilentlyContinue |
+        Select-String -Pattern 'BUILD_ID = "([^"]*)"' | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
+    if (-not $id) { $id = 'unknown' }
+    Write-Host "`nNagare $version (build $id)"
+    Write-Host "APKs in $Root\dist:"
     Get-ChildItem "dist\nagare-$version-*-$variant.apk" | ForEach-Object { Write-Host "  $($_.Name)" }
 }
 
