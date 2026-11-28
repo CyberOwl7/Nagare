@@ -7,6 +7,7 @@ import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.model.ActivityBuilder
 import io.github.cyberowl7.nagare.core.model.ActivityFeed
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.ProgressRules
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -47,12 +48,17 @@ class ActivityRepository @Inject constructor(
         /** How finely the feed follows playback: progress is saved every 5 s, and rebuilding the feed each time is waste. */
         const val FEED_STEP_MS = 60_000L
 
-        /** Whether two history snapshots show the same feed, to the minute. */
+        /**
+         * Whether two history snapshots show the same feed, to the minute; what decides whether an episode is in
+         * progress or finished (a position at all, the duration) is compared exactly.
+         */
         fun sameForFeed(a: List<EpisodeProgressEntity>, b: List<EpisodeProgressEntity>): Boolean =
             a.size == b.size && a.indices.all { i ->
                 val x = a[i]
                 val y = b[i]
                 x.anilistId == y.anilistId && x.episode == y.episode && x.watched == y.watched &&
+                    x.durationMs == y.durationMs && (x.positionMs > 0) == (y.positionMs > 0) &&
+                    ProgressRules.isFinished(x.positionMs, x.durationMs) == ProgressRules.isFinished(y.positionMs, y.durationMs) &&
                     x.positionMs / FEED_STEP_MS == y.positionMs / FEED_STEP_MS && x.updatedAt / FEED_STEP_MS == y.updatedAt / FEED_STEP_MS
             }
     }

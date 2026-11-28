@@ -23,6 +23,8 @@ Compose player controls, background episode downloads, torrent/caching speed-ups
 - Not covered by tests: `PlayerViewModel` (saved request, next-lookup cancel), parallel release checks, the
   aggregator's buffered-answer read, the accept-loop retry. Tests ran through an uncommitted init script pointing
   at Google's Maven Central mirror (Central returned 429).
+- Review fixes after PR 22 (feed comparison, external start vs a stale stop, failed start keeps a stop,
+  `markSynced`, import via `saveKeepingSync`) not compiled or tested: Central returned 429 again.
 
 ## Open
 

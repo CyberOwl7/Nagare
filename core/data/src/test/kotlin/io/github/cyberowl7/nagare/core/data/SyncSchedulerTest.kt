@@ -47,5 +47,11 @@ class SyncSchedulerTest {
         assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(positionMs = 66_000, updatedAt = 125_000)))).isTrue()
         assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(positionMs = 121_000, updatedAt = 185_000)))).isFalse()
         assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(watched = true)))).isFalse()
+        // What decides in progress or finished counts within the minute too.
+        assertThat(ActivityRepository.sameForFeed(a, listOf(a[0].copy(durationMs = 1_420_000)))).isFalse()
+        val start = listOf(a[0].copy(positionMs = 0))
+        assertThat(ActivityRepository.sameForFeed(start, listOf(a[0].copy(positionMs = 4_000)))).isFalse()
+        val nearEnd = listOf(a[0].copy(positionMs = 1_150_000, durationMs = 1_380_000))
+        assertThat(ActivityRepository.sameForFeed(nearEnd, listOf(nearEnd[0].copy(positionMs = 1_190_000)))).isFalse()
     }
 }

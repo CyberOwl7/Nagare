@@ -43,6 +43,8 @@ class StreamingService : LifecycleService() {
         val stopNow = synchronized(lock) {
             // Only starts made through requestStart were counted; the notification's Stop action wasn't.
             if (intent?.getBooleanExtra(EXTRA_COUNTED, false) == true) pendingStarts = (pendingStarts - 1).coerceAtLeast(0)
+            // An external open takes the service over: a stop for the stream before it mustn't cancel it.
+            if (pendingStarts == 0 && intent?.action == ACTION_EXTERNAL) stopWanted = false
             (stopWanted && pendingStarts == 0).also { if (it) stopWanted = false }
         }
         if (stopNow) {
@@ -128,7 +130,8 @@ class StreamingService : LifecycleService() {
         private var stopWanted = false
 
         private fun requestStart(context: Context, intent: Intent) = synchronized(lock) {
-            // A newer start overrides a stop still waiting for an earlier one.
+            // A newer start overrides a stop still waiting for an earlier one, unless it doesn't get through.
+            val stopWas = stopWanted
             stopWanted = false
             intent.putExtra(EXTRA_COUNTED, true)
             pendingStarts++
@@ -136,6 +139,7 @@ class StreamingService : LifecycleService() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: RuntimeException) {
                 pendingStarts--
+                stopWanted = stopWas
                 throw e
             }
         }

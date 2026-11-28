@@ -138,8 +138,7 @@ class SyncRepository @Inject constructor(
         val plan = ListImport.plan(libraryDao.getAll().map { it.toModel() }, list.entries.map { it.entry }, mode)
         val now = System.currentTimeMillis()
         for (entry in plan.upserts) {
-            val existing = libraryDao.get(entry.anilistId)
-            libraryDao.upsert(LibraryEntryEntity.from(entry, existing?.remoteId, existing?.everSynced ?: false))
+            libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
             if (loggedIn) syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, now))
         }
         for (id in plan.deletes) {
@@ -192,11 +191,8 @@ class SyncRepository @Inject constructor(
                         if (local != null && holdNeverSynced && !local.everSynced) continue
                         if (local != null) {
                             val remote = aniList.save(local.toModel())
-                            // Keep local edits made while the request was in flight.
-                            val latest = libraryDao.get(op.anilistId)
-                            if (latest != null) {
-                                libraryDao.upsert(latest.copy(remoteId = remote.remoteId, everSynced = true))
-                            } else {
+                            // Only the sync columns: local edits made while the request was in flight stay.
+                            if (libraryDao.markSynced(op.anilistId, remote.remoteId) == 0) {
                                 // Removed while the save was in flight: remove it from AniList too.
                                 val now = System.currentTimeMillis()
                                 syncDao.upsert(PendingSyncEntity(op.anilistId, PendingSyncEntity.DELETE, now, remote.remoteId))
