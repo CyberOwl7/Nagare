@@ -65,10 +65,13 @@ class SettingsViewModel @Inject constructor(
 
     fun update(block: suspend SettingsRepository.() -> Unit) {
         viewModelScope.launch {
+            val before = repo.current().torrent
             repo.block()
-            engine.applySettings(repo.current().torrent)
+            val after = repo.current().torrent
+            if (after == before) return@launch
+            engine.applySettings(after)
             // A lower cache limit applies right away.
-            withContext(Dispatchers.IO) { engine.trimCache() }
+            if (after.cacheLimitBytes < before.cacheLimitBytes) withContext(Dispatchers.IO) { engine.trimCache() }
         }
     }
 

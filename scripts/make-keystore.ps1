@@ -37,11 +37,9 @@ $ErrorActionPreference = 'Continue'  # keytool writes progress and warnings to s
 $out = & $keytool -genkeypair -v -keystore $jks -alias $alias -keyalg RSA -keysize 4096 -validity 10000 `
     -storetype PKCS12 -storepass $password -keypass $password -dname 'CN=Nagare' 2>&1 | Out-String
 $gen = $LASTEXITCODE
-& $keytool -list -keystore $jks -storepass $password -alias $alias *> $null
-$chk = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($gen -ne 0 -or -not (Test-Path $jks)) { Write-Host $out; Die 'keytool could not create the key.' }
-if ($chk -ne 0) { Die "The new key doesn't open with its own password; something is wrong with keytool. Delete $jks and try again." }
+if (-not (Test-Native $keytool -list -keystore $jks -storepass $password -alias $alias)) { Die "The new key doesn't open with its own password; something is wrong with keytool. Delete $jks and try again." }
 
 Set-Content -Path $PasswordFile -Value $password -NoNewline
 $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jks))

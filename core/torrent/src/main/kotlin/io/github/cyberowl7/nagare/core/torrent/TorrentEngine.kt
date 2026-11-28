@@ -61,7 +61,6 @@ data class TorrentSettings(
     val maxConnections: Int = 400,
     /** KiB/s; 0 = unlimited. */
     val uploadLimitKiBps: Int = 0,
-    val downloadLimitKiBps: Int = 0,
     /** Keep finished files on disk after playback instead of deleting them. */
     val keepFiles: Boolean = false,
     /** Total size of kept torrent data before the oldest is deleted. */
@@ -76,22 +75,20 @@ data class TorrentSettings(
 data class StreamStats(
     val state: State,
     val downloadRate: Long = 0,
-    val uploadRate: Long = 0,
     val peers: Int = 0,
-    val seeds: Int = 0,
-    /** Downloaded fraction of the selected file. */
-    val fileProgress: Float = 0f,
     val bufferedAheadBytes: Long = 0,
     val error: String? = null,
-    /** Peers and seeds the trackers and DHT know of, connected or not (-1 = unknown). */
+    /** Peers the trackers and DHT know of, connected or not (-1 = unknown). */
     val swarmPeers: Int = -1,
-    val swarmSeeds: Int = -1,
     /** Milliseconds since the stream was opened. */
     val elapsedMs: Long = 0,
     /** Bytes of the selected file on disk. */
     val fileDoneBytes: Long = 0,
     val fileSizeBytes: Long = 0,
 ) {
+    /** Downloaded fraction of the selected file. */
+    val fileProgress: Float get() = if (fileSizeBytes > 0) fileDoneBytes.toFloat() / fileSizeBytes else 0f
+
     enum class State { FETCHING_METADATA, BUFFERING, STREAMING, FINISHED, ERROR }
 }
 
@@ -248,7 +245,6 @@ class TorrentEngine(
     private fun buildSettings(s: TorrentSettings) = SettingsPack()
         .connectionsLimit(s.maxConnections)
         .uploadRateLimit(s.uploadLimitKiBps * 1024)
-        .downloadRateLimit(s.downloadLimitKiBps * 1024)
         .activeDownloads(4)
         .activeSeeds(4)
         .alertQueueSize(5000)
@@ -411,7 +407,7 @@ class TorrentEngine(
         val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
 
         // Only the chosen file is downloaded; its first and last pieces first (container headers and indexes).
-        val priorities = Array(storage.numFiles()) { if (it == file.index) Priority.DEFAULT else Priority.IGNORE }
+        val priorities = onlyFile(storage.numFiles(), file.index)
         handle.clearPieceDeadlines() // a reclaimed handle still has the previous reader's deadlines
         handle.prioritizeFiles(priorities)
         handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
@@ -640,7 +636,7 @@ class TorrentEngine(
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             synchronized(claimLock) {
                 if (download.claimed) return@withContext false
-                handle.prioritizeFiles(Array(info.files().numFiles()) { if (it == file.index) Priority.DEFAULT else Priority.IGNORE })
+                handle.prioritizeFiles(onlyFile(info.files().numFiles(), file.index))
                 handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
                 // Paused and resumed by hand below; the queue would otherwise resume it, or hold a stream back for it.
                 handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
@@ -698,7 +694,7 @@ class TorrentEngine(
             }
             // Being opened, preloading already, or leaving the session: a preload would fight over the torrent.
             if (hash in opening || preloads.containsKey(hash) || teardowns.containsKey(hash)) return
-            Preload(hash).also { preloads[hash] = it }
+            Preload().also { preloads[hash] = it }
         }
         // Make room: the oldest preload goes.
         preloads.values.filter { it !== preload }.sortedBy { it.createdAt }.dropLast(MAX_PRELOADS - 1).forEach { it.job?.cancel() }
@@ -738,7 +734,7 @@ class TorrentEngine(
     }
 
     /** A torrent added by [preload]. [open] claims it, under [claimLock]; after that the preload leaves it alone. */
-    private class Preload(val hash: String) {
+    private class Preload {
         val createdAt = System.nanoTime()
         @Volatile var claimed = false
         @Volatile var job: Job? = null
@@ -860,10 +856,13 @@ class TorrentEngine(
     fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
 
     private fun existingHandle(hash: String): TorrentHandle? =
-        findHandle(hash)?.takeIf { it.isValid && it.torrentFile() != null }
+        findHandle(hash)?.takeIf { it.torrentFile() != null }
 
     private fun findHandle(hash: String): TorrentHandle? =
         session.find(Sha1Hash.parseHex(hash))?.takeIf { it.isValid }
+
+    /** File priorities that download only file [index] of [count]. */
+    private fun onlyFile(count: Int, index: Int) = Array(count) { if (it == index) Priority.DEFAULT else Priority.IGNORE }
 
     private fun startStats(stream: TorrentStream, openedAt: Long) {
         statsJob?.cancel()
@@ -885,13 +884,9 @@ class TorrentEngine(
                     _stats.value = StreamStats(
                         state = state,
                         downloadRate = rate,
-                        uploadRate = st.uploadPayloadRate().toLong(),
                         peers = st.numPeers(),
-                        seeds = st.numSeeds(),
-                        fileProgress = if (stream.file.size > 0) fileDone.toFloat() / stream.file.size else 0f,
                         bufferedAheadBytes = buffered,
                         swarmPeers = maxOf(st.listPeers(), st.numIncomplete() + st.numComplete()).takeIf { it > 0 } ?: -1,
-                        swarmSeeds = maxOf(st.listSeeds(), st.numComplete()).takeIf { it > 0 } ?: -1,
                         elapsedMs = System.currentTimeMillis() - openedAt,
                         fileDoneBytes = fileDone,
                         fileSizeBytes = stream.file.size,

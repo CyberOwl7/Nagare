@@ -15,8 +15,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.IOException
 import java.net.URLEncoder
 
@@ -108,7 +108,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
             title = title,
             quality = parsed.quality,
             seeders = parsed.seeders,
-            sizeBytes = parsed.sizeBytes ?: (hints?.get("videoSize") as? JsonPrimitive)?.contentOrNull?.toLongOrNull(),
+            sizeBytes = parsed.sizeBytes ?: hints?.string("videoSize")?.toLongOrNull(),
             provider = parsed.provider,
             releaseGroup = parsed.releaseGroup,
             torrentName = parsed.torrentName,
@@ -118,18 +118,10 @@ class StremioAddonClient(private val http: OkHttpClient) {
         )
     }
 
-    private suspend fun get(url: String): String {
-        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        return http.newCall(request).await { response ->
-            if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${request.url.host}")
-            response.body.string()
-        }
-    }
+    private suspend fun get(url: String): String = http.getString(url.toHttpUrl())
 }
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 internal fun JsonObject.stringList(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
-
-internal fun JsonElement.objOrNull(): JsonObject? = this as? JsonObject

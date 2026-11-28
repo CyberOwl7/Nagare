@@ -103,19 +103,11 @@ import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.stripHtml
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
 import java.time.LocalDate
 import kotlinx.coroutines.launch
-
-private val statusLabels = mapOf(
-    ListStatus.CURRENT to "Watching",
-    ListStatus.PLANNING to "Planning",
-    ListStatus.COMPLETED to "Completed",
-    ListStatus.PAUSED to "Paused",
-    ListStatus.DROPPED to "Dropped",
-    ListStatus.REPEATING to "Rewatching",
-)
 
 @Composable
 fun DetailsScreen(
@@ -395,12 +387,12 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
                 FilledTonalButton(onClick = { menu = true }, shape = MaterialTheme.shapes.medium) {
                     Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(state.entry?.status?.let { statusLabels[it] } ?: "Add to library")
+                    Text(state.entry?.status?.label ?: "Add to library")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    statusLabels.forEach { (status, label) ->
+                    ListStatus.entries.forEach { status ->
                         DropdownMenuItem(
-                            text = { Text(label) },
+                            text = { Text(status.label) },
                             onClick = {
                                 menu = false
                                 vm.setStatus(status)
@@ -439,7 +431,7 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
 
 @Composable
 private fun Description(html: String?) {
-    val text = stripHtml(html)
+    val text = remember(html) { stripHtml(html) }
     if (text.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
     Text(
@@ -604,7 +596,7 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, onClick: () -> Unit, on
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
-                stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
+                stream.label,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

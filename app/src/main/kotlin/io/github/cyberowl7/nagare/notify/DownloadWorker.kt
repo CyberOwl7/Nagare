@@ -1,13 +1,9 @@
 package io.github.cyberowl7.nagare.notify
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
@@ -26,7 +22,6 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import io.github.cyberowl7.nagare.MainActivity
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
@@ -123,30 +118,12 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     private fun notify(id: Int, notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(id, notification) }
+        postNotification(applicationContext, null, id, notification)
     }
 
     private fun notifyDone(request: PlaybackRequest) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
         ensureChannel(applicationContext)
-        val open = PendingIntent.getActivity(
-            applicationContext,
-            doneTag(request).hashCode(),
-            Intent(applicationContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_OPEN_ANIME, request.anilistId)
-                .putExtra(MainActivity.EXTRA_PLAY_EPISODE, request.episode),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, request.episode, doneTag(request).hashCode())
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${request.title} is downloaded")
@@ -154,7 +131,7 @@ class DownloadWorker @AssistedInject constructor(
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(doneTag(request), DONE_ID, n) }
+        postNotification(applicationContext, doneTag(request), DONE_ID, n)
     }
 
     companion object {

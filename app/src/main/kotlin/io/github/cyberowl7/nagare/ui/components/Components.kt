@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.cyberowl7.nagare.core.model.ListStatus
 
 @Composable
 fun LoadingBox(modifier: Modifier = Modifier) {
@@ -76,9 +77,24 @@ fun formatRate(bytesPerSec: Long): String = formatBytes(bytesPerSec) + "/s"
 /** AniList descriptions contain light HTML (<br>, <i>); show them as plain text. */
 fun stripHtml(html: String?): String =
     html.orEmpty()
-        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-        .replace(Regex("<[^>]+>"), "")
+        .replace(lineBreakTag, "\n")
+        .replace(anyTag, "")
         .replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
-        .replace(Regex("\n{3,}"), "\n\n")
+        .replace(blankLines, "\n\n")
         .trim()
+
+private val lineBreakTag = Regex("(?i)<br\\s*/?>")
+private val anyTag = Regex("<[^>]+>")
+private val blankLines = Regex("\n{3,}")
+
+/** How a [ListStatus] is named in the UI. */
+val ListStatus.label: String
+    get() = when (this) {
+        ListStatus.CURRENT -> "Watching"
+        ListStatus.PLANNING -> "Planning"
+        ListStatus.COMPLETED -> "Completed"
+        ListStatus.PAUSED -> "Paused"
+        ListStatus.DROPPED -> "Dropped"
+        ListStatus.REPEATING -> "Rewatching"
+    }
 

@@ -3,6 +3,9 @@ package io.github.cyberowl7.nagare.core.sources
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
@@ -27,5 +30,14 @@ suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCorouti
 }
 
 class HttpException(val code: Int, message: String) : IOException(message)
+
+/** GETs [url] with Nagare's User-Agent and returns the body; a non-2xx status throws [HttpException]. */
+internal suspend fun OkHttpClient.getString(url: HttpUrl): String {
+    val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+    return newCall(request).await { response ->
+        if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${url.host}")
+        response.body.string()
+    }
+}
 
 const val USER_AGENT = "Nagare (Android; +https://github.com/CyberOwl7/Nagare)"

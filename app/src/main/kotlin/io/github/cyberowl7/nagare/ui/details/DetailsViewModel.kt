@@ -166,7 +166,7 @@ class DetailsViewModel @Inject constructor(
             val episode = s.nextEpisode ?: return@runCatching
             val found = streams.streams(animeId, episode, quick = true)
             val pick = StreamRanker.pickBest(found.streams, library.lastStreamKey(animeId, episode)) ?: return@runCatching
-            val title = PlaybackRequest.title(anime.title.preferred(s.titleLanguage), episode, anime.isMovie)
+            val title = s.playbackTitle(anime, episode)
             coordinator.preload(PlaybackRequest.from(anime.id, episode, title, pick))
         }
     }
@@ -185,7 +185,7 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch {
             val anime = state.map { it.anime }.filterNotNull().first()
             if (!settings.current().autoPickStream) return@launch openStreams(episode)
-            val title = PlaybackRequest.title(anime.title.preferred(state.value.titleLanguage), episode, anime.isMovie)
+            val title = state.value.playbackTitle(anime, episode)
             events.trySend(DetailsEvent.Play(PlaybackRequest.auto(anime.id, episode, title), external = false))
         }
     }
@@ -224,7 +224,7 @@ class DetailsViewModel @Inject constructor(
         val s = state.value
         val anime = s.anime ?: return
         val episode = s.sheet?.episode ?: return
-        val title = PlaybackRequest.title(anime.title.preferred(s.titleLanguage), episode, anime.isMovie)
+        val title = s.playbackTitle(anime, episode)
         events.trySend(DetailsEvent.Play(PlaybackRequest.from(anime.id, episode, title, stream), external))
         closeStreams()
     }
@@ -243,6 +243,9 @@ class DetailsViewModel @Inject constructor(
         // Counted by the list's progress too: move it back, or the episode would stay watched.
         if ((s.entry?.progress ?: 0) >= episode) library.setProgress(anime, episode - 1)
     }
+
+    private fun DetailsState.playbackTitle(anime: Anime, episode: Int) =
+        PlaybackRequest.title(anime.title.preferred(titleLanguage), episode, anime.isMovie)
 
     private fun withAnime(block: suspend (Anime) -> Unit) {
         viewModelScope.launch {

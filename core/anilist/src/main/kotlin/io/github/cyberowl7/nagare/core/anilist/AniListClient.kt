@@ -11,7 +11,12 @@ import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.Recommendation
 import io.github.cyberowl7.nagare.core.model.RelationType
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -134,13 +139,23 @@ class AniListClient(
             .filter { it != "Hentai" }
     }
 
-    /** Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library. */
-    suspend fun byIds(ids: List<Int>): List<Anime> = ids.distinct().chunked(50).flatMap { chunk ->
-        mediaPage(
-            "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
-                "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
-            vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
-        ).items
+    /**
+     * Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library. Pages of 50 are
+     * fetched a few at a time, not all at once, to stay clear of AniList's burst limit.
+     */
+    suspend fun byIds(ids: List<Int>): List<Anime> = coroutineScope {
+        val gate = Semaphore(4)
+        ids.distinct().chunked(50).map { chunk ->
+            async {
+                gate.withPermit {
+                    mediaPage(
+                        "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
+                            "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
+                        vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
+                    ).items
+                }
+            }
+        }.awaitAll().flatten()
     }
 
     /** The show page: [anime] plus related anime (seasons, movies, side stories), recommendations and studios. */

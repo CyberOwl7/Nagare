@@ -210,6 +210,23 @@ class DiscoverViewModel @Inject constructor(
     fun refresh() {
         rows.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
+            // Pinned genre rows and suggestions don't wait for the main rows; until their fresh copies arrive, the old
+            // ones stay on screen. Suggestions need the library and are a separate, optional request.
+            launch {
+                try {
+                    loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre })
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+            launch {
+                if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) try {
+                    val items = library.library.first()
+                    rows.update { it.copy(suggestions = discover.suggestions(items)) }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
             try {
                 // coroutineScope: one failing request is caught below instead of cancelling (and crashing) the launch.
                 val loaded = coroutineScope {
@@ -218,19 +235,10 @@ class DiscoverViewModel @Inject constructor(
                     val genres = async { runCatching { catalog.genres() }.getOrDefault(emptyList()) }
                     DiscoverRows(kinds.mapValues { it.value.await() }, emptyMap(), emptyList(), genres.await(), loading = false)
                 }
-                // Pinned genre rows and suggestions stay on screen until their fresh copies arrive.
                 rows.update { loaded.copy(genreRows = it.genreRows, suggestions = it.suggestions) }
-                loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre })
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") }
-            }
-            // Suggestions come second: they need the library and are a separate, optional request.
-            if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) try {
-                val items = library.library.first()
-                rows.update { it.copy(suggestions = discover.suggestions(items)) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
             }
         }
     }

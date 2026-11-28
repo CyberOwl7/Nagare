@@ -13,7 +13,6 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.Request
 
 data class AnimeMetadata(
     val mapping: IdMapping,
@@ -113,13 +112,7 @@ class AnimeMappingClient(
         return item?.string("id")?.toIntOrNull()
     }
 
-    private suspend fun get(url: HttpUrl): String {
-        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        return http.newCall(request).await { response ->
-            if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${url.host}")
-            response.body.string()
-        }
-    }
+    private suspend fun get(url: HttpUrl): String = http.getString(url)
 }
 
 private fun JsonObject.intLike(key: String): Int? {

@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
@@ -126,45 +124,6 @@ fun PosterCard(
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
-    }
-}
-
-/**
- * Landscape (16:9) card with text over a dark gradient: continue-watching items, episodes, hero tiles.
- * [overlay] draws extra content (badges) inside the image.
- */
-@Composable
-fun WideCard(
-    imageUrl: String?,
-    title: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    progress: Float? = null,
-    placeholder: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    overlay: @Composable BoxScope.() -> Unit = {},
-) {
-    Box(modifier.aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).clickable(onClick = onClick)) {
-        Artwork(imageUrl, Modifier.fillMaxSize(), placeholder)
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)),
-            ),
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = if (progress != null) 12.dp else 10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        overlay()
-        if (progress != null) WatchProgress(progress, Modifier.align(Alignment.BottomCenter))
     }
 }
 

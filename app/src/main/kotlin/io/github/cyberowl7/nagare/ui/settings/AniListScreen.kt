@@ -39,7 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -342,10 +341,7 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
         },
     )
     if (!state.loggedIn) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Keep importing every few hours", Modifier.weight(1f))
-            Switch(checked = follow, onCheckedChange = { follow = it })
-        }
+        SwitchRow("Keep importing every few hours", follow) { follow = it }
     }
     Button(
         onClick = { vm.import(user, if (replace) ListImport.Mode.REPLACE else ListImport.Mode.MERGE, follow && !state.loggedIn) },

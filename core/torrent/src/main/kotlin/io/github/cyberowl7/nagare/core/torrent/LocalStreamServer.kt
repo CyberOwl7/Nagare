@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.torrent
 
+import io.github.cyberowl7.nagare.core.model.urlEncode
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -10,7 +11,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
-import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -72,9 +72,9 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
     /** Registers [source] and returns its URL. */
     fun register(source: RangeSource): String {
         start()
-        val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        val token = ByteArray(16).also(random::nextBytes).toHexString()
         sources[token] = source
-        val name = URLEncoder.encode(source.fileName, "UTF-8").replace("+", "%20")
+        val name = urlEncode(source.fileName)
         return "http://${urlHost(bindAddress)}:$port/stream/$token/$name"
     }
 
