@@ -13,6 +13,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
@@ -40,7 +41,7 @@ class TorrentEngineIntegrationTest {
     }
 
     /** [hash] is the v1 info-hash, the one addons put in magnets, also for hybrid v1/v2 torrents. */
-    private class Seeded(val info: TorrentInfo, val hash: String, val port: Int, val ep1: File, val ep2: File)
+    private class Seeded(val info: TorrentInfo, val hash: String, val port: Int, val ep1: File, val ep2: File, val torrentFile: ByteArray)
 
     /**
      * Seeds a two-episode batch from localhost; skips the test where libtorrent's native library can't load.
@@ -59,7 +60,8 @@ class TorrentEngineIntegrationTest {
 
         val builder = TorrentBuilder().path(batch).pieceSize(64 * 1024)
         if (v1Only) builder.flags(TorrentBuilder.V1_ONLY)
-        val info = TorrentInfo.bdecode(builder.generate().entry().bencode())
+        val torrentFile = builder.generate().entry().bencode()
+        val info = TorrentInfo.bdecode(torrentFile)
         val hashes = info.infoHashes()
         assertThat(hashes.hasV2()).isEqualTo(!v1Only)
         val v1 = hashes.v1.toHex()
@@ -71,7 +73,7 @@ class TorrentEngineIntegrationTest {
         val deadline = System.currentTimeMillis() + 20_000
         while (!seedHandle.status().isSeeding && System.currentTimeMillis() < deadline) Thread.sleep(100)
         assertThat(seedHandle.status().isSeeding).isTrue()
-        return Seeded(info, v1, seeder.swig().listen_port(), ep1, ep2)
+        return Seeded(info, v1, seeder.swig().listen_port(), ep1, ep2, torrentFile)
     }
 
     private fun engine(seeded: Seeded? = null, cache: File = tmp.newFolder("cache"), metadata: File? = null): TorrentEngine =
@@ -252,6 +254,41 @@ class TorrentEngineIntegrationTest {
         val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
         assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
         second.close(stream)
+    }
+
+    @Test
+    fun `start-up pieces stay first in line once libtorrent has applied the file priorities`() = runBlocking {
+        val seeded = seedBatch()
+        seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
+        val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
+        val e = engine(metadata = metadata)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
+        // Past the file priorities' disk job, which rewrites every piece's priority when it comes back.
+        Thread.sleep(500)
+        val info = stream.handle.torrentFile()!!
+        val startup = Swarm.startupPieces(info.files().fileOffset(stream.file.index), stream.file.size, info.pieceLength())
+        assertThat(startup).isNotEmpty()
+        assertThat(startup.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        e.close(stream)
+    }
+
+    @Test
+    fun `a preload's pieces stay wanted once libtorrent has applied the file priorities`() = runBlocking<Unit> {
+        val seeded = seedBatch()
+        seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
+        val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
+        val e = engine(metadata = metadata)
+        e.preload(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show")
+        val handle = withTimeout(10_000) {
+            var h = e.handleFor(seeded.hash)
+            while (h == null) { kotlinx.coroutines.delay(20); h = e.handleFor(seeded.hash) }
+            h
+        }
+        kotlinx.coroutines.delay(1_000) // the preload has asked for its pieces, and the file priorities' disk job is back
+        val files = handle.torrentFile()!!.files()
+        val ep2 = (0 until files.numFiles()).first { files.fileName(it) == seeded.ep2.name }
+        val pieces = Swarm.startupPieces(files.fileOffset(ep2), files.fileSize(ep2), files.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+        assertThat(pieces.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.DEFAULT)
     }
 
     @Test

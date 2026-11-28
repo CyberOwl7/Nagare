@@ -11,22 +11,30 @@ import kotlin.concurrent.thread
 class PieceReaderTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private class FakeAccess : PieceAccess {
+    private data class Request(val urgent: List<Int>, val ahead: List<Int>, val jump: Boolean)
+
+    private open class FakeAccess : PieceAccess {
         val have = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
-        val requests = CopyOnWriteArrayList<Pair<IntRange, Boolean>>()
+        val requests = CopyOnWriteArrayList<Request>()
         override fun havePiece(piece: Int) = piece in have
         val lowered = CopyOnWriteArrayList<Int>()
-        override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) { requests += pieces to seek }
+        override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) { requests += Request(urgent, ahead, jump) }
         override fun deprioritize(pieces: List<Int>) { lowered += pieces }
     }
 
-    // A 3-file torrent with 100-byte pieces; our file starts at offset 250 and is 1000 bytes long.
-    private fun reader(access: FakeAccess, timeoutMs: Long = 2_000, readAhead: () -> Long = { 300 }): Pair<PieceReader, ByteArray> {
+    // A 3-file torrent with 100-byte pieces; our file starts at offset 250 and is 1000 bytes long (pieces 2..12).
+    // The next 2 pieces are urgent.
+    private fun reader(
+        access: FakeAccess,
+        timeoutMs: Long = 2_000,
+        readAhead: () -> Long = { 300 },
+        startupPieces: List<Int> = emptyList(),
+    ): Pair<PieceReader, ByteArray> {
         val bytes = ByteArray(1000) { it.toByte() }
         val f = tmp.newFile("ep.mkv").apply { writeBytes(bytes) }
         return PieceReader(
             f, fileOffset = 250, length = 1000, pieceLength = 100, numPieces = 20, access = access,
-            readAhead = readAhead, readTimeoutMs = timeoutMs,
+            readAhead = readAhead, urgentPieces = 2, startupPieces = startupPieces, readTimeoutMs = timeoutMs,
         ) to bytes
     }
 
@@ -40,7 +48,9 @@ class PieceReaderTest {
         val n = r.read(0, buf, 0, 500)
         assertThat(n).isEqualTo(50) // piece 2 covers torrent bytes 200..299 = file bytes 0..49
         assertThat(buf.copyOf(n)).isEqualTo(bytes.copyOf(50))
-        assertThat(access.requests.first()).isEqualTo((2..6) to false) // the first read keeps the start-up deadlines
+        // The first read keeps the start-up deadlines. Nothing before the file's start is missing: sequential download
+        // fetches the window in order without raising it.
+        assertThat(access.requests.first()).isEqualTo(Request(urgent = listOf(3), ahead = emptyList(), jump = false))
     }
 
     @Test
@@ -50,7 +60,7 @@ class PieceReaderTest {
         thread {
             Thread.sleep(200)
             access.have += 5
-            r.onPieceFinished()
+            r.onPieceFinished(5)
         }
         val buf = ByteArray(10)
         val n = r.read(300, buf, 0, 10) // file 300 = torrent 550 = piece 5
@@ -66,8 +76,8 @@ class PieceReaderTest {
         r.read(0, buf, 0, 100)
         r.read(50, buf, 0, 100)
         r.read(800, buf, 0, 100)
-        // The first read keeps the start-up deadlines; a forward step tightens the next pieces and adds the new one.
-        assertThat(access.requests.map { it.second }).containsExactly(false, false, false, true).inOrder()
+        // The first read keeps the start-up deadlines; a forward step renews the next pieces' deadlines.
+        assertThat(access.requests.map { it.jump }).containsExactly(false, false, true).inOrder()
         assertThat(r.bufferedAheadBytes()).isEqualTo(300) // pieces 10, 11 and 12 are on disk from the read position
     }
 
@@ -85,16 +95,48 @@ class PieceReaderTest {
     }
 
     @Test
-    fun `moving forward only requests pieces that entered the window, and the window follows the rate`() {
-        val access = FakeAccess().apply { addAll(2..12) }
+    fun `past missing pieces, moving forward raises only pieces that entered the window, and the window follows the rate`() {
+        val access = FakeAccess().apply { addAll(6..8) } // pieces 2..5 are missing: sequential download would fetch them first
         var ahead = 300L
         val (r, _) = reader(access, readAhead = { ahead })
         val buf = ByteArray(100)
-        r.read(0, buf, 0, 100) // piece 2: window 2..6
-        r.read(50, buf, 0, 100) // piece 3: window 3..7: next pieces 3..5 tightened, only 7 is new
+        r.read(350, buf, 0, 100) // piece 6: urgent 6..7 (on disk), window up to 10
+        r.read(450, buf, 0, 100) // piece 7: only 11 entered the window
         ahead = 700 // the swarm got faster
-        r.read(150, buf, 0, 100) // piece 4: window 4..11
-        assertThat(access.requests.map { it.first }).containsExactly(2..6, 3..5, 7..7, 4..6, 8..11).inOrder()
+        r.read(550, buf, 0, 100) // piece 8: urgent 8..9, window up to 12 (the file's end)
+        assertThat(access.requests).containsExactly(
+            Request(urgent = emptyList(), ahead = listOf(9, 10), jump = false),
+            Request(urgent = emptyList(), ahead = listOf(11), jump = false),
+            Request(urgent = listOf(9), ahead = listOf(12), jump = false),
+        ).inOrder()
+    }
+
+    @Test
+    fun `start-up pieces stay urgent across the player's jumps until they're on disk`() {
+        // The player reads the header (piece 2), jumps to the index at the end (piece 12), then back to the start.
+        val access = FakeAccess().apply { have += 2; have += 12 }
+        val (r, _) = reader(access, startupPieces = listOf(2, 12, 3, 4))
+        val buf = ByteArray(100)
+        r.read(0, buf, 0, 100)
+        r.read(950, buf, 0, 50)
+        r.read(10, buf, 0, 40)
+        assertThat(access.requests).containsExactly(
+            Request(urgent = listOf(3), ahead = emptyList(), jump = false),
+            Request(urgent = listOf(3, 4), ahead = emptyList(), jump = true),
+            Request(urgent = listOf(3, 4), ahead = emptyList(), jump = true),
+        ).inOrder()
+        assertThat(access.lowered).containsExactly(5, 6).inOrder() // the head's other pieces go back to normal
+    }
+
+    @Test
+    fun `a missed finished report doesn't leave the read waiting`() {
+        val access = object : FakeAccess() {
+            override fun recheckPiece(piece: Int) = true // on disk, but its alert never came
+        }
+        val (r, bytes) = reader(access, timeoutMs = 1_500)
+        val buf = ByteArray(10)
+        assertThat(r.read(300, buf, 0, 10)).isEqualTo(10)
+        assertThat(buf).isEqualTo(bytes.copyOfRange(300, 310))
     }
 
     @Test
@@ -106,7 +148,7 @@ class PieceReaderTest {
         r.read(50, buf, 0, 100) // piece 3: window up to 7
         assertThat(access.lowered).isEmpty()
         r.read(750, buf, 0, 100) // piece 10: window 10..12 (the file's end); 2..7 left behind, nothing overlaps
-        assertThat(access.lowered).containsExactly(2, 3, 4, 5, 6, 7).inOrder()
+        assertThat(access.lowered).containsExactly(4, 5, 6, 7).inOrder() // 2 and 3 are on disk already
     }
 
     @Test
@@ -124,7 +166,7 @@ class PieceReaderTest {
         val access = object : PieceAccess {
             // The piece arrives just as the stream is closed (the episode was deleted, say).
             override fun havePiece(piece: Int) = true.also { r.close() }
-            override fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int) = Unit
+            override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) = Unit
             override fun deprioritize(pieces: List<Int>) = Unit
         }
         val f = tmp.newFile("ep.mkv").apply { writeBytes(ByteArray(1000)) }

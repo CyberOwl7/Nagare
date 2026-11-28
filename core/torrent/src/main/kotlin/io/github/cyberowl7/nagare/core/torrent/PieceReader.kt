@@ -9,21 +9,29 @@ import kotlin.concurrent.withLock
 
 /** What [PieceReader] needs from a torrent: piece state and a way to ask for pieces urgently. */
 interface PieceAccess {
+    /** Whether [piece] is on disk, as far as the engine knows. Asked on every read, so it must be cheap. */
     fun havePiece(piece: Int): Boolean
 
-    /**
-     * Asks the engine to fetch [pieces] urgently, earliest first. [seek] is true when the read position jumped,
-     * so stale deadlines can be dropped. Deadlines are counted from [urgentFrom], the piece being read now.
-     */
-    fun prioritize(pieces: IntRange, seek: Boolean, urgentFrom: Int = pieces.first)
+    /** Asks libtorrent itself whether [piece] is on disk (slower than [havePiece]), in case a report was missed. */
+    fun recheckPiece(piece: Int): Boolean = havePiece(piece)
 
-    /** Drops [pieces], requested earlier and left behind by a seek, back to normal priority. */
+    /** Called for each piece libtorrent reports finished. */
+    fun onPieceFinished(piece: Int) = Unit
+
+    /**
+     * Asks for [urgent] with deadlines, earliest first (the player waits for them), and for [ahead] before the rest of
+     * the file, without deadlines. [jump] is true when the read position jumped: the old deadlines are dropped first.
+     */
+    fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean)
+
+    /** Drops [pieces], requested earlier and left behind by a jump, back to normal priority. */
     fun deprioritize(pieces: List<Int>)
 }
 
 /**
- * Serves one file of a torrent as a [RangeSource]: maps byte offsets to pieces, requests the pieces around the
- * read position with deadlines, and blocks reads until those pieces are on disk.
+ * Serves one file of a torrent as a [RangeSource]: maps byte offsets to pieces, requests the pieces right after the
+ * read position with deadlines (sequential download fetches the rest in order), and blocks reads until those pieces
+ * are on disk.
  */
 class PieceReader(
     private val file: File,
@@ -36,6 +44,10 @@ class PieceReader(
     override val fileName: String = file.name,
     /** How far ahead of the read position to request pieces; asked again as the read position moves. */
     private val readAhead: () -> Long = { Swarm.MIN_READ_AHEAD_BYTES },
+    /** How many pieces from the read position on are requested with deadlines. */
+    private val urgentPieces: Int = Swarm.urgentPieces(pieceLength),
+    /** The pieces a player reads before the first frame ([Swarm.startupPieces]); a jump never drops them. */
+    startupPieces: List<Int> = emptyList(),
     private val readTimeoutMs: Long = 120_000,
 ) : RangeSource {
     override val mimeType: String = RangeSource.mimeTypeFor(fileName)
@@ -53,9 +65,15 @@ class PieceReader(
     @Volatile
     private var requestedUpTo = -1
 
-    /** First piece of the window requested since the last jump; up to [requestedUpTo], they're at top priority. */
+    /** First piece of the window requested since the last jump; up to [requestedUpTo], they may be raised. */
     @Volatile
     private var windowStart = -1
+
+    private val startupPieces = startupPieces.toSet()
+
+    /** No piece of the file before this one is missing. Only grows: pieces never leave the disk while streaming. */
+    @Volatile
+    private var completeUpTo = -1
 
     private var raf: RandomAccessFile? = null
 
@@ -68,7 +86,10 @@ class PieceReader(
     val lastPieceOfFile: Int get() = pieceAt(maxOf(0, length - 1))
 
     /** Called by the engine whenever a piece finishes downloading. */
-    fun onPieceFinished() = lock.withLock { pieceArrived.signalAll() }
+    fun onPieceFinished(piece: Int) {
+        access.onPieceFinished(piece)
+        lock.withLock { pieceArrived.signalAll() }
+    }
 
     override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
         if (closed) throw IOException("Stream closed")
@@ -90,27 +111,41 @@ class PieceReader(
         val previous = lastPiece
         lastPiece = piece
         if (previous == piece) return
-        val seek = previous == -1 || piece < previous || piece > previous + 1
-        val windowPieces = maxOf(4L, readAhead() / pieceLength).toInt()
-        val end = minOf(lastPieceOfFile, piece + windowPieces)
-        if (seek || requestedUpTo < piece) {
+        val jump = previous != -1 && (piece < previous || piece > previous + 1)
+        val urgentEnd = minOf(lastPieceOfFile, piece + maxOf(1, urgentPieces) - 1)
+        val end = maxOf(urgentEnd, minOf(lastPieceOfFile, piece + maxOf(4L, readAhead() / pieceLength).toInt()))
+        val urgent = missing(piece..urgentEnd)
+        // Sequential download fetches the window in order, from the first missing piece. After a jump forward that
+        // piece lies behind the read position, so the window is raised above it.
+        val raise = firstMissingPiece() < piece
+        if (previous == -1 || jump || requestedUpTo < piece) {
             // The old window's missing pieces would otherwise keep competing with the new one for bandwidth.
             if (windowStart >= 0) {
-                val stale = (windowStart..requestedUpTo).filter { it < piece || it > end }
+                val stale = (windowStart..requestedUpTo).filter { (it < piece || it > end) && it !in startupPieces && !access.havePiece(it) }
                 if (stale.isNotEmpty()) access.deprioritize(stale)
             }
-            // The first read is not a jump: dropping deadlines there would undo the ones the engine gave the
-            // start-up pieces (the index at the end of the file).
-            access.prioritize(piece..end, seek && previous != -1, urgentFrom = piece)
+            // Before the first frame the player jumps between the file's start and its end (MKV cues, an MP4 index):
+            // those pieces stay urgent until they're on disk, or each jump would drop the ones it jumped away from.
+            val startup = if (jump) missing(startupPieces).filter { it !in piece..urgentEnd } else emptyList()
+            // The first read is not a jump: dropping deadlines there would undo the start-up pieces' ones.
+            access.prioritize(urgent + startup, if (raise) missing(urgentEnd + 1..end) else emptyList(), jump)
             windowStart = piece
             requestedUpTo = end
             return
         }
-        // Moving forward one piece: tighten the next few deadlines and request only the pieces that entered the
-        // window, not the whole window again (a 192 MB window is hundreds of pieces).
-        access.prioritize(piece..minOf(piece + 2, end), false, urgentFrom = piece)
-        if (requestedUpTo < end) access.prioritize(requestedUpTo + 1..end, false, urgentFrom = piece)
+        // Moving forward one piece: renew the next pieces' deadlines, and raise only the pieces that entered the window,
+        // not the whole window again (a 192 MB window is hundreds of pieces).
+        access.prioritize(urgent, if (raise) missing(maxOf(urgentEnd, requestedUpTo) + 1..end) else emptyList(), jump = false)
         requestedUpTo = maxOf(end, requestedUpTo)
+    }
+
+    private fun missing(pieces: Iterable<Int>): List<Int> = pieces.filterNot(access::havePiece)
+
+    private fun firstMissingPiece(): Int {
+        var p = maxOf(completeUpTo, firstPiece)
+        while (p <= lastPieceOfFile && access.havePiece(p)) p++
+        completeUpTo = p
+        return p
     }
 
     private fun awaitPiece(piece: Int, cancelled: () -> Boolean) {
@@ -123,6 +158,8 @@ class PieceReader(
             val askNow = lock.withLock { waitForPiece(piece, deadline, checkedAt) }
             if (!askNow) return
             checkedAt = System.nanoTime()
+            // In case the piece's finished report was missed (the alert queue overflowed, say).
+            if (access.recheckPiece(piece)) return
             if (cancelled()) throw IOException("Reader went away")
         }
     }
