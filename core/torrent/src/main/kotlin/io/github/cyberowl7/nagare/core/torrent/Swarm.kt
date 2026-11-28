@@ -31,16 +31,17 @@ object Swarm {
     /** Read-ahead floor: about 20 s of a high-bitrate 1080p episode, enough to start at once on a slow swarm. */
     const val MIN_READ_AHEAD_BYTES = 24L shl 20
 
-    /** Ceiling: past this the extra deadlines only cost CPU; sequential download fetches the rest anyway. */
+    /** Ceiling: past this, sequential download fetches the rest in time anyway. */
     const val MAX_READ_AHEAD_BYTES = 192L shl 20
 
     /** How many seconds of the current download rate to request urgently ahead of the read position. */
     const val READ_AHEAD_SECONDS = 15
 
     /**
-     * Bytes to request with deadlines ahead of the read position: [READ_AHEAD_SECONDS] of the current rate, between
-     * [MIN_READ_AHEAD_BYTES] and [MAX_READ_AHEAD_BYTES]. On a fast connection (Gigabit fibre fills 100+ MB/s) the
-     * window grows so that the swarm is always busy with pieces playback will need soon.
+     * Bytes fetched ahead of the read position before the rest of the file: [READ_AHEAD_SECONDS] of the current rate,
+     * between [MIN_READ_AHEAD_BYTES] and [MAX_READ_AHEAD_BYTES]. On a fast connection (Gigabit fibre fills 100+ MB/s)
+     * the window grows so that the swarm is always busy with pieces playback will need soon. Sequential download
+     * fetches it in order by itself; it's only raised while pieces before it are missing (after a jump forward).
      */
     fun readAheadBytes(downloadRateBytesPerSec: Long): Long =
         (downloadRateBytesPerSec * READ_AHEAD_SECONDS).coerceIn(MIN_READ_AHEAD_BYTES, MAX_READ_AHEAD_BYTES)
@@ -86,11 +87,25 @@ object Swarm {
     private const val MAX_STARTUP_PIECES = 64
 
     /**
-     * Deadline (ms) for the [index]th startup piece. The first ones are wanted at once; libtorrent then asks
-     * several peers for the blocks of the same piece in parallel ("time-critical" mode), which is what gets the
-     * first frame on screen quickly.
+     * Bytes right after the read position requested with deadlines, about 8 s of a high-bitrate 1080p episode.
+     * Kept small: libtorrent fetches deadline pieces in a once-a-second "time-critical" pass, and sequential download
+     * skips them (they're top priority), so a large deadline window starves; the rest comes from sequential download.
      */
-    fun startupDeadlineMs(index: Int): Int = index * 40
+    const val URGENT_BYTES = 8L shl 20
+
+    /** How many pieces [URGENT_BYTES] spans: at least 2, so the next piece is always on its way; at most 16. */
+    fun urgentPieces(pieceLength: Int): Int =
+        if (pieceLength <= 0) MIN_URGENT_PIECES else (URGENT_BYTES / pieceLength).toInt().coerceIn(MIN_URGENT_PIECES, MAX_URGENT_PIECES)
+
+    private const val MIN_URGENT_PIECES = 2
+    private const val MAX_URGENT_PIECES = 16
+
+    /**
+     * Deadline (ms) for the [index]th piece of a list the player waits for (start-up pieces, or the next pieces after
+     * the read position). The first ones are wanted at once; libtorrent then asks several peers for the blocks of the
+     * same piece in parallel ("time-critical" mode), which is what gets the first frame on screen quickly.
+     */
+    fun deadlineMs(index: Int): Int = index * 40
 
     /**
      * Whether the swarm looks too slow to play [bitrate] smoothly: after a short grace period, the download rate

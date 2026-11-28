@@ -30,9 +30,17 @@ class SwarmTest {
     }
 
     @Test
-    fun `startup deadlines grow with the position`() {
-        assertThat(Swarm.startupDeadlineMs(0)).isEqualTo(0)
-        assertThat(Swarm.startupDeadlineMs(3)).isGreaterThan(Swarm.startupDeadlineMs(1))
+    fun `deadlines grow with the position`() {
+        assertThat(Swarm.deadlineMs(0)).isEqualTo(0)
+        assertThat(Swarm.deadlineMs(3)).isGreaterThan(Swarm.deadlineMs(1))
+    }
+
+    @Test
+    fun `the urgent window spans about 8 MB, in whole pieces`() {
+        assertThat(Swarm.urgentPieces(1 shl 20)).isEqualTo(8)
+        assertThat(Swarm.urgentPieces(16 shl 20)).isEqualTo(2) // never fewer than the next two pieces
+        assertThat(Swarm.urgentPieces(16 shl 10)).isEqualTo(16) // tiny pieces: not hundreds of deadlines
+        assertThat(Swarm.urgentPieces(0)).isEqualTo(2)
     }
 
     @Test
