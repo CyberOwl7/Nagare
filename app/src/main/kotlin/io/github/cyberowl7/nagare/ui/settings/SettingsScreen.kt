@@ -335,7 +335,7 @@ fun SettingsScreen(
 
             Section("About")
             Text(
-                "Nagare ${BuildConfig.VERSION_NAME} · GPL-3.0\n" +
+                "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
                     "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
                     "make sure you're allowed to access what you stream where you live.",
                 style = MaterialTheme.typography.bodySmall,

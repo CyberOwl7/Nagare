@@ -84,5 +84,7 @@ copy_to_dist() {
     local name; name=$(basename "$apk" | sed "s/^app-/nagare-$version-/; s/-unsigned//")
     cp "$apk" "dist/$name"
   done
+  local id; id=$(grep -rho 'BUILD_ID = "[^"]*"' app/build/generated/source/buildConfig/"$variant" 2>/dev/null | head -1 | cut -d'"' -f2)
+  echo "Nagare $version (build ${id:-unknown})"
   echo "APKs in $ROOT/dist:"; ls -1 dist | sed 's/^/  /'
 }
