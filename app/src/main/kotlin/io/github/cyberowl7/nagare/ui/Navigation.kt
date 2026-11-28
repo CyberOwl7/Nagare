@@ -79,6 +79,7 @@ import io.github.cyberowl7.nagare.ui.library.LibraryScreen
 import io.github.cyberowl7.nagare.ui.settings.AddonsScreen
 import io.github.cyberowl7.nagare.ui.settings.AniListLoginScreen
 import io.github.cyberowl7.nagare.ui.settings.AniListScreen
+import io.github.cyberowl7.nagare.ui.settings.NetworksScreen
 import io.github.cyberowl7.nagare.ui.settings.SettingsScreen
 import kotlinx.serialization.Serializable
 
@@ -89,6 +90,7 @@ import kotlinx.serialization.Serializable
 @Serializable object ScheduleRoute
 @Serializable data class AddonsRoute(val installUrl: String? = null)
 @Serializable object AniListRoute
+@Serializable object NetworksRoute
 @Serializable object AniListLoginRoute
 
 /** A full grid of one Discover row ([kind] is a [BrowseKind] name) or of one [genre]. */
@@ -226,8 +228,10 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                     onOpenAddons = { nav.go(AddonsRoute()) },
                     onOpenSchedule = { nav.go(ScheduleRoute) },
                     onOpenAniList = { nav.go(AniListRoute) },
+                    onOpenNetworks = { nav.go(NetworksRoute) },
                 )
             }
+            composable<NetworksRoute> { NetworksScreen(onBack = { nav.back() }) }
             composable<AddonsRoute> { AddonsScreen(onBack = { nav.back() }) }
             composable<AniListRoute> { AniListScreen(onBack = { nav.back() }, onOpenLogin = { nav.go(AniListLoginRoute) }) }
             composable<AniListLoginRoute> { AniListLoginScreen(onDone = { nav.back() }) }

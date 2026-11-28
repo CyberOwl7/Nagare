@@ -77,6 +77,12 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - A peer that sits on a request is given up after 8 s and the blocks are asked from others, so a slow peer
       doesn't stall the piece playback waits for.
   - Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any other player.
+  - **Per network** (Settings → Torrents → Networks & speed), Nagare records the speed streams reach and, on
+    request, runs a speed test against Cloudflare's speed-test servers (about 25 MB down and 10 MB up; Cloudflare
+    sees your IP address). From that and a torrent's seeders it estimates how each stream will play (a badge in the
+    stream list: Smooth, May buffer, Too slow), how many seeders each quality needs, and suggests download and upload
+    limits, which apply whenever that network is in use. No location permission: Wi-Fi networks are told apart by
+    their router's address and DNS, mobile data by carrier.
 - **Ranked streams, picked for you:** cached and direct links first, then the best quality up to your maximum
   (1080p by default), then the healthiest torrents. You can prefer release groups or dual-audio releases, or
   avoid HEVC.
@@ -215,7 +221,8 @@ app             Compose UI (Material 3), navigation, ExoPlayer + libass player, 
 core:data       Room (library, progress, sync outbox, addons, metadata cache), DataStore settings,
                 Keystore-encrypted account, repositories, AniList sync worker (WorkManager), Hilt modules
 core:torrent    libtorrent4j engine: magnet → metadata → file pick → piece deadlines; loopback HTTP range server
-core:sources    Stremio addon protocol client, parallel stream aggregation, ani.zip / Kitsu id mapping, TMDB artwork
+core:sources    Stremio addon protocol client, parallel stream aggregation, ani.zip / Kitsu id mapping, TMDB artwork,
+                Cloudflare speed test
 core:anilist    AniList GraphQL client (catalog, details, relations, recommendations, list read/write), OAuth helper
 core:model      Pure Kotlin domain: models, stream parsing/ranking, batch file selection, progress and merge rules,
                 season chains, the Activity feed

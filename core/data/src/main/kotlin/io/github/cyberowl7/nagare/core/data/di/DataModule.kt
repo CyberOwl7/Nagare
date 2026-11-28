@@ -27,6 +27,7 @@ import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
+import io.github.cyberowl7.nagare.core.sources.SpeedTestClient
 import io.github.cyberowl7.nagare.core.sources.StreamAggregator
 import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
 import io.github.cyberowl7.nagare.core.sources.TmdbClient
@@ -50,6 +51,9 @@ annotation class ApplicationScope
 
 @Qualifier
 annotation class AccountPrefs
+
+@Qualifier
+annotation class NetworkPrefs
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -75,6 +79,13 @@ object DataModule {
     @Provides @Singleton @AccountPrefs
     fun accountDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("account") }
+
+    @Provides @Singleton @NetworkPrefs
+    fun networkDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("networks") }
+
+    @Provides @Singleton
+    fun speedTest(http: OkHttpClient) = SpeedTestClient(http)
 
     @Provides @Singleton
     fun accountStore(@ApplicationContext context: Context, @AccountPrefs store: DataStore<Preferences>): AccountStore =

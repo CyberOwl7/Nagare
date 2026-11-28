@@ -71,6 +71,7 @@ fun SettingsScreen(
     onOpenAddons: () -> Unit,
     onOpenSchedule: () -> Unit = {},
     onOpenAniList: () -> Unit = {},
+    onOpenNetworks: () -> Unit = {},
     vm: SettingsViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -214,6 +215,20 @@ fun SettingsScreen(
 
             Section("Torrents")
             SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenNetworks).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Networks & speed")
+                    Text(
+                        "Measured speed per network, how streams will play on it, and its own limits",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
             SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
                 vm.update { setMaxConnections(v.roundToInt()) }
             }
@@ -229,7 +244,8 @@ fun SettingsScreen(
                     "an episode), so it starts at once. Only on unmetered networks.",
             ) { v -> vm.update { setPreload(v) } }
             SliderRow(
-                "Upload limit: " + if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s",
+                "Upload limit: " + (if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s") +
+                    " (a network's own limit comes first)",
                 s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
             ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
             SwitchRow("Keep downloaded episodes", s.torrent.keepFiles, hint = "Watched episodes stay until the cache limit is reached") { v ->
@@ -403,7 +419,7 @@ internal fun SwitchRow(label: String, checked: Boolean, hint: String? = null, on
 /** Preset values as chips, plus "Custom…" for any number. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PresetRow(
+internal fun PresetRow(
     label: String,
     presets: List<Int>,
     value: Int,

@@ -87,6 +87,12 @@ data class StreamStats(
     /** Bytes of the selected file on disk. */
     val fileDoneBytes: Long = 0,
     val fileSizeBytes: Long = 0,
+    val uploadRate: Long = 0,
+    /** Connected peers that have the whole torrent. */
+    val seeds: Int = 0,
+    /** Seeders and leechers the trackers report for the whole swarm (-1 = unknown). */
+    val swarmSeeders: Int = -1,
+    val swarmLeechers: Int = -1,
 ) {
     /** Downloaded fraction of the selected file. */
     val fileProgress: Float get() = if (fileSizeBytes > 0) fileDoneBytes.toFloat() / fileSizeBytes else 0f
@@ -166,6 +172,10 @@ class TorrentEngine(
     @Volatile
     private var active: TorrentStream? = null
 
+    /** Rate limits (KiB/s) of the network in use, over [TorrentSettings]' own; null keeps the setting's. */
+    @Volatile
+    private var networkLimits: Pair<Int?, Int?> = null to null
+
     /** The active stream's download rate, which sizes the read-ahead window. */
     @Volatile
     private var currentRate = 0L
@@ -175,6 +185,10 @@ class TorrentEngine(
 
     /** How long a preloaded torrent waits to be played; shorter in tests. */
     internal var preloadTtlMs: Long = PRELOAD_TTL_MS
+
+    /** The running session's download and upload limits in bytes per second, for tests. */
+    internal fun rateLimits(): Pair<Int, Int>? =
+        sessionOrNull?.takeIf { it.isRunning }?.settings()?.let { it.downloadRateLimit() to it.uploadRateLimit() }
 
     /** The session's handle for [hash] (a preload's, say), for tests. */
     internal fun handleFor(hash: String): TorrentHandle? = sessionOrNull?.takeIf { it.isRunning }?.let { findHandle(hash) }
@@ -242,6 +256,15 @@ class TorrentEngine(
         server.start()
     }
 
+    /**
+     * Sets the download and upload limits (KiB/s, 0 = unlimited) of the network in use; null leaves a limit to
+     * [TorrentSettings] (unlimited download, its upload limit). Applies at once to a running session.
+     */
+    fun setNetworkLimits(downloadKiBps: Int?, uploadKiBps: Int?) {
+        networkLimits = downloadKiBps to uploadKiBps
+        applySettings(settings)
+    }
+
     fun applySettings(settings: TorrentSettings) {
         this.settings = settings
         sessionOrNull?.takeIf { it.isRunning }?.applySettings(buildSettings(settings))
@@ -254,7 +277,8 @@ class TorrentEngine(
 
     private fun buildSettings(s: TorrentSettings) = SettingsPack()
         .connectionsLimit(s.maxConnections)
-        .uploadRateLimit(s.uploadLimitKiBps * 1024)
+        .downloadRateLimit((networkLimits.first ?: 0) * 1024)
+        .uploadRateLimit((networkLimits.second ?: s.uploadLimitKiBps) * 1024)
         .activeDownloads(4)
         .activeSeeds(4)
         .alertQueueSize(5000)
@@ -937,6 +961,10 @@ class TorrentEngine(
                         elapsedMs = System.currentTimeMillis() - openedAt,
                         fileDoneBytes = fileDone,
                         fileSizeBytes = stream.file.size,
+                        uploadRate = st.uploadPayloadRate().toLong(),
+                        seeds = st.numSeeds(),
+                        swarmSeeders = st.numComplete(),
+                        swarmLeechers = st.numIncomplete(),
                     )
                 }
                 delay(1_000)

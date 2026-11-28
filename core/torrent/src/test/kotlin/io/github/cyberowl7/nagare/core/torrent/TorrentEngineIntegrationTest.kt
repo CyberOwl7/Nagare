@@ -292,6 +292,22 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a network's own limits replace the settings' ones, at once in a running session`() {
+        val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
+        assumeTrue("libtorrent native library unavailable", nativeError == null)
+        val e = engine()
+        e.start(TorrentSettings(uploadLimitKiBps = 200))
+        assertThat(e.rateLimits()).isEqualTo(0 to 200 * 1024)
+        e.setNetworkLimits(downloadKiBps = 1024, uploadKiBps = 64)
+        assertThat(e.rateLimits()).isEqualTo(1024 * 1024 to 64 * 1024)
+        // Settings changed later keep the network's limits.
+        e.applySettings(TorrentSettings(uploadLimitKiBps = 500))
+        assertThat(e.rateLimits()).isEqualTo(1024 * 1024 to 64 * 1024)
+        e.setNetworkLimits(null, null)
+        assertThat(e.rateLimits()).isEqualTo(0 to 500 * 1024)
+    }
+
+    @Test
     fun `a background download holds while another torrent opens and goes on once it's gone`() = runBlocking {
         val seeded = seedBatch()
         val torrents = engine(seeded)
