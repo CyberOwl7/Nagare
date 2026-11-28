@@ -146,11 +146,6 @@ class LibraryRepository @Inject constructor(
         save(LibraryEntry(anime.id, status, clamped, current?.score, System.currentTimeMillis()))
     }
 
-    suspend fun setScore(anime: Anime, score: Double?) {
-        val current = libraryDao.get(anime.id)?.toModel() ?: return
-        save(current.copy(score = score, updatedAt = System.currentTimeMillis()))
-    }
-
     suspend fun remove(anilistId: Int) {
         val existing = libraryDao.get(anilistId) ?: return
         libraryDao.delete(anilistId)

@@ -369,7 +369,7 @@ fun LazyListScope.chaptersPanel(chapters: List<Chapter>, positionMs: Long, onSee
 fun LazyListScope.sourcesPanel(state: PlayerUiState, onPick: (Stream) -> Unit) {
     items(state.candidates, key = { it.key }) { stream ->
         OptionRow(
-            stream.fileName ?: stream.torrentName ?: stream.title.lineSequence().firstOrNull().orEmpty(),
+            stream.label,
             listOfNotNull(
                 PlayerViewModel.describe(stream),
                 stream.sizeBytes?.let { formatBytes(it) },

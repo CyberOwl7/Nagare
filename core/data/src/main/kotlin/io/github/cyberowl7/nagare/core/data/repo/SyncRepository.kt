@@ -122,11 +122,15 @@ class SyncRepository @Inject constructor(
                     throw e
                 }
                 catalog.cache(remote.map { it.anime })
-                val plan = ListImport.plan(libraryDao.getAll().map { it.toModel() }, remote.map { it.entry }, ListImport.Mode.REPLACE)
-                syncDao.clear()
-                plan.deletes.forEach { libraryDao.delete(it) }
-                // Every entry is now exactly AniList's, with its remote id.
-                remote.forEach { libraryDao.upsert(LibraryEntryEntity.from(it.entry, it.remoteId, everSynced = true)) }
+                // One transaction: one commit, and observers see the finished library rather than each step.
+                val plan = db.withTransaction {
+                    ListImport.plan(libraryDao.getAll().map { it.toModel() }, remote.map { it.entry }, ListImport.Mode.REPLACE).also { plan ->
+                        syncDao.clear()
+                        plan.deletes.forEach { libraryDao.delete(it) }
+                        // Every entry is now exactly AniList's, with its remote id.
+                        remote.forEach { libraryDao.upsert(LibraryEntryEntity.from(it.entry, it.remoteId, everSynced = true)) }
+                    }
+                }
                 ImportResult(account.name, remote.size, plan.added, plan.updated, plan.deletes.size)
             }
         }
@@ -135,20 +139,25 @@ class SyncRepository @Inject constructor(
     private suspend fun importLocked(userName: String, mode: ListImport.Mode, loggedIn: Boolean): ImportResult {
         val list = aniList.animeListOf(userName)
         catalog.cache(list.entries.map { it.anime })
-        val plan = ListImport.plan(libraryDao.getAll().map { it.toModel() }, list.entries.map { it.entry }, mode)
         val now = System.currentTimeMillis()
-        for (entry in plan.upserts) {
-            libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
-            if (loggedIn) syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, now))
-        }
-        for (id in plan.deletes) {
-            val existing = libraryDao.get(id) ?: continue
-            libraryDao.delete(id)
-            if (loggedIn && existing.remoteId != null) {
-                syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.DELETE, now, existing.remoteId))
-            } else {
-                syncDao.delete(id)
+        // One transaction: one commit, and observers see the finished library rather than each row.
+        val plan = db.withTransaction {
+            val local = libraryDao.getAll().associateBy { it.anilistId }
+            val plan = ListImport.plan(local.values.map { it.toModel() }, list.entries.map { it.entry }, mode)
+            for (entry in plan.upserts) {
+                libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
+                if (loggedIn) syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, now))
             }
+            for (id in plan.deletes) {
+                val existing = local[id] ?: continue
+                libraryDao.delete(id)
+                if (loggedIn && existing.remoteId != null) {
+                    syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.DELETE, now, existing.remoteId))
+                } else {
+                    syncDao.delete(id)
+                }
+            }
+            plan
         }
         if (loggedIn && plan.changed > 0) syncRequester.requestSync()
         return ImportResult(list.user.name, list.entries.size, plan.added, plan.updated, plan.deletes.size)

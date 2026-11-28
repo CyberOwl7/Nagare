@@ -4,8 +4,6 @@ import io.github.cyberowl7.nagare.core.model.IdMapping
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -63,5 +61,5 @@ class TmdbClient(
         }
     }
 
-    private fun JsonObject.backdrop(): String? = (this["backdrop_path"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("/") }
+    private fun JsonObject.backdrop(): String? = string("backdrop_path")?.takeIf { it.startsWith("/") }
 }

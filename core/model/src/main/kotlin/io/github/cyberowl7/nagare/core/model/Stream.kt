@@ -70,6 +70,11 @@ data class Stream(
             is StreamSource.Torrent -> "bt:${source.infoHash.lowercase()}:${source.fileIdx ?: -1}"
             is StreamSource.Http -> "http:${source.url}"
         }
+
+    /** The name shown for this stream in source lists: its file, else its torrent, else the first line of its title. */
+    val label: String
+        get() = fileName ?: torrentName ?: title.lineSequence().firstOrNull().orEmpty()
 }
 
-private fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+/** Percent-encodes [s] for a URL path or query, with spaces as `%20`. */
+fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")

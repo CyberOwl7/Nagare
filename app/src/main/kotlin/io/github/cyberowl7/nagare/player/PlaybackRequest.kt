@@ -44,6 +44,9 @@ data class PlaybackRequest(
         /** "Show · Episode 3", or "Show · Movie". */
         fun title(show: String, episode: Int, isMovie: Boolean) = "$show · " + if (isMovie) "Movie" else "Episode $episode"
 
+        /** [title] for another [episode] of the show that [current], an earlier [title], names. */
+        fun retitle(current: String, episode: Int, isMovie: Boolean) = title(current.substringBeforeLast(" · "), episode, isMovie)
+
         fun from(anilistId: Int, episode: Int, title: String, stream: Stream): PlaybackRequest = when (val s = stream.source) {
             is StreamSource.Torrent -> PlaybackRequest(
                 anilistId, episode, title, stream.key,

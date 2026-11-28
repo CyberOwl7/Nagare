@@ -112,11 +112,7 @@ object ReleaseNotifier {
     }
 
     fun post(context: Context, alert: ReleaseAlert, settings: AppSettings, formats: AppFormats) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (!canNotify(context)) return
         ensureChannel(context)
         val title = alert.anime.title.preferred(settings.titleLanguage)
         val (heading, text) = when (alert) {
@@ -142,7 +138,8 @@ object ReleaseNotifier {
         runCatching { NotificationManagerCompat.from(context).notify(id, builder.build()) }
     }
 
-    private fun pending(context: Context, animeId: Int, episode: Int?, requestCode: Int): PendingIntent {
+    /** Opens the show page of [animeId] and, given an [episode], plays it. */
+    internal fun pending(context: Context, animeId: Int, episode: Int?, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(MainActivity.EXTRA_OPEN_ANIME, animeId)
@@ -150,3 +147,8 @@ object ReleaseNotifier {
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }
+
+/** False on Android 13+ while notifications aren't allowed: posting then does nothing. */
+internal fun canNotify(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

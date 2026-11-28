@@ -59,6 +59,7 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.TabHeader
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.label
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -90,14 +91,7 @@ class LibraryViewModel @Inject constructor(
 
 enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("Title"), SCORE("Score"), AIRING("Next episode") }
 
-private val statusTabs = listOf(
-    ListStatus.CURRENT to "Watching",
-    ListStatus.PLANNING to "Planning",
-    ListStatus.COMPLETED to "Completed",
-    ListStatus.PAUSED to "Paused",
-    ListStatus.DROPPED to "Dropped",
-    ListStatus.REPEATING to "Rewatching",
-)
+private val statusTabs = ListStatus.entries
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,16 +141,16 @@ fun LibraryScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(statusTabs) { i, (status, label) ->
+            itemsIndexed(statusTabs) { i, status ->
                 val count = state.items.count { it.entry.status == status }
                 FilterChip(
                     selected = pager.currentPage == i,
                     onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                    label = { Text(if (count > 0) "$label  $count" else label) },
+                    label = { Text(if (count > 0) "${status.label}  $count" else status.label) },
                 )
             }
         }
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { statusTabs[it].first.name }) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { statusTabs[it].name }) { page ->
             StatusPage(state, page, sort, onOpen, onDiscover, onOpenAniList)
         }
     }
@@ -171,11 +165,13 @@ private fun StatusPage(
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
 ) {
-    val status = statusTabs[page].first
-    val items = state.items.filter { it.entry.status == status && it.anime != null }.let { list ->
+    val status = statusTabs[page]
+    val items = remember(state.items, status, sort, state.titleLanguage) {
+        val list = state.items.filter { it.entry.status == status && it.anime != null }
         when (sort) {
             LibrarySort.UPDATED -> list.sortedByDescending { it.entry.updatedAt }
-            LibrarySort.TITLE -> list.sortedBy { it.anime!!.title.preferred(state.titleLanguage).lowercase() }
+            LibrarySort.TITLE -> list.map { it.anime!!.title.preferred(state.titleLanguage).lowercase() to it }
+                .sortedBy { it.first }.map { it.second }
             LibrarySort.SCORE -> list.sortedByDescending { it.entry.score ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
             LibrarySort.AIRING -> list.sortedBy { it.anime!!.nextAiringAtEpochSec ?: Long.MAX_VALUE }
         }
@@ -187,7 +183,7 @@ private fun StatusPage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${statusTabs[page].second.lowercase()} yet",
+                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${statusTabs[page].label.lowercase()} yet",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(

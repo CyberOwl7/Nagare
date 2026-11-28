@@ -371,7 +371,7 @@ class PlayerViewModel @Inject constructor(
                 val next = r.episode + 1
                 val found = streams.streams(a.id, next, quick = true)
                 val pick = pickNext(found.streams, a.id, next, r.bingeGroup) ?: return@runCatching
-                val title = PlaybackRequest.title(r.title.substringBeforeLast(" · "), next, a.isMovie)
+                val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 coordinator.preload(PlaybackRequest.from(a.id, next, title, pick))
             }
         }
@@ -403,7 +403,7 @@ class PlayerViewModel @Inject constructor(
                     _state.update { it.copy(loadingNext = false, error = "No streams found for episode $next") }
                     return@launch
                 }
-                val title = PlaybackRequest.title(request.title.substringBeforeLast(" · "), next, a.isMovie)
+                val title = PlaybackRequest.retitle(request.title, next, a.isMovie)
                 lastPosition = null
                 candidatesComplete = found.complete
                 start(PlaybackRequest.from(a.id, next, title, pick), candidates = results)

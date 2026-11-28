@@ -61,6 +61,7 @@ import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import io.github.cyberowl7.nagare.ui.components.label
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -308,7 +309,7 @@ fun SettingsScreen(
                     vm.update { setAlertGroupsOnly(v) }
                 }
             }
-            MultiChoiceRow("Shows to watch", alertStatusLabels.keys.toList(), a.statuses, { alertStatusLabels.getValue(it) }) { v ->
+            MultiChoiceRow("Shows to watch", alertStatuses, a.statuses, { it.label }) { v ->
                 vm.update { setAlertStatuses(v) }
             }
             ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
@@ -364,12 +365,7 @@ private fun leadLabel(minutes: Int) = when {
     else -> "${minutes / 60} hours before"
 }
 
-private val alertStatusLabels = mapOf(
-    ListStatus.CURRENT to "Watching",
-    ListStatus.REPEATING to "Rewatching",
-    ListStatus.PLANNING to "Planning",
-    ListStatus.PAUSED to "Paused",
-)
+private val alertStatuses = listOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
 
 private fun themeLabel(m: ThemeMode) = when (m) {
     ThemeMode.DARK -> "Dark"
