@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.notify
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -112,7 +113,6 @@ object ReleaseNotifier {
     }
 
     fun post(context: Context, alert: ReleaseAlert, settings: AppSettings, formats: AppFormats) {
-        if (!canNotify(context)) return
         ensureChannel(context)
         val title = alert.anime.title.preferred(settings.titleLanguage)
         val (heading, text) = when (alert) {
@@ -135,7 +135,7 @@ object ReleaseNotifier {
         }
         // "Ready" replaces "out" for the same episode; reminders have their own slot.
         val id = alert.anime.id * 1000 + alert.episode % 1000 + if (alert is ReleaseAlert.Reminder) 500_000_000 else 0
-        runCatching { NotificationManagerCompat.from(context).notify(id, builder.build()) }
+        postNotification(context, null, id, builder.build())
     }
 
     /** Opens the show page of [animeId] and, given an [episode], plays it. */
@@ -148,7 +148,15 @@ object ReleaseNotifier {
     }
 }
 
-/** False on Android 13+ while notifications aren't allowed: posting then does nothing. */
-internal fun canNotify(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+/**
+ * Posts [notification]; does nothing on Android 13+ while notifications aren't allowed. The permission check stays
+ * written out here, next to the `notify` call, because that's the only form lint's MissingPermission check accepts.
+ */
+internal fun postNotification(context: Context, tag: String?, id: Int, notification: Notification) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        return
+    }
+    runCatching { NotificationManagerCompat.from(context).notify(tag, id, notification) }
+}

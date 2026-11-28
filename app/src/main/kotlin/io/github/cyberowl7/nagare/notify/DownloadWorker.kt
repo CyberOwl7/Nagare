@@ -118,12 +118,10 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     private fun notify(id: Int, notification: Notification) {
-        if (!canNotify(applicationContext)) return
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(id, notification) }
+        postNotification(applicationContext, null, id, notification)
     }
 
     private fun notifyDone(request: PlaybackRequest) {
-        if (!canNotify(applicationContext)) return
         ensureChannel(applicationContext)
         val open = ReleaseNotifier.pending(applicationContext, request.anilistId, request.episode, doneTag(request).hashCode())
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
@@ -133,7 +131,7 @@ class DownloadWorker @AssistedInject constructor(
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(doneTag(request), DONE_ID, n) }
+        postNotification(applicationContext, doneTag(request), DONE_ID, n)
     }
 
     companion object {
