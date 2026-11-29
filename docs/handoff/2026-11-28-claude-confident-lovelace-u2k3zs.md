@@ -23,8 +23,7 @@ Torrent throughput/start-up/seek fixes, per-network speed, stream outlook and li
 
 ## Untested
 - Gradle runs here (`scripts/setup-sdk.sh` + Maven mirror init script): full CI suite passes on Linux.
-- Owner's Windows `check.ps1`: 3 integration tests read zeros for finished pieces: `PieceReader` reads the file,
-  which Windows doesn't keep in step with libtorrent's mmap writes. Windows now uses POSIX disk I/O
-  (`MAPPED_WRITES_VISIBLE_TO_READS`); not rerun there yet. Shared storage on Android likely had the same gap.
+- Windows: `PieceReader` read zeros for finished pieces (file reads miss libtorrent's mmap writes there), so it
+  uses POSIX disk I/O (`MAPPED_WRITES_VISIBLE_TO_READS`); owner's rerun passed the torrent tests.
 - Lint's Kotlin analysis crashed now and then (owner's Windows run, once here; never on demand): lint now runs out
   of process (`android.experimental.runLintInProcess=false`), unproven. Swarm constants are guesses.
