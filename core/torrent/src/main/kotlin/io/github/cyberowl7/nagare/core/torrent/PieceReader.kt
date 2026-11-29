@@ -1,18 +1,30 @@
 package io.github.cyberowl7.nagare.core.torrent
 
+import io.github.cyberowl7.nagare.core.model.DebugLog
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.BitSet
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** What [PieceReader] needs from a torrent: piece state and a way to ask for pieces urgently. */
 interface PieceAccess {
-    /** Whether [piece] is on disk, as far as the engine knows. Asked on every read, so it must be cheap. */
+    /** Whether [piece] is downloaded and checked, as far as the engine knows. Asked often, so it must be cheap. */
     fun havePiece(piece: Int): Boolean
 
-    /** Asks libtorrent itself whether [piece] is on disk (slower than [havePiece]), in case a report was missed. */
+    /**
+     * Whether [piece] is known to be in the file, so it can be read. Can lag [havePiece]: libtorrent may report a piece
+     * before writing all of it. Cheap, like [havePiece].
+     */
+    fun readable(piece: Int): Boolean = havePiece(piece)
+
+    /**
+     * Asks libtorrent itself whether [piece] is in the file (slower than [readable]): for a piece reported but maybe
+     * not written yet, or in case a report was missed.
+     */
     fun recheckPiece(piece: Int): Boolean = havePiece(piece)
 
     /** Called for each piece libtorrent reports finished. */
@@ -26,6 +38,9 @@ interface PieceAccess {
 
     /** Drops [pieces], requested earlier and left behind by a jump, back to normal priority. */
     fun deprioritize(pieces: List<Int>)
+
+    /** [piece]'s SHA-1 from the torrent, as hex, for debug mode's check of what's on disk; null when unknown. */
+    fun pieceSha1(piece: Int): String? = null
 }
 
 /**
@@ -77,6 +92,13 @@ class PieceReader(
 
     private var raf: RandomAccessFile? = null
 
+    /** Debug mode: pieces whose bytes on disk were checked against their hash. */
+    private val verified = BitSet()
+
+    /** Where the last read ended, to log jumps (debug mode). */
+    @Volatile
+    private var lastReadEnd = -1L
+
     /** The piece most recently read; the engine reports buffer health ahead of it. */
     val currentPiece: Int get() = lastPiece
 
@@ -95,16 +117,69 @@ class PieceReader(
         if (closed) throw IOException("Stream closed")
         if (position >= this.length) return -1
         val piece = pieceAt(position)
+        if (DebugLog.enabled && position != lastReadEnd) DebugLog.log("reader") { "$fileName: read jumps to $position (piece $piece)" }
         requestAround(piece)
-        awaitPiece(piece, cancelled)
+        val waitStart = System.nanoTime()
+        try {
+            awaitPiece(piece, cancelled)
+        } catch (e: IOException) {
+            DebugLog.log("reader") { "$fileName: no piece $piece after ${(System.nanoTime() - waitStart) / 1_000_000} ms: ${e.message}" }
+            throw e
+        }
+        if (DebugLog.enabled) {
+            val waitedMs = (System.nanoTime() - waitStart) / 1_000_000
+            if (waitedMs >= 50) DebugLog.log("reader") { "$fileName: waited $waitedMs ms for piece $piece" }
+            verifyOnce(piece)
+        }
         // Read at most to the end of this piece so we never return bytes that aren't verified yet.
         val pieceEnd = (piece + 1).toLong() * pieceLength - fileOffset
         val n = minOf(length.toLong(), this.length - position, pieceEnd - position).toInt()
         val f = openFile()
         synchronized(f) {
             f.seek(position)
-            return f.read(buffer, offset, n)
+            return f.read(buffer, offset, n).also { if (it > 0) lastReadEnd = position + it }
         }
+    }
+
+    /**
+     * Debug mode: checks [piece]'s bytes in the file against its hash the first time it's served, and logs a mismatch
+     * (how many bytes are zero, and whether the file has them a moment later). Pieces shared with another file of the
+     * torrent aren't checked: only part of them is in this file.
+     */
+    private fun verifyOnce(piece: Int) {
+        synchronized(verified) { if (verified[piece]) return else verified.set(piece) }
+        val start = piece.toLong() * pieceLength - fileOffset
+        if (start < 0 || start + pieceLength > length) return
+        val expected = access.pieceSha1(piece) ?: return
+        val result = checkPiece(start, expected)
+        if (result == null) return
+        DebugLog.log("verify") { "$fileName: piece $piece served but the file doesn't match its hash: $result" }
+        // A piece reported finished before its bytes were written shows up here a moment later.
+        Thread {
+            for (delayMs in listOf(250L, 1_000L, 5_000L)) {
+                Thread.sleep(delayMs)
+                if (closed) return@Thread
+                val again = checkPiece(start, expected)
+                DebugLog.log("verify") {
+                    if (again == null) "$fileName: piece $piece matches its hash ${delayMs} ms later" else "$fileName: piece $piece still wrong after ${delayMs} ms: $again"
+                }
+                if (again == null) return@Thread
+            }
+        }.apply { isDaemon = true; name = "nagare-verify" }.start()
+    }
+
+    /** Null when the piece at [start] in the file has the SHA-1 [expectedHex]; else what's wrong with it. */
+    private fun checkPiece(start: Long, expectedHex: String): String? = try {
+        val bytes = ByteArray(pieceLength)
+        RandomAccessFile(file, "r").use { f ->
+            f.seek(start)
+            f.readFully(bytes)
+        }
+        val actual = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+        if (actual.equals(expectedHex, ignoreCase = true)) null
+        else "${bytes.count { it == 0.toByte() }} of ${bytes.size} bytes are zero, first at ${bytes.indexOfFirst { it == 0.toByte() }}"
+    } catch (e: IOException) {
+        "couldn't read it: ${e.message}"
     }
 
     private fun requestAround(piece: Int) {
@@ -157,20 +232,30 @@ class PieceReader(
             // and the engine's thread takes the lock to report finished pieces.
             val askNow = lock.withLock { waitForPiece(piece, deadline, checkedAt) }
             if (!askNow) return
-            checkedAt = System.nanoTime()
-            // In case the piece's finished report was missed (the alert queue overflowed, say).
+            // Whether a reported piece is in the file yet, or in case its report was missed (the alert queue
+            // overflowed, say).
             if (access.recheckPiece(piece)) return
-            if (cancelled()) throw IOException("Reader went away")
+            if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) {
+                checkedAt = System.nanoTime()
+                if (cancelled()) throw IOException("Reader went away")
+            }
+            // Reported but not in the file yet: libtorrent writes it within moments.
+            if (access.havePiece(piece)) Thread.sleep(WRITE_POLL_MS)
         }
     }
 
-    /** Waits under the lock; true when it's time to ask whether the reader went away, false once [piece] is there. */
+    /**
+     * Waits under the lock; false once [piece] can be read, true when it's time to ask libtorrent (outside the lock:
+     * asking blocks for a moment, and the engine's thread takes the lock to report pieces): whether a reported piece
+     * is in the file yet, and whether the reader went away.
+     */
     private fun waitForPiece(piece: Int, deadline: Long, checkedAt: Long): Boolean {
-        while (!access.havePiece(piece)) {
+        while (!access.readable(piece)) {
             if (closed) throw IOException("Stream closed")
             if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) return true
             val left = deadline - System.nanoTime()
             if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
+            if (access.havePiece(piece)) return true
             // Poll as a safety net in case a piece-finished notification is missed.
             pieceArrived.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(500)), TimeUnit.NANOSECONDS)
         }
@@ -199,6 +284,8 @@ class PieceReader(
 
     private companion object {
         val CANCEL_CHECK_NS = TimeUnit.MILLISECONDS.toNanos(400)
+        /** How often to ask whether a reported piece is in the file yet. */
+        const val WRITE_POLL_MS = 5L
     }
 
     override fun close() {

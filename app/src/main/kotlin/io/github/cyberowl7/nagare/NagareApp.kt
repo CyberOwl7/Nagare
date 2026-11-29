@@ -15,6 +15,7 @@ import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.di.DataModule
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.debug.DebugMode
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.notify.ReleaseNotifier
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
@@ -42,6 +43,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject lateinit var networks: NetworkSpeedTracker
 
+    @Inject lateinit var debugMode: DebugMode
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -49,6 +52,7 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         // First, so a crash while Hilt injects is kept too.
         CrashLog.install(this)
         super.onCreate()
+        debugMode.start()
         // Torrents moved off shared storage (see DataModule.torrentDir); free what the old folder holds.
         appScope.launch(Dispatchers.IO) { DataModule.legacyTorrentDir(this@NagareApp)?.takeIf { it.exists() }?.deleteRecursively() }
         syncScheduler.schedulePeriodic()

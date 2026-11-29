@@ -91,6 +91,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.cyberowl7.nagare.core.model.DebugLog
+import io.github.cyberowl7.nagare.debug.DebugEventLogger
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.SkipMode
@@ -234,6 +236,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 extractorsFactory = DefaultExtractorsFactory(),
                 renderersFactory = renderers,
             )
+        // Debug mode: every player event (formats, decoders, buffering, dropped frames, errors) into the debug log.
+        if (DebugLog.enabled) p.addAnalyticsListener(DebugEventLogger())
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .apply { settings.preferredAudioLanguage.takeIf { it.isNotBlank() }?.let { setPreferredAudioLanguage(it) } }
             .apply { settings.preferredSubtitleLanguage.takeIf { it.isNotBlank() }?.let { setPreferredTextLanguage(it) } }

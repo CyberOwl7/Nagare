@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
@@ -191,6 +192,7 @@ class PlayerViewModel @Inject constructor(
             _state.update { it.copy(resolving = false, error = "No streams found for this episode." + why.orEmpty()) }
             return null
         }
+        DebugLog.log("player") { "episode ${r.episode}: ${found.streams.size} streams, playing ${describe(pick)} [${pick.key}]" }
         _state.update { it.copy(candidates = found.streams, currentKey = pick.key, resolvingText = "Starting ${describe(pick)}…") }
         return PlaybackRequest.from(r.anilistId, r.episode, r.title, pick)
     }
@@ -258,6 +260,7 @@ class PlayerViewModel @Inject constructor(
     /** Switches to [stream] for the current episode, resuming where playback was. */
     fun switchTo(stream: Stream) {
         val s = _state.value
+        DebugLog.log("player") { "switch to ${describe(stream)} [${stream.key}] from [${s.currentKey}]" }
         start(
             PlaybackRequest.from(request.anilistId, request.episode, request.title, stream),
             candidates = s.candidates,
@@ -302,7 +305,10 @@ class PlayerViewModel @Inject constructor(
                     StreamStats.State.BUFFERING -> Swarm.looksSlow(waited, st.downloadRate, bitrate)
                     else -> false
                 }
-                if (slow) _state.update { it.copy(slow = true) }
+                if (slow) {
+                    DebugLog.log("player") { "stream looks slow: $st, buffering for $waited ms, needs ${bitrate ?: "?"} B/s" }
+                    _state.update { it.copy(slow = true) }
+                }
             }
         }
     }
@@ -348,6 +354,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onPlayerError(generation: Int, message: String) {
+        DebugLog.log("player") { "player error (media $generation, current ${published?.first}): $message" }
         // The previous media failing while another is prepared (its stream was just closed) isn't this one's error.
         if (generation != published?.first || _state.value.resolving) return
         _state.update { it.copy(error = message, tried = it.tried + setOfNotNull(it.currentKey)) }

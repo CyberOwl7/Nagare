@@ -103,6 +103,8 @@ data class AppSettings(
     val videoFit: VideoFit = VideoFit.FIT,
     /** Swipes on the video: sideways to seek, up and down for brightness (left) and volume (right). */
     val playerGestures: Boolean = true,
+    /** Settings → Debug: records what the player and torrent engine do, to share when something goes wrong. */
+    val debugMode: Boolean = false,
 )
 
 /** Presets offered for the torrent cache, in MiB; 0 = no limit. */
@@ -166,6 +168,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val skipMode = stringPreferencesKey("skip_mode")
         val videoFit = stringPreferencesKey("video_fit")
         val playerGestures = booleanPreferencesKey("player_gestures")
+        val debugMode = booleanPreferencesKey("debug_mode")
+        val mappedDiskIo = booleanPreferencesKey("mapped_disk_io_test")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -191,6 +195,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
                 preload = p[K.preload] ?: d.torrent.preload,
+                // An experiment of debug mode's: turning debug mode off goes back to the safe default.
+                mappedDiskIo = (p[K.mappedDiskIo] ?: d.torrent.mappedDiskIo) && (p[K.debugMode] ?: d.debugMode),
             ),
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
@@ -230,6 +236,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             skipMode = enumOr(p[K.skipMode], d.skipMode),
             videoFit = enumOr(p[K.videoFit], d.videoFit),
             playerGestures = p[K.playerGestures] ?: d.playerGestures,
+            debugMode = p[K.debugMode] ?: d.debugMode,
         )
     }
 
@@ -302,6 +309,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setSkipMode(v: SkipMode) = store.edit { it[K.skipMode] = v.name }
     suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
     suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
+    suspend fun setDebugMode(v: Boolean) = store.edit { it[K.debugMode] = v }
+    suspend fun setMappedDiskIo(v: Boolean) = store.edit { it[K.mappedDiskIo] = v }
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
         val current = it[K.mutedAlerts].orEmpty()
         it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()

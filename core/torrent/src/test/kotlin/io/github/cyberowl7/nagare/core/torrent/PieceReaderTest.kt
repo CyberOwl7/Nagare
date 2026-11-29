@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.torrent
 
 import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.model.DebugLog
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -51,6 +52,58 @@ class PieceReaderTest {
         // The first read keeps the start-up deadlines. Nothing before the file's start is missing: sequential download
         // fetches the window in order without raising it.
         assertThat(access.requests.first()).isEqualTo(Request(urgent = listOf(3), ahead = emptyList(), jump = false))
+    }
+
+    @Test
+    fun `debug mode checks a served piece against its hash and logs one that doesn't match`() {
+        val lines = CopyOnWriteArrayList<String>()
+        DebugLog.sink = DebugLog.Sink { tag, message -> lines += "$tag: $message" }
+        try {
+            lateinit var bytes: ByteArray
+            fun sha1(from: Int) = java.security.MessageDigest.getInstance("SHA-1").digest(bytes.copyOfRange(from, from + 100))
+                .joinToString("") { "%02x".format(it) }
+            // Piece 3 is file bytes 50..149 and has its right hash; piece 4 (150..249) stands for one whose bytes
+            // aren't in the file yet.
+            val access = object : FakeAccess() {
+                override fun pieceSha1(piece: Int) = when (piece) { 3 -> sha1(50); 4 -> "00".repeat(20); else -> null }
+            }.apply { have += listOf(3, 4) }
+            val (r, b) = reader(access)
+            bytes = b
+            val buf = ByteArray(10)
+            r.read(50, buf, 0, 10)
+            r.read(150, buf, 0, 10)
+            r.read(160, buf, 0, 10) // checked once only
+
+            val verify = lines.filter { it.startsWith("verify:") && "served" in it }
+            assertThat(verify).hasSize(1)
+            assertThat(verify.single()).contains("piece 4 served but the file doesn't match its hash")
+            r.close()
+        } finally {
+            DebugLog.sink = null
+        }
+    }
+
+    @Test
+    fun `a piece reported finished is served only once it's in the file`() {
+        // libtorrent's memory-mapped back-end reports a piece once it passes its check, maybe before writing all of
+        // it: the file still had zeros there, which played as corrupt video.
+        val written = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+        val access = object : FakeAccess() {
+            override fun readable(piece: Int) = piece in written
+            override fun recheckPiece(piece: Int) = piece in written
+        }.apply { have += 5 }
+        val (r, bytes) = reader(access)
+        val buf = ByteArray(10)
+        var n = -1
+        val read = thread { n = r.read(300, buf, 0, 10) } // file 300 = torrent 550 = piece 5
+        read.join(150)
+        assertThat(read.isAlive).isTrue()
+
+        written += 5
+        read.join(2_000)
+        assertThat(read.isAlive).isFalse()
+        assertThat(n).isEqualTo(10)
+        assertThat(buf).isEqualTo(bytes.copyOfRange(300, 310))
     }
 
     @Test

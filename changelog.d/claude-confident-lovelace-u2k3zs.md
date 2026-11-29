@@ -8,6 +8,8 @@
   slow) from its seeders, size and the network's speed.
 - The player's torrent status shows the swarm's seeders and leechers, and the upload rate.
 - After a crash, Nagare shows a report at the next start that can be shared or copied.
+- Settings → Debug: a debug mode that records what the player, the torrent engine and the local stream server do
+  (and checks each played piece against its hash), and shares it with Android's record of recent crashes.
 
 ### Changed
 
@@ -23,3 +25,6 @@
   priorities set right after choosing the file were overwritten when libtorrent applied the file priorities.
 - Playing a torrent crashed Nagare and Android's "Media picker" a few seconds after it started loading: torrent
   files are now kept in Nagare's internal storage instead of shared storage, and the old folder is cleared.
+- Torrent episodes played a few seconds and then turned corrupt: the disk engine reported pieces finished before
+  they were written, and Nagare played them early. It now waits until each piece is in the file, and torrents use
+  the plain disk engine again: Nagare crashed with the fast one.
