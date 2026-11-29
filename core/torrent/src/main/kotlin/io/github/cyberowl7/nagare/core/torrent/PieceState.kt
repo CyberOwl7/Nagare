@@ -13,8 +13,8 @@ internal class PieceState(numPieces: Int) {
     private val reported = BitSet(numPieces)
     private val written = BitSet(numPieces)
 
-    /** Debug mode: when each piece was reported, to log how long it took to reach the file. */
-    private val reportedAt = HashMap<Int, Long>()
+    /** Debug mode: when a reported piece was first found not in the file yet, to log how long the reader waited. */
+    private val waitingSince = HashMap<Int, Long>()
 
     @Synchronized
     fun isReported(piece: Int): Boolean = reported[piece]
@@ -25,7 +25,12 @@ internal class PieceState(numPieces: Int) {
     @Synchronized
     fun markReported(piece: Int) {
         reported.set(piece)
-        if (DebugLog.enabled && !written[piece]) reportedAt[piece] = System.nanoTime()
+    }
+
+    /** The reader asked for a reported [piece] that isn't in the file yet. */
+    @Synchronized
+    fun noteNotWritten(piece: Int) {
+        if (DebugLog.enabled && reported[piece] && !written[piece]) waitingSince.putIfAbsent(piece, System.nanoTime())
     }
 
     @Synchronized
@@ -33,9 +38,8 @@ internal class PieceState(numPieces: Int) {
         reported.set(piece)
         if (written[piece]) return
         written.set(piece)
-        reportedAt.remove(piece)?.let { at ->
-            val ms = (System.nanoTime() - at) / 1_000_000
-            if (ms > 0) DebugLog.log("torrent") { "piece $piece reached the file $ms ms after passing its check" }
+        waitingSince.remove(piece)?.let { at ->
+            DebugLog.log("torrent") { "piece $piece: waited ${(System.nanoTime() - at) / 1_000_000} ms for it to reach the file after its check" }
         }
     }
 }

@@ -243,6 +243,27 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
+        // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
+        val seeded = seedBatch()
+        val torrents = engine(seeded)
+        torrents.start()
+        // Nobody has this torrent: its open waits for metadata until cancelled.
+        val other = launch(Dispatchers.IO) {
+            runCatching { torrents.open(StreamSource.Torrent("ab".repeat(20)), episode = null, displayName = null, metadataTimeoutMs = 60_000) }
+        }
+        withTimeout(10_000) { torrents.stats.first { it?.state == StreamStats.State.FETCHING_METADATA } }
+
+        torrents.preload(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show")
+        val limit = { torrents.handleFor(seeded.hash)?.downloadLimit }
+        withTimeout(30_000) { while ((limit() ?: 0) <= 0) kotlinx.coroutines.delay(50) }
+        assertThat(limit()).isAtMost(64 * 1024)
+
+        other.cancel()
+        withTimeout(10_000) { while ((limit() ?: 1) > 0) kotlinx.coroutines.delay(50) }
+    }
+
+    @Test
     fun `a background download keeps the whole episode, which then plays without peers`() = runBlocking {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")

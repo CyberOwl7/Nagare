@@ -28,3 +28,7 @@
 - Torrent episodes played a few seconds and then turned corrupt: the disk engine reported pieces finished before
   they were written, and Nagare played them early. It now waits until each piece is in the file, and torrents use
   the plain disk engine again: Nagare crashed with the fast one.
+- A stream started slowly while Nagare was fetching the start of another episode in the background: that episode
+  now waits while another one plays and still needs data.
+- Streams with many peers start sooner: peers finish the pieces they've started before starting new ones, so the
+  player gets whole pieces earlier.
