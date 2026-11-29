@@ -16,8 +16,7 @@ Torrent speed-ups, per-network speed and limits, then on-device crashes and corr
 - Engine: alert mask cut to what's used; `request_queue_time` 1 s; deadlines only on the next ~8 MB and missing
   start-up pieces, which stay urgent across jumps; `awaitFilePriorities` before piece priorities; reader piece
   state is a `BitSet` from piece-finished alerts. Rejected: 7/6/4 priorities, `set_sequential_range`.
-- Networks (owner chose): no location permission, so Wi-Fi/Ethernet/VPN ids hash gateway + subnet + IPv4 DNS +
-  search domain (`NetworkIds`); mobile = MCC+MNC. Identical router defaults collide.
+- Networks (owner chose): no location permission; ids hash gateway + subnet + DNS + domain, mobile = MCC+MNC.
 - Measuring (owner chose): streams' best 10 s rates (`SustainedRate`) + "Test speed" (speed.cloudflare.com).
 - Estimates (`NetworkSpeeds`): capacity = median of last 3 tests, else best stream, else Android's estimate. Swarm
   ≈ k × (seeders + 0.25 leechers)^0.7, k learned (default 300 KB/s). Verdict: ≥2× smooth, ≥1.25 plays, ≥0.9 may buffer.
