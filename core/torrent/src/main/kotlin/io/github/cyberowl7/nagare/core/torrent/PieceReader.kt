@@ -12,10 +12,19 @@ import kotlin.concurrent.withLock
 
 /** What [PieceReader] needs from a torrent: piece state and a way to ask for pieces urgently. */
 interface PieceAccess {
-    /** Whether [piece] is on disk, as far as the engine knows. Asked on every read, so it must be cheap. */
+    /** Whether [piece] is downloaded and checked, as far as the engine knows. Asked often, so it must be cheap. */
     fun havePiece(piece: Int): Boolean
 
-    /** Asks libtorrent itself whether [piece] is on disk (slower than [havePiece]), in case a report was missed. */
+    /**
+     * Whether [piece] is known to be in the file, so it can be read. Can lag [havePiece]: libtorrent may report a piece
+     * before writing all of it. Cheap, like [havePiece].
+     */
+    fun readable(piece: Int): Boolean = havePiece(piece)
+
+    /**
+     * Asks libtorrent itself whether [piece] is in the file (slower than [readable]): for a piece reported but maybe
+     * not written yet, or in case a report was missed.
+     */
     fun recheckPiece(piece: Int): Boolean = havePiece(piece)
 
     /** Called for each piece libtorrent reports finished. */
@@ -223,20 +232,30 @@ class PieceReader(
             // and the engine's thread takes the lock to report finished pieces.
             val askNow = lock.withLock { waitForPiece(piece, deadline, checkedAt) }
             if (!askNow) return
-            checkedAt = System.nanoTime()
-            // In case the piece's finished report was missed (the alert queue overflowed, say).
+            // Whether a reported piece is in the file yet, or in case its report was missed (the alert queue
+            // overflowed, say).
             if (access.recheckPiece(piece)) return
-            if (cancelled()) throw IOException("Reader went away")
+            if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) {
+                checkedAt = System.nanoTime()
+                if (cancelled()) throw IOException("Reader went away")
+            }
+            // Reported but not in the file yet: libtorrent writes it within moments.
+            if (access.havePiece(piece)) Thread.sleep(WRITE_POLL_MS)
         }
     }
 
-    /** Waits under the lock; true when it's time to ask whether the reader went away, false once [piece] is there. */
+    /**
+     * Waits under the lock; false once [piece] can be read, true when it's time to ask libtorrent (outside the lock:
+     * asking blocks for a moment, and the engine's thread takes the lock to report pieces): whether a reported piece
+     * is in the file yet, and whether the reader went away.
+     */
     private fun waitForPiece(piece: Int, deadline: Long, checkedAt: Long): Boolean {
-        while (!access.havePiece(piece)) {
+        while (!access.readable(piece)) {
             if (closed) throw IOException("Stream closed")
             if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) return true
             val left = deadline - System.nanoTime()
             if (left <= 0) throw IOException("Timed out waiting for data (piece $piece)")
+            if (access.havePiece(piece)) return true
             // Poll as a safety net in case a piece-finished notification is missed.
             pieceArrived.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(500)), TimeUnit.NANOSECONDS)
         }
@@ -265,6 +284,8 @@ class PieceReader(
 
     private companion object {
         val CANCEL_CHECK_NS = TimeUnit.MILLISECONDS.toNanos(400)
+        /** How often to ask whether a reported piece is in the file yet. */
+        const val WRITE_POLL_MS = 5L
     }
 
     override fun close() {

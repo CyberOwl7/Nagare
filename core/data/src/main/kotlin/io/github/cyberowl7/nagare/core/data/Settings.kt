@@ -169,7 +169,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val videoFit = stringPreferencesKey("video_fit")
         val playerGestures = booleanPreferencesKey("player_gestures")
         val debugMode = booleanPreferencesKey("debug_mode")
-        val mappedDiskIo = booleanPreferencesKey("mapped_disk_io")
+        val posixDiskIo = booleanPreferencesKey("posix_disk_io")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -196,7 +196,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
                 preload = p[K.preload] ?: d.torrent.preload,
                 // An experiment of debug mode's: turning debug mode off goes back to the safe default.
-                mappedDiskIo = (p[K.mappedDiskIo] ?: d.torrent.mappedDiskIo) && (p[K.debugMode] ?: d.debugMode),
+                posixDiskIo = (p[K.posixDiskIo] ?: d.torrent.posixDiskIo) && (p[K.debugMode] ?: d.debugMode),
             ),
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
@@ -310,7 +310,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
     suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
     suspend fun setDebugMode(v: Boolean) = store.edit { it[K.debugMode] = v }
-    suspend fun setMappedDiskIo(v: Boolean) = store.edit { it[K.mappedDiskIo] = v }
+    suspend fun setPosixDiskIo(v: Boolean) = store.edit { it[K.posixDiskIo] = v }
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
         val current = it[K.mutedAlerts].orEmpty()
         it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()

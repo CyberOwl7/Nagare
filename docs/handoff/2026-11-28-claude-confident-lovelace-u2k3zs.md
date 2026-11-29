@@ -8,8 +8,9 @@ Torrent speed-ups, per-network speed and limits, then on-device crashes and corr
   + `CrashLog` report: that crash was SIGSEGV in Nagare's process (signaled, foreground).
 - Corrupt playback + SIGSEGV again on 0.1.6 (owner): libtorrent's mmap back-end hashes blocks from its store buffer
   and reports a piece finished before they're written; `PieceReader` reads the file, gets zeros (also the Windows
-  test failures). POSIX disk I/O again by default; mmap only as debug mode's experiment (`mappedDiskIo`, gated by
-  `debugMode`). Untested on the phone. A real fix for mmap speed: read through libtorrent, or verify before serving.
+  test failures). 0.1.7's POSIX fallback fixed it but was slow; now `PieceState` serves a piece only once
+  `have_piece()` (true once written) says so; POSIX is a debug comparison (`posixDiskIo`). `read_piece` rejected:
+  libtorrent4j gives only a native pointer. Untested on the phone.
 - Debug mode: `DebugLog` (core:model) → `FileSink` in `filesDir/debug` (2 × 4 MB); `DebugMode.export` adds exits +
   logcat. Debug mode hashes each served piece (`verify:` lines). Settings line leaves out keys on purpose.
 - Engine: alert mask cut to what's used; `request_queue_time` 1 s; deadlines only on the next ~8 MB and missing

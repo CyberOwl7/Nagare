@@ -25,6 +25,6 @@
   priorities set right after choosing the file were overwritten when libtorrent applied the file priorities.
 - Playing a torrent crashed Nagare and Android's "Media picker" a few seconds after it started loading: torrent
   files are now kept in Nagare's internal storage instead of shared storage, and the old folder is cleared.
-- Torrent episodes played a few seconds and then turned corrupt: the faster disk engine reported pieces finished
-  before they were written, and Nagare played them early. Torrents use the safe engine again (the fast one is an
-  experiment under Settings → Debug).
+- Torrent episodes played a few seconds and then turned corrupt: the disk engine reported pieces finished before
+  they were written, and Nagare played them early. It now waits until each piece is in the file, and keeps the fast
+  engine.

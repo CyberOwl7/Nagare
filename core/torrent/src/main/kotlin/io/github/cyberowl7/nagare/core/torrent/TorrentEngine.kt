@@ -57,7 +57,6 @@ import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.io.IOException
-import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -75,11 +74,10 @@ data class TorrentSettings(
     /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
     val preload: Boolean = true,
     /**
-     * libtorrent's memory-mapped disk back-end instead of POSIX file I/O (Settings → Debug; applies when the session
-     * next starts). Faster on Gigabit, but it can report a piece finished before all of it is in the file, which
-     * [PieceReader] then reads as zeros: an experiment, not a default.
+     * libtorrent's POSIX disk back-end instead of its memory-mapped one (Settings → Debug, to compare; applies when the
+     * session next starts). Much slower with a big swarm: all disk work runs on the thread that serves the peers.
      */
-    val mappedDiskIo: Boolean = false,
+    val posixDiskIo: Boolean = false,
 )
 
 /** Live numbers for the player overlay. */
@@ -263,12 +261,12 @@ class TorrentEngine(
         // A saved DHT routing table means the first peers come from nodes we already know, not a fresh bootstrap.
         val saved = stateFile?.takeIf { it.isFile && it.length() > 0 }?.let { f -> runCatching { SessionParams(f.readBytes()) }.getOrNull() }
         val params = saved?.apply { setSettings(buildSettings(settings)) } ?: SessionParams(buildSettings(settings))
-        // POSIX file I/O writes each block before the piece is hash-checked, so a finished piece is in the file, where
-        // PieceReader reads it. libtorrent's default back-end (memory-mapped files, a pool of disk and hashing threads)
-        // is much faster on Gigabit, but hashes blocks still waiting in its store buffer and reports the piece finished
-        // before they're written: the reader got zeros (corrupt video on a phone, failing tests on Windows).
-        if (settings.mappedDiskIo) params.setDefaultDiskIO() else params.setPosixDiskIO()
-        DebugLog.log("torrent") { "session start: ${if (settings.mappedDiskIo) "memory-mapped" else "POSIX"} disk I/O, $settings" }
+        // libtorrent's default disk back-end: memory-mapped files served by a pool of disk and hashing threads. The
+        // POSIX back-end does every block write, hash check and upload read on the network thread that also serves all
+        // peers, which holds a big swarm far below the line's speed. The default one can report a piece finished
+        // before it's all in the file: PieceReader waits until it is (PieceState).
+        if (settings.posixDiskIo) params.setPosixDiskIO() else params.setDefaultDiskIO()
+        DebugLog.log("torrent") { "session start: ${if (settings.posixDiskIo) "POSIX" else "memory-mapped"} disk I/O, $settings" }
         session.start(params)
         // SessionManager.start enables every alert category; keep only the ones the engine listens to.
         session.applySettings(SettingsPack().setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMask()))
@@ -1019,12 +1017,12 @@ class TorrentEngine(
     }
 
     /**
-     * A stream's view of its torrent. Which pieces are on disk is kept here from libtorrent's finished-piece alerts:
-     * asking the handle blocks until libtorrent's network thread answers, which is slow on a busy swarm, and the
-     * reader asks on every read.
+     * A stream's view of its torrent, kept from libtorrent's finished-piece alerts ([PieceState]): asking the handle
+     * blocks until libtorrent's network thread answers, which is slow on a busy swarm, and the reader asks often. The
+     * handle is asked only whether a reported piece is in the file yet, once per piece.
      */
     private class HandlePieceAccess(private val handle: TorrentHandle, numPieces: Int) : PieceAccess {
-        private val have = BitSet(numPieces)
+        private val state = PieceState(numPieces)
         private val info by lazy { runCatching { handle.torrentFile() }.getOrNull() }
 
         /** v2-only torrents have no SHA-1 piece hashes. */
@@ -1036,19 +1034,20 @@ class TorrentEngine(
             runCatching {
                 val status = handle.status(TorrentHandle.QUERY_PIECES)
                 val pieces = status.pieces()
-                val found = (0 until pieces.size()).filter(pieces::getBit)
-                synchronized(have) { found.forEach { have.set(it) } }
+                // The handle's pieces are the ones in the file.
+                (0 until pieces.size()).filter(pieces::getBit).forEach(state::markWritten)
             }
         }
 
-        override fun havePiece(piece: Int): Boolean = synchronized(have) { have[piece] }
+        override fun havePiece(piece: Int): Boolean = state.isReported(piece)
 
+        override fun readable(piece: Int): Boolean = state.isWritten(piece)
+
+        // have_piece() turns true once the piece is in the file, not when it passes its check.
         override fun recheckPiece(piece: Int): Boolean =
-            havePiece(piece) || (handle.isValid && handle.havePiece(piece)).also { if (it) onPieceFinished(piece) }
+            readable(piece) || (handle.isValid && handle.havePiece(piece)).also { if (it) state.markWritten(piece) }
 
-        override fun onPieceFinished(piece: Int) {
-            synchronized(have) { have.set(piece) }
-        }
+        override fun onPieceFinished(piece: Int) = state.markReported(piece)
 
         override fun deprioritize(pieces: List<Int>) {
             if (!handle.isValid) return

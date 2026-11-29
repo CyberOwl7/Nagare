@@ -84,6 +84,29 @@ class PieceReaderTest {
     }
 
     @Test
+    fun `a piece reported finished is served only once it's in the file`() {
+        // libtorrent's memory-mapped back-end reports a piece once it passes its check, maybe before writing all of
+        // it: the file still had zeros there, which played as corrupt video.
+        val written = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+        val access = object : FakeAccess() {
+            override fun readable(piece: Int) = piece in written
+            override fun recheckPiece(piece: Int) = piece in written
+        }.apply { have += 5 }
+        val (r, bytes) = reader(access)
+        val buf = ByteArray(10)
+        var n = -1
+        val read = thread { n = r.read(300, buf, 0, 10) } // file 300 = torrent 550 = piece 5
+        read.join(150)
+        assertThat(read.isAlive).isTrue()
+
+        written += 5
+        read.join(2_000)
+        assertThat(read.isAlive).isFalse()
+        assertThat(n).isEqualTo(10)
+        assertThat(buf).isEqualTo(bytes.copyOfRange(300, 310))
+    }
+
+    @Test
     fun `blocks until the piece arrives`() {
         val access = FakeAccess()
         val (r, bytes) = reader(access)
