@@ -85,6 +85,17 @@ class TorrentEngineIntegrationTest {
     private fun readAll(url: String): ByteArray =
         (URL(url).openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }.inputStream.readBytes()
 
+    /**
+     * Sizes and the first difference only: Truth prints a mismatch of megabytes as hex, which ran Gradle's test
+     * worker out of memory and hid which test failed.
+     */
+    private fun assertSameBytes(actual: ByteArray, expected: ByteArray) {
+        if (actual.contentEquals(expected)) return
+        val at = (0 until minOf(actual.size, expected.size)).firstOrNull { actual[it] != expected[it] } ?: minOf(actual.size, expected.size)
+        fun around(b: ByteArray) = b.copyOfRange(at.coerceAtMost(b.size), (at + 16).coerceAtMost(b.size)).joinToString(" ") { "%02x".format(it) }
+        throw AssertionError("got ${actual.size} bytes, expected ${expected.size}; first difference at byte $at: got [${around(actual)}], expected [${around(expected)}]")
+    }
+
     @Test
     fun `streams the requested episode from a hybrid v1+v2 batch opened from its v1 magnet`() = streamsEpisode(seedBatch())
 
@@ -104,10 +115,10 @@ class TorrentEngineIntegrationTest {
             readTimeout = 30_000
         }
         assertThat(tail.responseCode).isEqualTo(206)
-        assertThat(tail.inputStream.readBytes()).isEqualTo(ep2.readBytes().copyOfRange(2_000_000, 2_001_000))
+        assertSameBytes(tail.inputStream.readBytes(), ep2.readBytes().copyOfRange(2_000_000, 2_001_000))
 
         val full = (URL(stream.url).openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }
-        assertThat(full.inputStream.readBytes()).isEqualTo(ep2.readBytes())
+        assertSameBytes(full.inputStream.readBytes(), ep2.readBytes())
 
         // Only the chosen file is wanted.
         val files = stream.handle.torrentFile().files()
@@ -126,7 +137,7 @@ class TorrentEngineIntegrationTest {
         val e = engine(seeded, cache)
         val source = StreamSource.Torrent(seeded.hash)
         val first = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
-        assertThat(readAll(first.url)).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(readAll(first.url), seeded.ep2.readBytes())
 
         // Like Retry or the next episode of the same batch: close, then open the same torrent at once.
         e.close(first)
@@ -135,7 +146,7 @@ class TorrentEngineIntegrationTest {
         // Outlive the grace period: the old stream's removal must not take the new one's files with it.
         Thread.sleep(4_000)
         assertThat(second.handle.isValid).isTrue()
-        assertThat(readAll(second.url)).isEqualTo(seeded.ep1.readBytes())
+        assertSameBytes(readAll(second.url), seeded.ep1.readBytes())
         assertThat(File(cache, source.infoHash).exists()).isTrue()
         e.close(second)
     }
@@ -146,7 +157,7 @@ class TorrentEngineIntegrationTest {
         val cache = tmp.newFolder("cache")
         val e = engine(seeded, cache)
         val stream = e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000)
-        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         e.close(stream)
         val deadline = System.currentTimeMillis() + 20_000
         while ((stream.handle.isValid || File(cache, stream.infoHash).exists()) && System.currentTimeMillis() < deadline) {
@@ -184,7 +195,7 @@ class TorrentEngineIntegrationTest {
         val source = StreamSource.Torrent(seeded.hash)
         val first = engine(seeded, metadata = metadata)
         val stream = first.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
-        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         val saved = File(metadata, "${source.infoHash}.torrent")
         val deadline = System.currentTimeMillis() + 10_000
         while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
@@ -208,7 +219,7 @@ class TorrentEngineIntegrationTest {
         val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(stream.file.name).isEqualTo(seeded.ep2.name)
         Thread.sleep(500) // the preload must not reset the priorities open() set, nor remove the torrent
-        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         assertThat(stream.handle.isValid).isTrue()
         e.close(stream)
     }
@@ -245,14 +256,14 @@ class TorrentEngineIntegrationTest {
         val deadline = System.currentTimeMillis() + 10_000
         while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
         first.stop()
-        assertThat(File(cache, "${source.infoHash}/Show/${seeded.ep2.name}").readBytes()).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(File(cache, "${source.infoHash}/Show/${seeded.ep2.name}").readBytes(), seeded.ep2.readBytes())
         assertThat(File(cache, "${source.infoHash}/.nagare-pieces").isFile).isTrue()
         seeder?.stop()
 
         // The seeder is gone: everything has to come from the kept files.
         val second = engine(cache = cache, metadata = metadata)
         val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
-        assertThat(readAll(stream.url)).isEqualTo(seeded.ep2.readBytes())
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         second.close(stream)
     }
 
