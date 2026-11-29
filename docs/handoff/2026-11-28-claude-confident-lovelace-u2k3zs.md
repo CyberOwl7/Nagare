@@ -26,4 +26,5 @@ Torrent throughput/start-up/seek fixes, per-network speed, stream outlook and li
 - Owner's Windows `check.ps1`: 3 integration tests read zeros for finished pieces: `PieceReader` reads the file,
   which Windows doesn't keep in step with libtorrent's mmap writes. Windows now uses POSIX disk I/O
   (`MAPPED_WRITES_VISIBLE_TO_READS`); not rerun there yet. Shared storage on Android likely had the same gap.
-- Nothing on a device; the swarm model's constants are guesses (`SWARM_EXPONENT`, k).
+- Lint's Kotlin analysis crashed now and then (owner's Windows run, once here; never on demand): lint now runs out
+  of process (`android.experimental.runLintInProcess=false`), unproven. Swarm constants are guesses.
