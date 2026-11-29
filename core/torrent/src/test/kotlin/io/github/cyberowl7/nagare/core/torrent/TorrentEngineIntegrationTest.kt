@@ -47,7 +47,7 @@ class TorrentEngineIntegrationTest {
      * Seeds a two-episode batch from localhost; skips the test where libtorrent's native library can't load.
      * libtorrent makes hybrid v1/v2 torrents by default, as qBittorrent can; [v1Only] makes a plain v1 one.
      */
-    private fun seedBatch(v1Only: Boolean = false): Seeded {
+    private fun seedBatch(v1Only: Boolean = false, ep2Bytes: Int = 3_000_000): Seeded {
         val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
         assumeTrue("libtorrent native library unavailable: ${nativeError?.cause ?: nativeError}", nativeError == null)
 
@@ -55,7 +55,7 @@ class TorrentEngineIntegrationTest {
         val batch = File(seedRoot, "Show").apply { mkdirs() }
         val rnd = Random(42)
         val ep1 = File(batch, "[G] Show - 01 [1080p].mkv").apply { writeBytes(rnd.nextBytes(1_200_000)) }
-        val ep2 = File(batch, "[G] Show - 02 [1080p].mkv").apply { writeBytes(rnd.nextBytes(3_000_000)) }
+        val ep2 = File(batch, "[G] Show - 02 [1080p].mkv").apply { writeBytes(rnd.nextBytes(ep2Bytes)) }
         File(batch, "[G] Show - 02 [1080p].ass").writeText("[Script Info]")
 
         val builder = TorrentBuilder().path(batch).pieceSize(64 * 1024)
@@ -189,6 +189,42 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `until its start-up pieces are in, nothing else of the episode is asked for`() = runBlocking {
+        // With 80+ peers each on another piece, the first one took 26 s at 2 MB/s (owner's debug log).
+        val seeded = seedBatch(ep2Bytes = 8_000_000)
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.hash)
+        val first = engine(seeded, metadata = metadata)
+        first.close(first.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000))
+        val saved = File(metadata, "${source.infoHash}.torrent")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        first.stop()
+
+        // No peers this time: nothing arrives, so the hold lasts until the player jumps away from the start.
+        val second = engine(cache = tmp.newFolder("cache2"), metadata = metadata)
+        val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
+        val r = stream.reader
+        val between = r.firstPiece + (5_500_000 / (64 * 1024)) // past the first 4 MB, before the last pieces
+        assertThat(stream.handle.piecePriority(between)).isEqualTo(org.libtorrent4j.Priority.IGNORE)
+        assertThat(stream.handle.piecePriority(r.firstPiece)).isEqualTo(org.libtorrent4j.Priority.TOP_PRIORITY)
+
+        // The player reads the start, then jumps to where it left off last time.
+        fun get(from: Long) = kotlin.concurrent.thread {
+            runCatching { (URL(stream.url).openConnection() as HttpURLConnection).apply { setRequestProperty("Range", "bytes=$from-"); readTimeout = 30_000 }.inputStream.read() }
+        }
+        val start = get(0)
+        Thread.sleep(300)
+        val resume = get(7_000_000)
+        val until = System.currentTimeMillis() + 5_000
+        while (stream.handle.piecePriority(between) == org.libtorrent4j.Priority.IGNORE && System.currentTimeMillis() < until) Thread.sleep(50)
+        assertThat(stream.handle.piecePriority(between)).isEqualTo(org.libtorrent4j.Priority.DEFAULT)
+        second.close(stream)
+        start.join(5_000)
+        resume.join(5_000)
+    }
+
+    @Test
     fun `saved metadata opens a torrent without waiting for peers`() = runBlocking {
         val seeded = seedBatch()
         val metadata = tmp.newFolder("metadata")
@@ -240,6 +276,27 @@ class TorrentEngineIntegrationTest {
         deadline = System.currentTimeMillis() + 20_000
         while (File(cache, source.infoHash).exists() && System.currentTimeMillis() < deadline) Thread.sleep(100)
         assertThat(File(cache, source.infoHash).exists()).isFalse()
+    }
+
+    @Test
+    fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
+        // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
+        val seeded = seedBatch()
+        val torrents = engine(seeded)
+        torrents.start()
+        // Nobody has this torrent: its open waits for metadata until cancelled.
+        val other = launch(Dispatchers.IO) {
+            runCatching { torrents.open(StreamSource.Torrent("ab".repeat(20)), episode = null, displayName = null, metadataTimeoutMs = 60_000) }
+        }
+        withTimeout(10_000) { torrents.stats.first { it?.state == StreamStats.State.FETCHING_METADATA } }
+
+        torrents.preload(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show")
+        val limit = { torrents.handleFor(seeded.hash)?.downloadLimit }
+        withTimeout(30_000) { while ((limit() ?: 0) <= 0) kotlinx.coroutines.delay(50) }
+        assertThat(limit()).isAtMost(64 * 1024)
+
+        other.cancel()
+        withTimeout(10_000) { while ((limit() ?: 1) > 0) kotlinx.coroutines.delay(50) }
     }
 
     @Test
