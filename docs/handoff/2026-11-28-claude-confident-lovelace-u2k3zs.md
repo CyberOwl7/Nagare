@@ -22,8 +22,8 @@ Torrent throughput/start-up/seek fixes, per-network speed, stream outlook and li
   from `NagareApp`. Suggestions: metered → 64 KiB/s up, 2× top bitrate down; else 80% up / 85% down of measured.
 
 ## Untested
-- Gradle runs here now (`scripts/setup-sdk.sh` + a Maven mirror init script, see HANDOFF.md): app lint,
-  `CrashLogTest` and the 13 torrent integration tests pass on Linux. The full `check.sh` wasn't run.
-- Owner's Windows `check.ps1`: one `TorrentEngineIntegrationTest` got wrong bytes (its Truth hex message ran the
-  worker out of memory). Byte checks now print sizes + first difference: rerun there to see which. Suspect: mmap
-  disk I/O on Windows. Nothing on a device; the swarm model's constants are guesses (`SWARM_EXPONENT`, k).
+- Gradle runs here (`scripts/setup-sdk.sh` + Maven mirror init script): full CI suite passes on Linux.
+- Owner's Windows `check.ps1`: 3 integration tests read zeros for finished pieces: `PieceReader` reads the file,
+  which Windows doesn't keep in step with libtorrent's mmap writes. Windows now uses POSIX disk I/O
+  (`MAPPED_WRITES_VISIBLE_TO_READS`); not rerun there yet. Shared storage on Android likely had the same gap.
+- Nothing on a device; the swarm model's constants are guesses (`SWARM_EXPONENT`, k).
