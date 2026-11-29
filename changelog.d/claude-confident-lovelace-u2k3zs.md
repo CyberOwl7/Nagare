@@ -26,5 +26,5 @@
 - Playing a torrent crashed Nagare and Android's "Media picker" a few seconds after it started loading: torrent
   files are now kept in Nagare's internal storage instead of shared storage, and the old folder is cleared.
 - Torrent episodes played a few seconds and then turned corrupt: the disk engine reported pieces finished before
-  they were written, and Nagare played them early. It now waits until each piece is in the file, and keeps the fast
-  engine.
+  they were written, and Nagare played them early. It now waits until each piece is in the file, and torrents use
+  the plain disk engine again: Nagare crashed with the fast one.

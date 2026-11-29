@@ -74,10 +74,11 @@ data class TorrentSettings(
     /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
     val preload: Boolean = true,
     /**
-     * libtorrent's POSIX disk back-end instead of its memory-mapped one (Settings → Debug, to compare; applies when the
-     * session next starts). Much slower with a big swarm: all disk work runs on the thread that serves the peers.
+     * libtorrent's memory-mapped disk back-end instead of POSIX file I/O (Settings → Debug; applies when the session
+     * next starts). Much faster with a big swarm, but on a Pixel 10 Pro (Android 17) Nagare died of SIGSEGV with it,
+     * twice: an experiment until that's understood.
      */
-    val posixDiskIo: Boolean = false,
+    val mappedDiskIo: Boolean = false,
 )
 
 /** Live numbers for the player overlay. */
@@ -261,12 +262,12 @@ class TorrentEngine(
         // A saved DHT routing table means the first peers come from nodes we already know, not a fresh bootstrap.
         val saved = stateFile?.takeIf { it.isFile && it.length() > 0 }?.let { f -> runCatching { SessionParams(f.readBytes()) }.getOrNull() }
         val params = saved?.apply { setSettings(buildSettings(settings)) } ?: SessionParams(buildSettings(settings))
-        // libtorrent's default disk back-end: memory-mapped files served by a pool of disk and hashing threads. The
-        // POSIX back-end does every block write, hash check and upload read on the network thread that also serves all
-        // peers, which holds a big swarm far below the line's speed. The default one can report a piece finished
-        // before it's all in the file: PieceReader waits until it is (PieceState).
-        if (settings.posixDiskIo) params.setPosixDiskIO() else params.setDefaultDiskIO()
-        DebugLog.log("torrent") { "session start: ${if (settings.posixDiskIo) "POSIX" else "memory-mapped"} disk I/O, $settings" }
+        // POSIX file I/O by default: libtorrent's memory-mapped back-end (a pool of disk and hashing threads; POSIX does
+        // all disk work on the network thread that serves the peers) is much faster with a big swarm, but Nagare died
+        // of SIGSEGV with it on a phone. Its pieces can be reported before they're in the file: PieceReader waits
+        // until they are (PieceState).
+        if (settings.mappedDiskIo) params.setDefaultDiskIO() else params.setPosixDiskIO()
+        DebugLog.log("torrent") { "session start: ${if (settings.mappedDiskIo) "memory-mapped" else "POSIX"} disk I/O, $settings" }
         session.start(params)
         // SessionManager.start enables every alert category; keep only the ones the engine listens to.
         session.applySettings(SettingsPack().setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMask()))
