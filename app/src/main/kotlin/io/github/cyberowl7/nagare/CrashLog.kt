@@ -1,0 +1,101 @@
+package io.github.cyberowl7.nagare
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Keeps what ended Nagare's last run, to show and share at the next start (there's no device to debug on): a Kotlin
+ * crash's stack trace, written by the uncaught-exception handler, else Android's own record (11+) of a native crash,
+ * an ANR, or a kill because a process Nagare relied on died.
+ */
+object CrashLog {
+    private const val FILE = "last-crash.txt"
+    private const val PREFS = "crash-log"
+    private const val SEEN_EXIT = "seenExitMs"
+    private const val MAX_TRACE_CHARS = 32 * 1024
+
+    fun install(context: Context) {
+        val app = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { record(app, thread, e) }
+            previous?.uncaughtException(thread, e)
+        }
+    }
+
+    internal fun record(context: Context, thread: Thread, e: Throwable) {
+        val trace = StringWriter().also { e.printStackTrace(PrintWriter(it)) }.toString()
+        file(context).writeText(header(System.currentTimeMillis()) + "Crash in thread \"${thread.name}\"\n\n" + trace)
+    }
+
+    /** How the last run ended badly, as text to share; null when it didn't (or that was already shown). Off the main thread. */
+    fun pending(context: Context): String? {
+        val own = file(context).takeIf { it.isFile }?.readText()
+        val system = if (Build.VERSION.SDK_INT >= 30) systemExit(context, includeKotlinCrashes = own == null) else null
+        return listOfNotNull(own, system).joinToString("\n\n").ifEmpty { null }
+    }
+
+    /** The report was seen: show it no more. Off the main thread. */
+    fun dismiss(context: Context) {
+        file(context).delete()
+        val latest = if (Build.VERSION.SDK_INT >= 30) exits(context).maxOfOrNull { it.timestamp } else null
+        latest?.let { prefs(context).edit().putLong(SEEN_EXIT, it).apply() }
+    }
+
+    @RequiresApi(30)
+    private fun systemExit(context: Context, includeKotlinCrashes: Boolean): String? {
+        val seen = prefs(context).getLong(SEEN_EXIT, 0)
+        val wanted = buildSet {
+            addAll(listOf(ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_DEPENDENCY_DIED, ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE))
+            if (includeKotlinCrashes) add(ApplicationExitInfo.REASON_CRASH)
+        }
+        val exit = exits(context).firstOrNull { it.timestamp > seen && it.reason in wanted } ?: return null
+        val signal = if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.reason == ApplicationExitInfo.REASON_SIGNALED) {
+            " · signal ${exit.status}${SIGNALS[exit.status]?.let { " ($it)" }.orEmpty()}"
+        } else ""
+        val body = buildString {
+            append(header(exit.timestamp))
+            append("Android ended the app: ${REASONS[exit.reason] ?: "reason ${exit.reason}"}$signal\n")
+            exit.description?.takeIf { it.isNotBlank() }?.let { append("Description: $it\n") }
+            append("Importance: ${exit.importance}\n")
+            // An ANR's trace is text; a native crash's (Android 12+) is a binary tombstone, not worth showing.
+            if (exit.reason == ApplicationExitInfo.REASON_ANR) {
+                runCatching { exit.traceInputStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+                    ?.let { append("\n").append(it.take(MAX_TRACE_CHARS)) }
+            }
+        }
+        return body
+    }
+
+    @RequiresApi(30)
+    private fun exits(context: Context): List<ApplicationExitInfo> =
+        runCatching { context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(null, 0, 10) }
+            .getOrNull().orEmpty()
+
+    private fun header(atMs: Long): String =
+        "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})\n" +
+            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+            "At ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(atMs))}\n"
+
+    private fun file(context: Context) = File(context.filesDir, FILE)
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private val SIGNALS = mapOf(4 to "SIGILL", 6 to "SIGABRT", 7 to "SIGBUS", 8 to "SIGFPE", 9 to "SIGKILL", 11 to "SIGSEGV")
+    private val REASONS = mapOf(
+        ApplicationExitInfo.REASON_CRASH to "crash",
+        ApplicationExitInfo.REASON_CRASH_NATIVE to "native crash",
+        ApplicationExitInfo.REASON_ANR to "not responding (ANR)",
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED to "a process it depends on died",
+        ApplicationExitInfo.REASON_SIGNALED to "killed by a signal",
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE to "failed to start",
+    )
+}
