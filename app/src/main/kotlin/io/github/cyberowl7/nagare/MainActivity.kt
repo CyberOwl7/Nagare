@@ -32,6 +32,8 @@ import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
+import io.github.cyberowl7.nagare.debug.DebugMode
+import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
@@ -49,6 +51,8 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var accounts: AccountRepository
+
+    @Inject lateinit var debugMode: DebugMode
 
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -99,10 +103,17 @@ class MainActivity : ComponentActivity() {
                         var crash by remember { mutableStateOf<String?>(null) }
                         LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.pending(context) } }
                         crash?.let { report ->
-                            CrashReportDialog(report, onDismiss = {
-                                crash = null
-                                lifecycleScope.launch(Dispatchers.IO) { CrashLog.dismiss(context) }
-                            })
+                            CrashReportDialog(
+                                report,
+                                onDismiss = {
+                                    crash = null
+                                    lifecycleScope.launch(Dispatchers.IO) { CrashLog.dismiss(context) }
+                                },
+                                // With a debug log, Share sends all of it, with this report as the message.
+                                onShare = if (current.debugMode) {
+                                    { lifecycleScope.launch { shareDebugFile(context, withContext(Dispatchers.IO) { debugMode.export() }, report) } }
+                                } else null,
+                            )
                         }
                         // Not during this composition: the NavHost sits in the Scaffold's content, composed later,
                         // and navigating before it set the graph crashes.

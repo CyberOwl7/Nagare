@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.BuildConfig
 import io.github.cyberowl7.nagare.core.data.ClockFormat
 import io.github.cyberowl7.nagare.core.data.DateStyle
@@ -62,6 +64,7 @@ import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.label
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -347,6 +350,31 @@ fun SettingsScreen(
                     confirmButton = { TextButton(onClick = { confirm = false; vm.clearHistory() }) { Text("Clear") } },
                     dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
                 )
+            }
+
+            Section("Debug")
+            SwitchRow(
+                "Debug mode",
+                s.debugMode,
+                hint = "Records what the player and torrent engine do, including the names of what you play, so a problem can be " +
+                    "shared and fixed. Uses more battery and storage: turn it off when done.",
+            ) { v -> vm.update { setDebugMode(v) } }
+            if (s.debugMode) {
+                SwitchRow(
+                    "Memory-mapped disk I/O (experiment)",
+                    s.torrent.mappedDiskIo,
+                    hint = "Faster on very fast connections, but may play data before it's on disk. Applies after restarting Nagare.",
+                ) { v -> vm.update { setMappedDiskIo(v) } }
+                val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
+                val shareScope = rememberCoroutineScope()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Debug log: ${formatBytes(debugLogSize)}", modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { vm.clearDebugLog() }) { Text("Clear") }
+                }
+                Button(
+                    onClick = { shareScope.launch { shareDebugFile(context, vm.exportDebugLog()) } },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) { Text("Share debug log") }
             }
 
             Section("About")

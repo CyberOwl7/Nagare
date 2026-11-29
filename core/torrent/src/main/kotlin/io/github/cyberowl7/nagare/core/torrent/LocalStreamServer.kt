@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.torrent
 
+import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.core.model.urlEncode
 import java.io.BufferedInputStream
 import java.io.IOException
@@ -106,9 +107,11 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 val token = path.removePrefix("/stream/").substringBefore('/')
                 val source = sources[token] ?: return respondStatus(output, 404, "Not Found")
                 serve(source, method == "HEAD", headers["range"], output) { clientGone(s, input) }
-            } catch (_: SocketException) {
+            } catch (e: SocketException) {
                 // Client went away (seek, stop): normal.
-            } catch (_: IOException) {
+                DebugLog.log("server") { "client gone: ${e.message}" }
+            } catch (e: IOException) {
+                DebugLog.log("server") { "request failed: ${e.message}" }
             }
         }
     }
@@ -149,17 +152,22 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
             append("Connection: close\r\n\r\n")
         }
         out.write(head.toByteArray())
+        DebugLog.log("server") { "${if (headOnly) "HEAD" else "GET"} ${source.fileName} ${rangeHeader ?: "(whole file)"} → $start-$end of $total" }
         if (headOnly) return out.flush()
         val buffer = ByteArray(64 * 1024)
         var position = start
-        while (position <= end) {
-            val want = minOf(buffer.size.toLong(), end - position + 1).toInt()
-            val n = source.read(position, buffer, 0, want, gone)
-            if (n <= 0) break
-            out.write(buffer, 0, n)
-            position += n
+        try {
+            while (position <= end) {
+                val want = minOf(buffer.size.toLong(), end - position + 1).toInt()
+                val n = source.read(position, buffer, 0, want, gone)
+                if (n <= 0) break
+                out.write(buffer, 0, n)
+                position += n
+            }
+            out.flush()
+        } finally {
+            DebugLog.log("server") { "sent ${position - start} of $length bytes from $start" }
         }
-        out.flush()
     }
 
     private fun respondStatus(out: OutputStream, code: Int, text: String) {

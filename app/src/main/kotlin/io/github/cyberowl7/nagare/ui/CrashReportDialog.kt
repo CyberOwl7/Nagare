@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 
 /** Shows how the last run ended, from [io.github.cyberowl7.nagare.CrashLog], with ways to pass it on. */
 @Composable
-fun CrashReportDialog(report: String, onDismiss: () -> Unit) {
+fun CrashReportDialog(report: String, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -36,7 +36,7 @@ fun CrashReportDialog(report: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(onClick = onShare ?: {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, "Nagare crash report")
                     .putExtra(Intent.EXTRA_TEXT, report)

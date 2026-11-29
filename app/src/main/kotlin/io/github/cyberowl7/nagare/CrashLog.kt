@@ -81,6 +81,16 @@ object CrashLog {
         return body
     }
 
+    /** Android's record of the app's recent exits, newest first, one a line (Android 11+). Off the main thread. */
+    fun exitHistory(context: Context): String {
+        if (Build.VERSION.SDK_INT < 30) return "(Android 11+ only)"
+        return exits(context).joinToString("\n") { e ->
+            "${time(e.timestamp)} · ${REASONS[e.reason] ?: "reason ${e.reason}"} · status ${e.status}" +
+                "${SIGNALS[e.status]?.takeIf { e.reason == ApplicationExitInfo.REASON_SIGNALED || e.reason == ApplicationExitInfo.REASON_CRASH_NATIVE }?.let { " ($it)" }.orEmpty()} · " +
+                "importance ${e.importance}${e.description?.let { " · $it" }.orEmpty()}"
+        }.ifEmpty { "(none)" }
+    }
+
     @RequiresApi(30)
     private fun exits(context: Context): List<ApplicationExitInfo> =
         runCatching { context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(null, 0, 10) }
@@ -105,5 +115,15 @@ object CrashLog {
         ApplicationExitInfo.REASON_DEPENDENCY_DIED to "a process it depends on died",
         ApplicationExitInfo.REASON_SIGNALED to "killed by a signal",
         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE to "failed to start",
+        ApplicationExitInfo.REASON_EXIT_SELF to "exited by itself",
+        ApplicationExitInfo.REASON_LOW_MEMORY to "low memory",
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE to "a permission changed",
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE to "too much CPU or memory",
+        ApplicationExitInfo.REASON_USER_REQUESTED to "stopped by the user",
+        ApplicationExitInfo.REASON_USER_STOPPED to "user stopped",
+        ApplicationExitInfo.REASON_OTHER to "other",
+        ApplicationExitInfo.REASON_FREEZER to "frozen",
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE to "app state changed",
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED to "app updated",
     )
 }

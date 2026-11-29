@@ -3,6 +3,7 @@ package io.github.cyberowl7.nagare.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.debug.DebugMode
 import io.github.cyberowl7.nagare.core.data.Account
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 
 data class SettingsState(
@@ -42,6 +44,7 @@ class SettingsViewModel @Inject constructor(
     private val library: LibraryRepository,
     private val engine: TorrentEngine,
     private val releaseScheduler: ReleaseScheduler,
+    private val debug: DebugMode,
     @param:ApplicationContext private val context: Context,
     sync: SyncRepository,
     addons: AddonRepository,
@@ -52,6 +55,17 @@ class SettingsViewModel @Inject constructor(
 
     private val _cacheSize = MutableStateFlow(0L)
     val cacheSize: StateFlow<Long> = _cacheSize.asStateFlow()
+
+    private val _debugLogSize = MutableStateFlow(0L)
+    val debugLogSize: StateFlow<Long> = _debugLogSize.asStateFlow()
+
+    /** Bundles the debug log with Android's exit record and logcat ([DebugMode.export]), to share. */
+    suspend fun exportDebugLog(): File = withContext(Dispatchers.IO) { debug.export() }
+
+    fun clearDebugLog() = viewModelScope.launch {
+        withContext(Dispatchers.IO) { debug.clear() }
+        refreshCacheSize()
+    }
 
     private val _imageCacheSize = MutableStateFlow(0L)
     val imageCacheSize: StateFlow<Long> = _imageCacheSize.asStateFlow()
@@ -116,6 +130,7 @@ class SettingsViewModel @Inject constructor(
         _imageCacheSize.value = withContext(Dispatchers.IO) {
             runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull() ?: 0L
         }
+        _debugLogSize.value = withContext(Dispatchers.IO) { debug.logBytes() }
     }
 }
 
