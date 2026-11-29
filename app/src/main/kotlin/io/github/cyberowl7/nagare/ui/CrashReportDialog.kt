@@ -26,10 +26,10 @@ fun CrashReportDialog(report: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nagare closed unexpectedly") },
+        title = { Text("Nagare closed unexpectedly last time") },
         text = {
             Column {
-                Text("Share or copy this report so the problem can be fixed.", style = MaterialTheme.typography.bodyMedium)
+                Text("This is about an earlier run, not this one. Share or copy it so the problem can be fixed; Close hides it.", style = MaterialTheme.typography.bodyMedium)
                 SelectionContainer(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 }

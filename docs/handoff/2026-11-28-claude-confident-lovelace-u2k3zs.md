@@ -5,7 +5,7 @@ Torrent throughput/start-up/seek fixes, per-network speed, stream outlook and li
 ## Decisions
 - Crash (owner, 2026-11-29: episode loads 2–5 s, then "Media picker keeps stopping" and Nagare closes): torrents
   moved from `externalCacheDir` (served by MediaProvider = "Media picker") to internal `cacheDir`. From symptoms
-  only: if it recurs, `CrashLog`'s start-up report says what happened; fallback: back to POSIX disk I/O.
+  + `CrashLog` report: that crash was SIGSEGV in Nagare's process (signaled, foreground). Fallback: POSIX disk I/O.
 - Engine: `setDefaultDiskIO` (POSIX back-end did all disk I/O and hashing on the network thread); alert mask cut
   to what's used, re-applied after `session.start`; `request_queue_time` 1 s; deadlines only on the next ~8 MB and
   missing start-up pieces (sequential mode skips top-priority pieces unless they sort first); read-ahead raised only

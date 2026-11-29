@@ -62,8 +62,13 @@ object CrashLog {
         val signal = if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.reason == ApplicationExitInfo.REASON_SIGNALED) {
             " · signal ${exit.status}${SIGNALS[exit.status]?.let { " ($it)" }.orEmpty()}"
         } else ""
+        // Android keeps exits across updates: one from before this version was installed isn't this version's.
+        val installedAt = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrNull()
         val body = buildString {
-            append(header(exit.timestamp))
+            append(header(exit.timestamp, reportedOnly = true))
+            if (installedAt != null && exit.timestamp < installedAt) {
+                append("Before this version was installed (${time(installedAt)}): it was an older version that ended.\n")
+            }
             append("Android ended the app: ${REASONS[exit.reason] ?: "reason ${exit.reason}"}$signal\n")
             exit.description?.takeIf { it.isNotBlank() }?.let { append("Description: $it\n") }
             append("Importance: ${exit.importance}\n")
@@ -81,10 +86,13 @@ object CrashLog {
         runCatching { context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(null, 0, 10) }
             .getOrNull().orEmpty()
 
-    private fun header(atMs: Long): String =
-        "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})\n" +
+    /** [reportedOnly]: Android's record, which doesn't say which version ended, so only the reporting one is known. */
+    private fun header(atMs: Long, reportedOnly: Boolean = false): String =
+        (if (reportedOnly) "Reported by " else "") + "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})\n" +
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
-            "At ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(atMs))}\n"
+            "At ${time(atMs)}\n"
+
+    private fun time(ms: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(ms))
 
     private fun file(context: Context) = File(context.filesDir, FILE)
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
