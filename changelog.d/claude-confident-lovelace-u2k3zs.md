@@ -32,3 +32,5 @@
   now waits while another one plays and still needs data.
 - Streams with many peers start sooner: peers finish the pieces they've started before starting new ones, so the
   player gets whole pieces earlier.
+- Torrent streams start sooner: until the pieces needed for the first frame are in, Nagare downloads nothing else
+  of the episode.

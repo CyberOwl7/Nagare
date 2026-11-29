@@ -3,9 +3,7 @@
 Torrent speed-ups, per-network speed and limits, then on-device crashes and corrupt playback, and a debug mode.
 
 ## Decisions
-- Crash (owner, 2026-11-29: episode loads 2–5 s, then "Media picker keeps stopping" and Nagare closes): torrents
-  moved from `externalCacheDir` (served by MediaProvider = "Media picker") to internal `cacheDir`. From symptoms
-  + `CrashLog` report: that crash was SIGSEGV in Nagare's process (signaled, foreground).
+- Crash ("Media picker keeps stopping"): torrents moved from `externalCacheDir` (MediaProvider) to internal `cacheDir`.
 - Corrupt playback + SIGSEGV again on 0.1.6 (owner): libtorrent's mmap back-end hashes blocks from its store buffer
   and reports a piece finished before they're written; `PieceReader` reads the file, gets zeros (also the Windows
   test failures). `PieceState` now serves a piece only once `have_piece()` (true once written) says so. But 0.1.8
@@ -13,7 +11,9 @@ Torrent speed-ups, per-network speed and limits, then on-device crashes and corr
   No tombstone: libtorrent's try_signal replaces debuggerd's handler (exit = signaled). Owner's debug log: no
   `verify:` mismatch, crash again 1 s after a restart: libtorrent-internal. POSIX slow start, from the log: a
   preload took the bandwidth (now held to 4 KiB/s while another torrent plays, `preloadYields`), and 0 whole pieces
-  in 26 s at 2 MB/s (now `prioritize_partial_pieces`). Untested: random far pieces = allowed-fast from choking seeds?
+  in 26 s at 2 MB/s (now `prioritize_partial_pieces`). 0.1.10 log: piece 0 still 26 s, ~30 pieces in flight, so
+  `StartupHold` sets the file's other pieces to 0 until start-up pieces are in (or a jump away, or 45 s); debug
+  logs pieces in flight. mmap crashed 3× at once on existing data: off for good. Allowed-fast pieces: unexplored.
 - Debug mode: `DebugLog` → `FileSink` (2 × 4 MB) + exits + logcat; hashes served pieces (`verify:`); no keys logged.
 - Engine: alert mask cut to what's used; `request_queue_time` 1 s; deadlines only on the next ~8 MB and missing
   start-up pieces, which stay urgent across jumps; `awaitFilePriorities` before piece priorities; reader piece

@@ -129,6 +129,8 @@ class TorrentStream internal constructor(
     internal val handle: TorrentHandle,
     /** The hash libtorrent's alerts carry for this torrent; differs from [infoHash] for hybrid v1/v2 torrents. */
     internal val alertKey: String = infoHash,
+    /** While the start-up pieces download, nothing else of the file does; null when they were there already. */
+    internal val startupHold: StartupHold? = null,
 ) {
     /** The whole file is downloaded, so it needs no more bandwidth (a preload may have it then). */
     @Volatile
@@ -516,7 +518,12 @@ class TorrentEngine(
         readers[alertKey] = reader
         access.load()
         // A preloaded episode already has them. A deadline also raises the piece to top priority.
-        startup.filterNot(access::havePiece).forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
+        val missingStartup = startup.filterNot(access::havePiece)
+        val hold = missingStartup.takeIf { it.isNotEmpty() }?.let {
+            StartupHold(handle, reader.firstPiece..reader.lastPieceOfFile, startup.toSet(), access::havePiece).apply { hold() }
+        }
+        access.startupHold = hold
+        missingStartup.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
         val url = server.register(reader)
         DebugLog.log("torrent") {
             "open $hash: file ${file.index} \"${file.name}\", ${file.size} bytes at offset ${storage.fileOffset(file.index)}; " +
@@ -524,7 +531,7 @@ class TorrentEngine(
                 "${(reader.firstPiece..reader.lastPieceOfFile).count(access::havePiece)} already on disk; start-up pieces $startup; " +
                 "${System.currentTimeMillis() - openedAt} ms since asked"
         }
-        val stream = TorrentStream(hash, file, url, reader, handle, alertKey)
+        val stream = TorrentStream(hash, file, url, reader, handle, alertKey, hold)
         synchronized(claimLock) { active = stream; streamChanges.update { it + 1 } }
         currentRate = 0
         startStats(stream, openedAt)
@@ -990,6 +997,15 @@ class TorrentEngine(
     /** File priorities that download only file [index] of [count]. */
     private fun onlyFile(count: Int, index: Int) = Array(count) { if (it == index) Priority.DEFAULT else Priority.IGNORE }
 
+    /** Debug mode: how many pieces are downloading at once, and how far along the next ones the player needs are. */
+    private fun logPiecesInFlight(stream: TorrentStream) {
+        val queue = stream.handle.downloadQueue
+        val from = maxOf(stream.reader.currentPiece, stream.reader.firstPiece)
+        val next = queue.filter { it.pieceIndex() >= from }.sortedBy { it.pieceIndex() }.take(3)
+            .joinToString { "${it.pieceIndex()}: ${it.finished()}+${it.writing()} of ${it.blocksInPiece()} blocks in, ${it.requested()} asked" }
+        DebugLog.log("torrent") { "${queue.size} pieces downloading at once; next after the read position: ${next.ifEmpty { "none" }}" }
+    }
+
     private fun startStats(stream: TorrentStream, openedAt: Long) {
         statsJob?.cancel()
         statsJob = scope.launch {
@@ -1000,6 +1016,8 @@ class TorrentEngine(
                     val progress = stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
                     val fileDone = progress.getOrNull(stream.file.index) ?: 0L
                     stream.fileComplete = fileDone >= stream.file.size
+                    stream.startupHold?.releaseIfDone()
+                    if (DebugLog.enabled) logPiecesInFlight(stream)
                     val buffered = stream.reader.bufferedAheadBytes()
                     val state = when {
                         fileDone >= stream.file.size -> StreamStats.State.FINISHED
@@ -1058,6 +1076,10 @@ class TorrentEngine(
      */
     private class HandlePieceAccess(private val handle: TorrentHandle, numPieces: Int) : PieceAccess {
         private val state = PieceState(numPieces)
+
+        /** The stream's [StartupHold]: a jump away from the start-up pieces ends it, the player has moved on. */
+        @Volatile
+        var startupHold: StartupHold? = null
         private val info by lazy { runCatching { handle.torrentFile() }.getOrNull() }
 
         /** v2-only torrents have no SHA-1 piece hashes. */
@@ -1090,11 +1112,17 @@ class TorrentEngine(
 
         override fun deprioritize(pieces: List<Int>) {
             if (!handle.isValid) return
-            for (p in pieces) handle.piecePriority(p, Priority.DEFAULT)
+            // During the start-up hold, pieces left behind go back to not wanted, or the first jump (to the file's
+            // end, for its index) would open the whole file again.
+            val to = if (startupHold?.isReleased == false) Priority.IGNORE else Priority.DEFAULT
+            for (p in pieces) handle.piecePriority(p, to)
         }
 
         override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) {
             if (!handle.isValid) return
+            // The reader lists the jump's target first, then the start-up pieces still missing.
+            startupHold?.takeIf { hold -> jump && urgent.firstOrNull()?.let { it !in hold.pieces } == true }
+                ?.release("the player jumped to piece ${urgent.first()}")
             // Once no deadline is left, setting one makes libtorrent cancel the requests still outstanding, so the
             // position jumped to gets the bandwidth at once.
             if (jump) handle.clearPieceDeadlines()
