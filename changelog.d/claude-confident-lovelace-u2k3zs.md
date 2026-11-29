@@ -7,6 +7,7 @@
 - The stream list estimates how each torrent will play on the network in use (Smooth, Should play, May buffer, Too
   slow) from its seeders, size and the network's speed.
 - The player's torrent status shows the swarm's seeders and leechers, and the upload rate.
+- After a crash, Nagare shows a report at the next start that can be shared or copied.
 
 ### Changed
 
@@ -20,3 +21,5 @@
 
 - The start of an episode wasn't always fetched first, and a preloaded next episode could fetch nothing: piece
   priorities set right after choosing the file were overwritten when libtorrent applied the file priorities.
+- Playing a torrent crashed Nagare and Android's "Media picker" a few seconds after it started loading: torrent
+  files are now kept in Nagare's internal storage instead of shared storage, and the old folder is cleared.

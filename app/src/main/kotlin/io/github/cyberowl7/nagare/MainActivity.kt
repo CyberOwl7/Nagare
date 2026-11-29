@@ -32,6 +32,7 @@ import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
+import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
 import io.github.cyberowl7.nagare.ui.components.AppFormats
@@ -39,8 +40,10 @@ import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.ProvideUiSize
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -93,6 +96,14 @@ class MainActivity : ComponentActivity() {
                         val controller = rememberNavController()
                         nav = controller
                         NagareNavHost(controller, current, continueShow)
+                        var crash by remember { mutableStateOf<String?>(null) }
+                        LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.pending(context) } }
+                        crash?.let { report ->
+                            CrashReportDialog(report, onDismiss = {
+                                crash = null
+                                lifecycleScope.launch(Dispatchers.IO) { CrashLog.dismiss(context) }
+                            })
+                        }
                         // Not during this composition: the NavHost sits in the Scaffold's content, composed later,
                         // and navigating before it set the graph crashes.
                         val addonUrl = pendingAddonUrl

@@ -249,7 +249,10 @@ class TorrentEngine(
         // devices (plain file I/O on 32-bit ones). The POSIX back-end did every block write, every piece's hash check
         // and every upload read on the network thread that also serves all peers, reopening the file for each 16 KiB
         // block, which held a fast swarm far below Gigabit.
-        params.setDefaultDiskIO()
+        // PieceReader reads finished pieces straight from the file, which only sees what libtorrent wrote through its
+        // mapping where one cache serves both (Linux, so Android's internal storage). On Windows it read zeros for
+        // finished pieces, so there it keeps the POSIX back-end.
+        if (MAPPED_WRITES_VISIBLE_TO_READS) params.setDefaultDiskIO() else params.setPosixDiskIO()
         session.start(params)
         // SessionManager.start enables every alert category; keep only the ones the engine listens to.
         session.applySettings(SettingsPack().setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMask()))
@@ -973,6 +976,7 @@ class TorrentEngine(
     }
 
     private companion object {
+        val MAPPED_WRITES_VISIBLE_TO_READS = !System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
         /** How long a closed torrent stays in the session in case it's reopened at once. */
         const val REOPEN_GRACE_MS = 3_000L
         const val REMOVAL_TIMEOUT_MS = 15_000L

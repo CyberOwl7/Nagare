@@ -115,10 +115,20 @@ object DataModule {
     @Provides @Singleton
     fun streamServer() = LocalStreamServer()
 
+    /**
+     * Internal storage, never shared storage (externalCacheDir): there every access to libtorrent's memory-mapped files
+     * goes through Android's media storage process ("Media picker"), which crashed under streaming load and took
+     * Nagare down with it. Both sit on the same partition, so this costs no space.
+     */
+    fun torrentDir(context: Context) = File(context.cacheDir, "torrents")
+
+    /** Where torrents were kept before [torrentDir], to delete. */
+    fun legacyTorrentDir(context: Context) = context.externalCacheDir?.let { File(it, "torrents") }
+
     @Provides @Singleton
     fun torrentEngine(@ApplicationContext context: Context, server: LocalStreamServer): TorrentEngine =
         TorrentEngine(
-            File(context.externalCacheDir ?: context.cacheDir, "torrents"),
+            torrentDir(context),
             server,
             stateFile = File(context.filesDir, "torrent-session.state"),
             metadataDir = File(context.filesDir, "torrent-metadata"),

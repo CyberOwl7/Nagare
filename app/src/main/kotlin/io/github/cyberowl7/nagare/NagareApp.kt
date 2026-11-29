@@ -13,11 +13,13 @@ import dagger.hilt.android.HiltAndroidApp
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
+import io.github.cyberowl7.nagare.core.data.di.DataModule
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.notify.ReleaseNotifier
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -44,7 +46,11 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
     override fun onCreate() {
+        // First, so a crash while Hilt injects is kept too.
+        CrashLog.install(this)
         super.onCreate()
+        // Torrents moved off shared storage (see DataModule.torrentDir); free what the old folder holds.
+        appScope.launch(Dispatchers.IO) { DataModule.legacyTorrentDir(this@NagareApp)?.takeIf { it.exists() }?.deleteRecursively() }
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSync()
         ReleaseNotifier.ensureChannel(this)
