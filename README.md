@@ -156,6 +156,7 @@ settings.
 |---|---|
 | `Build Nagare (debug).cmd` | Builds the debug APKs into `dist\`. Then it installs the app on a phone connected over USB (with USB debugging on) and opens it. Without one, it offers to send the APK over Wi-Fi. The debug app installs as a second Nagare app, next to the release one. |
 | `Build Nagare (release).cmd` | The same with the signed release build, which updates the app from GitHub Releases. Uses the key from `Make new release key.cmd`. |
+| `Rebuild Nagare (all).cmd` | Full rebuild from scratch: deletes all build outputs and caches, then builds the debug APKs and, if the release key exists, the release APKs into `dist\`. Installs nothing. |
 | `Send APK to phone.cmd` | Sends the newest built APK to a phone on the same Wi-Fi: open the link it prints in the phone's browser. Needs [Node.js](https://nodejs.org). |
 | `Pick branch and build.cmd` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it. |
 | `Make new release key.cmd` | Creates the release signing key in `%USERPROFILE%\.android\nagare-release.jks`, with a random password saved next to it. It keeps an old key as a backup, copies the key for GitHub to the clipboard, and opens the GitHub secrets page. **Back up the `.jks` file:** without it, installed apps can't be updated. |
@@ -189,6 +190,7 @@ GitHub, like the Windows build files.
 | `scripts/setup-sdk.sh` | Installs the Android SDK pieces (command-line tools, platform 37.2, build tools) and writes `local.properties`. Safe to run again. |
 | `scripts/build-debug.sh` | Debug APKs (one per ABI plus universal) → `dist/` |
 | `scripts/build-release.sh` | Signed, minified release APKs → `dist/`. Needs `NAGARE_KEYSTORE`, `NAGARE_KEYSTORE_PASSWORD`, `NAGARE_KEY_ALIAS` and `NAGARE_KEY_PASSWORD`. `ANILIST_CLIENT_ID` is optional. |
+| `scripts/rebuild.sh` | Full rebuild from scratch: deletes all build outputs and caches, then builds debug and (with the release variables set) release APKs → `dist/`. Exits with 2 if the release build was skipped. |
 | `scripts/run.sh` | Builds, installs and launches the debug app on the connected device or emulator |
 | `scripts/install-release.sh` | Installs the release APK from `dist/` on the connected device |
 | `scripts/send-apk.sh [apk]` | Sends the newest universal APK in `dist/` (or the given one) to a phone over Wi-Fi. Needs Node.js. |
