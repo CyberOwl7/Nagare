@@ -102,10 +102,38 @@ class TorrentEngineIntegrationTest {
     @Test
     fun `streams the requested episode from a v1 batch`() = streamsEpisode(seedBatch(v1Only = true))
 
-    private fun streamsEpisode(seeded: Seeded) = runBlocking {
+    @Test
+    fun `streams with the threaded disk engine, which maps no file into memory`() {
+        // Nagare died of SIGSEGV with libtorrent's memory-mapped files on a phone. Linux lists a process's mappings;
+        // the engine's files are mapped only while open, so look all along.
+        val cache = tmp.newFolder("cache")
+        val maps = File("/proc/self/maps")
+        val mapped = java.util.concurrent.atomic.AtomicReference<String?>()
+        val watching = java.util.concurrent.atomic.AtomicBoolean(maps.isFile)
+        val watcher = Thread {
+            while (watching.get() && mapped.get() == null) {
+                maps.readLines().firstOrNull { cache.canonicalPath in it }?.let(mapped::set)
+                Thread.sleep(2)
+            }
+        }.apply { start() }
+        try {
+            streamsEpisode(seedBatch(), TorrentSettings(threadedDiskIo = true), cache)
+        } finally {
+            watching.set(false)
+            watcher.join()
+        }
+        assertThat(mapped.get()).isNull()
+    }
+
+    private fun streamsEpisode(
+        seeded: Seeded,
+        settings: TorrentSettings = TorrentSettings(),
+        cache: File = tmp.newFolder("cache"),
+    ) = runBlocking {
         val ep1 = seeded.ep1
         val ep2 = seeded.ep2
-        val e = engine(seeded)
+        val e = engine(seeded, cache)
+        e.start(settings)
         val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
         assertThat(stream.file.name).isEqualTo(ep2.name)
 
@@ -257,6 +285,38 @@ class TorrentEngineIntegrationTest {
         Thread.sleep(500) // the preload must not reset the priorities open() set, nor remove the torrent
         assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         assertThat(stream.handle.isValid).isTrue()
+        e.close(stream)
+    }
+
+    @Test
+    fun `a preload fetches the episode's start into its own file, and open then streams all of it`() = runBlocking<Unit> {
+        // Pieces of a skipped file go to libtorrent's part file; moving a half-fetched one into the file when the
+        // episode was played failed ("End of file"), and the stream read zeros (owner's debug log).
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        val handle = withTimeout(15_000) {
+            var h = e.handleFor(seeded.hash)
+            while (h?.torrentFile() == null) { kotlinx.coroutines.delay(20); h = e.handleFor(seeded.hash) }
+            h
+        }
+        val files = handle.torrentFile()!!.files()
+        val ep2 = (0 until files.numFiles()).first { files.fileName(it) == seeded.ep2.name }
+        val offset = files.fileOffset(ep2)
+        val head = Swarm.startupPieces(offset, files.fileSize(ep2), files.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+        withTimeout(20_000) { while (!head.all(handle::havePiece)) kotlinx.coroutines.delay(50) }
+
+        assertThat(handle.filePriority(ep2)).isNotEqualTo(Priority.IGNORE)
+        val rest = Swarm.piecesFor(offset, offset + files.fileSize(ep2), files.pieceLength()).filterNot { it in head }
+        assertThat(rest).isNotEmpty()
+        assertThat(rest.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.IGNORE)
+        val start = 1 shl 20
+        assertSameBytes(File(cache, "${source.infoHash}/Show/${seeded.ep2.name}").readBytes().copyOf(start), seeded.ep2.readBytes().copyOf(start))
+
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         e.close(stream)
     }
 
