@@ -8,6 +8,11 @@ Slide-only sheets and panels that always leave the way they came; ambient fill i
   back gesture and vanished at once when closed from code. `DismissDrag` + `DismissBack` (swipe / back gesture
   follows the finger, then the caller's exit slide continues from there) also used by the player panels and the
   floating cards (multi-select actions, unsaved marks). Sheets stay composed while sliding away (`rememberLast`).
+- The back-gesture zoom on pages: Navigation 2.10's NavHost has separate `predictivePopEnter/ExitTransition`
+  whose defaults are scaleOut + fade; now set to NavMotion's pop slides. Any new NavHost must set them too.
+- Settings jank: it composed the whole page in the slide's first frame and recomposed everything when its Room-backed
+  state arrived mid-slide. Now a LazyColumn (one item per section; "Go to section" = item index, keep `SECTIONS` in
+  step with the `item(key = …)` blocks) seeded with the app's AppSettings until `SettingsState.loaded`.
 - Ambient fill: PixelCopy 96×54 once per video frame (Format.frameRate, 10–60, 30 if unknown), CPU box blur ×3 and a
   70/30 blend with the last frame (calms the shimmer of the tiny copy), drawn stretched (bilinear) and dimmed. The
   old 600 ms Crossfade dimmed between frames (the pulse) and ran a 48 dp RenderEffect blur over two full-screen layers.
@@ -16,9 +21,11 @@ Slide-only sheets and panels that always leave the way they came; ambient fill i
   power while playing; the setting turns it off.
 
 ## Untested and open
-- Nothing ran on a phone: SlideSheet window flags (no fade/zoom at open, edge-to-edge insets, nav-bar icon colours),
+- Nothing ran on a phone: the predictive-back slides and Settings' smoothness, SlideSheet window flags (no fade/zoom at open, edge-to-edge insets, nav-bar icon colours),
   predictive back inside the sheet's dialog, panel/card swipes vs lists inside, ambient sync and cost.
 - App unit tests not run here (Maven Central 429 on Robolectric's jar); `AmbientBlurTest` checked by simulation.
 - AlertDialogs still use the platform's centre zoom/fade, and DropdownMenus scale from their anchor; the selection
   tick on posters scales. Not changed: say if they should slide (or appear without animation) too.
+- Leaving the player by back gesture on Android 14 still gets the system's cross-activity animation
+  (overrideActivityTransition only applies to predictive back from Android 15).
 - Two notifications while a torrent plays (streaming + media); could merge. Hidden shows still in "See all" grids.

@@ -41,6 +41,8 @@ data class SettingsState(
     val account: Account? = null,
     val pendingSync: Int = 0,
     val addonCount: Int = 0,
+    /** False until the stored values arrive (the screen shows the app's copy of the settings meanwhile). */
+    val loaded: Boolean = false,
 )
 
 @HiltViewModel
@@ -57,7 +59,7 @@ class SettingsViewModel @Inject constructor(
     addons: AddonRepository,
 ) : ViewModel() {
     val state: StateFlow<SettingsState> =
-        combine(repo.settings, accounts.account, sync.pendingCount, addons.addons) { s, a, p, ad -> SettingsState(s, a, p, ad.size) }
+        combine(repo.settings, accounts.account, sync.pendingCount, addons.addons) { s, a, p, ad -> SettingsState(s, a, p, ad.size, loaded = true) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsState())
 
     private val _cacheSize = MutableStateFlow(0L)

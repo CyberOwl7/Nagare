@@ -64,6 +64,10 @@ class NavMotion(private val fromBottom: (NavDestination) -> Boolean) {
         if (fromSheet) slideOutVertically(Motion.slide()) { it } else slideOutHorizontally(Motion.slide()) { it }
     }
 
+    /** For a predictive back gesture (Navigation's own default shrinks the page into the centre): the same slides. */
+    val predictivePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> EnterTransition = { popEnter(this) }
+    val predictivePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> ExitTransition = { popExit(this) }
+
     private companion object {
         /** How far a covered screen drifts: parallax, so the card reads as on top. */
         const val UNDER_SHIFT = 0.25f

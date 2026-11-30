@@ -86,5 +86,7 @@
   panels, the multi-select actions, unsaved episode marks) always slide back down: on Back, where a back gesture now
   moves them with the finger instead of shrinking them, on a swipe down, and when closed by a button. A show page
   pulled down during its opening slide no longer stays half pulled down.
+- Pages (a show page, Settings and the rest) follow the back gesture with the same slide as the Back button,
+  instead of shrinking and fading into the centre. Settings slides in without stuttering.
 - The player's blurred fill in the black bars follows the video frame by frame instead of pulsing in brightness
   once a second.
