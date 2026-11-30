@@ -74,11 +74,12 @@ data class TorrentSettings(
     /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
     val preload: Boolean = true,
     /**
-     * libtorrent's memory-mapped disk back-end instead of POSIX file I/O (Settings → Debug; applies when the session
-     * next starts). Much faster with a big swarm, but on a Pixel 10 Pro (Android 17) Nagare died of SIGSEGV with it,
-     * twice: an experiment until that's understood.
+     * libtorrent's threaded disk back-end instead of the POSIX one (Settings → Debug; applies when the session next
+     * starts): disk writes and hash checks run on their own threads, not on the one serving the peers. It normally
+     * memory-maps the files, and Nagare died of SIGSEGV with that on a Pixel 10 Pro (Android 17); here it never maps
+     * them and uses pread/pwrite instead ([buildSettings]). An experiment until it has held up on a phone.
      */
-    val mappedDiskIo: Boolean = false,
+    val threadedDiskIo: Boolean = false,
 )
 
 /** Live numbers for the player overlay. */
@@ -268,12 +269,12 @@ class TorrentEngine(
         // A saved DHT routing table means the first peers come from nodes we already know, not a fresh bootstrap.
         val saved = stateFile?.takeIf { it.isFile && it.length() > 0 }?.let { f -> runCatching { SessionParams(f.readBytes()) }.getOrNull() }
         val params = saved?.apply { setSettings(buildSettings(settings)) } ?: SessionParams(buildSettings(settings))
-        // POSIX file I/O by default: libtorrent's memory-mapped back-end (a pool of disk and hashing threads; POSIX does
-        // all disk work on the network thread that serves the peers) is much faster with a big swarm, but Nagare died
-        // of SIGSEGV with it on a phone. Its pieces can be reported before they're in the file: PieceReader waits
+        // POSIX file I/O by default. The threaded back-end (a pool of disk and hashing threads; POSIX does all disk work
+        // on the network thread that serves the peers) keeps up with a big swarm, but is still an experiment (see
+        // TorrentSettings.threadedDiskIo). Its pieces can be reported before they're in the file: PieceReader waits
         // until they are (PieceState).
-        if (settings.mappedDiskIo) params.setDefaultDiskIO() else params.setPosixDiskIO()
-        DebugLog.log("torrent") { "session start: ${if (settings.mappedDiskIo) "memory-mapped" else "POSIX"} disk I/O, $settings" }
+        if (settings.threadedDiskIo) params.setDefaultDiskIO() else params.setPosixDiskIO()
+        DebugLog.log("torrent") { "session start: ${if (settings.threadedDiskIo) "threaded" else "POSIX"} disk I/O, $settings" }
         session.start(params)
         // SessionManager.start enables every alert category; keep only the ones the engine listens to.
         session.applySettings(SettingsPack().setInteger(settings_pack.int_types.alert_mask.swigValue(), alertMask()))
@@ -343,6 +344,12 @@ class TorrentEngine(
         .setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), 32 shl 20)
         .setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 2 shl 20)
         .setInteger(settings_pack.int_types.hashing_threads.swigValue(), Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+        // The threaded back-end memory-maps every file bigger than this many 16 KiB blocks; with the most there is, it
+        // maps none and reads and writes with pread/pwrite. Nagare died of SIGSEGV with mapped files on a phone, and
+        // to catch faults in mapped memory libtorrent installs its own SIGSEGV handler, which left Android no
+        // backtrace for any native crash. No effect on the POSIX back-end.
+        .setInteger(settings_pack.int_types.mmap_file_size_cutoff.swigValue(), Int.MAX_VALUE)
+        .setInteger(settings_pack.int_types.disk_write_mode.swigValue(), settings_pack.mmap_write_mode_t.always_pwrite.swigValue())
         .setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)
         // Upload as fast as peers take it, and unchoke as many as the upload rate allows: peers reciprocate with
         // faster downloads (tit-for-tat). Fixed slots (8) cap both on fast lines.
@@ -494,6 +501,9 @@ class TorrentEngine(
         handle.clearPieceDeadlines() // a reclaimed handle still has the previous reader's deadlines
         handle.prioritizeFiles(priorities)
         awaitFilePriorities(handle, priorities)
+        // Every piece of it: libtorrent rewrites piece priorities only when file priorities change, and a preload of
+        // this file wanted only its start.
+        handle.prioritizePieces(wholeFile(info, file.index))
         handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         handle.setDownloadLimit(0) // a preload held back while another torrent played keeps its limit otherwise
         handle.resume()
@@ -733,6 +743,7 @@ class TorrentEngine(
             synchronized(claimLock) {
                 if (download.claimed) return@withContext false
                 handle.prioritizeFiles(onlyFile(info.files().numFiles(), file.index))
+                handle.prioritizePieces(wholeFile(info, file.index)) // a preload of this file wanted only its start
                 handle.setDownloadLimit(0) // a held-back preload's
                 handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
                 // Paused and resumed by hand below; the queue would otherwise resume it, or hold a stream back for it.
@@ -802,16 +813,19 @@ class TorrentEngine(
                 val info = handle.torrentFile() ?: return@launch
                 val file = selectFile(info, source, episode) ?: return@launch
                 val storage = info.files()
-                val pieces = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
-                val ignoreAll = Array(storage.numFiles()) { Priority.IGNORE }
+                val pieces = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES).toSet()
+                // The file stays wanted and only its other pieces are skipped. Pieces of a skipped file go to
+                // libtorrent's part file, and when the episode was played, moving a half-fetched one from there into
+                // the file failed ("End of file"): the file stayed skipped and the stream read zeros (owner's log).
+                val files = onlyFile(storage.numFiles(), file.index)
                 synchronized(claimLock) {
                     if (preload.claimed) return@launch
-                    handle.prioritizeFiles(ignoreAll)
+                    handle.prioritizeFiles(files)
                 }
-                awaitFilePriorities(handle, ignoreAll)
+                awaitFilePriorities(handle, files)
                 synchronized(claimLock) {
                     if (preload.claimed) return@launch
-                    pieces.forEach { handle.piecePriority(it, Priority.DEFAULT) }
+                    handle.prioritizePieces(Array(info.numPieces()) { if (it in pieces) Priority.DEFAULT else Priority.IGNORE })
                     handle.resume()
                 }
                 // While another torrent opens or plays, the preload is held to a trickle: it took bandwidth from the
@@ -996,6 +1010,13 @@ class TorrentEngine(
 
     /** File priorities that download only file [index] of [count]. */
     private fun onlyFile(count: Int, index: Int) = Array(count) { if (it == index) Priority.DEFAULT else Priority.IGNORE }
+
+    /** Piece priorities that download all of file [index] of [info] and nothing else. */
+    private fun wholeFile(info: TorrentInfo, index: Int): Array<Priority> {
+        val offset = info.files().fileOffset(index)
+        val pieces = Swarm.piecesFor(offset, offset + info.files().fileSize(index), info.pieceLength())
+        return Array(info.numPieces()) { if (it in pieces) Priority.DEFAULT else Priority.IGNORE }
+    }
 
     /** Debug mode: how many pieces are downloading at once, and how far along the next ones the player needs are. */
     private fun logPiecesInFlight(stream: TorrentStream) {

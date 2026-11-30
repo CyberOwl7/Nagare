@@ -3,27 +3,27 @@
 Torrent speed-ups, per-network speed and limits, then on-device crashes and corrupt playback, and a debug mode.
 
 ## Decisions
-- Crash ("Media picker keeps stopping"): torrents moved from `externalCacheDir` (MediaProvider) to internal `cacheDir`.
-- Corrupt playback + SIGSEGV again on 0.1.6 (owner): libtorrent's mmap back-end hashes blocks from its store buffer
-  and reports a piece finished before they're written; `PieceReader` reads the file, gets zeros (also the Windows
-  test failures). `PieceState` now serves a piece only once `have_piece()` (true once written) says so. But 0.1.8
-  (mmap + that) died of SIGSEGV again, 0.1.7 (POSIX) didn't: POSIX is the default, mmap a debug test (`mappedDiskIo`).
-  No tombstone: libtorrent's try_signal replaces debuggerd's handler (exit = signaled). Owner's debug log: no
-  `verify:` mismatch, crash again 1 s after a restart: libtorrent-internal. POSIX slow start, from the log: a
-  preload took the bandwidth (now held to 4 KiB/s while another torrent plays, `preloadYields`), and 0 whole pieces
-  in 26 s at 2 MB/s (now `prioritize_partial_pieces`). 0.1.10 log: piece 0 still 26 s, ~30 pieces in flight, so
-  `StartupHold` sets the file's other pieces to 0 until start-up pieces are in (or a jump away, or 45 s); debug
-  logs pieces in flight. mmap crashed 3× at once on existing data: off for good. Allowed-fast pieces: unexplored.
-- Debug mode: `DebugLog` → `FileSink` (2 × 4 MB) + exits + logcat; hashes served pieces (`verify:`); no keys logged.
+- "Media picker keeps stopping": torrents moved from `externalCacheDir` to internal `cacheDir`.
+- Fast engine SIGSEGV (0.1.8, 0.1.11; POSIX fine), no tombstone: libtorrent's try_signal handler (set on first
+  mapped-file access) replaces debuggerd's. libtorrent4j 2.1.0-39 = libtorrent master "2.1.0.0". The threaded
+  back-end now has `mmap_file_size_cutoff` = max, `disk_write_mode` = always_pwrite: nothing mapped, try_signal never
+  set, so a remaining crash leaves a backtrace. Cause unproven; hardened_malloc (GrapheneOS) logged 4 double frees on
+  DefaultDispatcher threads (11-29), unexplained. Setting renamed `threadedDiskIo` (same DataStore key).
+- Zeros on 0.1.11 (owner's log): a preload set its file to IGNORE, so blocks went to libtorrent's part file; open()
+  re-wanted it, `part_file::export_file` hit EOF on a half-filled last slot (`partfile_write`), the file stayed at
+  priority 0 and later blocks went to the part file too. Both back-ends export that way. Preloads now keep the file
+  wanted and skip pieces; stream()/download() re-want all its pieces (unchanged file priorities keep piece ones).
+- Slow start (logs): preloads held to 4 KiB/s while another torrent plays; `prioritize_partial_pieces`; `StartupHold`
+  keeps the file's other pieces at 0 until start-up pieces are in (or a jump, or 45 s).
+- Debug mode: `DebugLog` → `FileSink` (2 × 4 MB) + exits + logcat; hashes served pieces (`verify:`).
 - Engine: alert mask cut to what's used; `request_queue_time` 1 s; deadlines only on the next ~8 MB and missing
-  start-up pieces, which stay urgent across jumps; `awaitFilePriorities` before piece priorities; reader piece
-  state is a `BitSet` from piece-finished alerts. Rejected: 7/6/4 priorities, `set_sequential_range`.
-- Networks (owner chose): no location permission; ids hash gateway + subnet + DNS + domain, mobile = MCC+MNC.
-- Estimates (`NetworkSpeeds`): capacity = median of last 3 tests, else best stream, else Android's estimate. Swarm
-  ≈ k × (seeders + 0.25 leechers)^0.7, k learned (default 300 KB/s). Verdict: ≥2× smooth, ≥1.25 plays, ≥0.9 may buffer.
-- Limits: per-network down/up override `TorrentSettings` (`setNetworkLimits`, applied by `NetworkSpeedTracker`).
+  start-up pieces; `awaitFilePriorities` before piece priorities. Rejected: 7/6/4 priorities, `set_sequential_range`.
+- Networks (owner chose): no location permission; ids hash gateway + subnet + DNS + domain, mobile = MCC+MNC; their
+  limits override `TorrentSettings`. `NetworkSpeeds`: capacity = median of last 3 tests, else best stream, else
+  Android's; swarm ≈ k × (seeders + 0.25 leechers)^0.7, k learned. Verdict: ≥2× smooth, ≥1.25 plays, ≥0.9 may buffer.
 
-## Untested
-- Gradle runs here (`scripts/setup-sdk.sh` + Maven mirror init script): full CI suite passes on Linux.
-- Lint's Kotlin analysis crashed now and then (owner's Windows run, once here; never on demand): lint now runs out
-  of process (`android.experimental.runLintInProcess=false`), unproven. Swarm constants are guesses.
+## Untested and open
+- Threaded engine without mmap: only desktop tests; make it the default once it holds up on the phone.
+- `preloadInActive` still asks for pieces of a skipped file (part file); the stats loop overwrites the ERROR a
+  `TorrentErrorAlert` sets, hiding file errors.
+- Lint runs out of process (it crashed now and then in Gradle's), unproven; Swarm constants are guesses.

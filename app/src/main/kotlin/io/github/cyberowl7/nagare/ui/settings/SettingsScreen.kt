@@ -361,11 +361,11 @@ fun SettingsScreen(
             ) { v -> vm.update { setDebugMode(v) } }
             if (s.debugMode) {
                 SwitchRow(
-                    "Fast disk engine (crash test)",
-                    s.torrent.mappedDiskIo,
-                    hint = "libtorrent's memory-mapped engine: much faster with many peers, but Nagare crashed with it. " +
-                        "Applies after restarting Nagare.",
-                ) { v -> vm.update { setMappedDiskIo(v) } }
+                    "Fast disk engine (test)",
+                    s.torrent.threadedDiskIo,
+                    hint = "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. " +
+                        "It no longer memory-maps files, which crashed Nagare. Applies after restarting Nagare.",
+                ) { v -> vm.update { setThreadedDiskIo(v) } }
                 val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
                 val shareScope = rememberCoroutineScope()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
