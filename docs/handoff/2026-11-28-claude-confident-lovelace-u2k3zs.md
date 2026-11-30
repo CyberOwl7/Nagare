@@ -1,30 +1,29 @@
 # 2026-11-28 · claude/confident-lovelace-u2k3zs
 
-Torrent engine (crashes, speed, start-up), debug mode, then a UI after Ultraviolet's (CyberOwl7/Ultraviolet).
+Torrent engine, debug mode, a UI after Ultraviolet's; backups, player notification/background settings, show logos.
 
 ## Decisions
-- Fast engine crash: libtorrent4j builds OpenSSL `no-threads`; our build (`scripts/build-libtorrent4j.sh` →
-  `jniLibs`, LT4J_TAG checked) fixes it. Now the default; a native exit whose tombstone names libtorrent4j (or has
-  none) after `fast_disk_checked_at` sets `fast_disk_fallback_at` → POSIX until turned on again (NagareApp).
-- Zeros on 0.1.11: preloads put blocks in libtorrent's part file (EOF on export); they now skip pieces, not files.
-- Loading: `PieceHold` puts the swarm on what the player waits for (start-up, jumps, 1 s stalls) ≈ Stremio's
-  critical pieces + hot-swap; start-up deadlines only on first piece + end; deadline window ~2 s of rate; resume
-  guess −2/+6 MB. Player buffer: a quarter of the heap (256 MB → OOM).
-- UI (owner asked, ported from UV's HomeScreen/NavMotion): one HomeRoute; tabs in a floating icon pill (bottom or
-  top), each tab's pages in the header pill (Activity: Now/History; Library: lists; >3 pages icons-only, scrolls),
-  swipe halves (`SwipeZones`, swap option), bars hide on scroll. Card slides, no fades; show pages from the bottom,
-  `PullToDismiss`, no back arrow. Default tab setting.
-- History: `watch_events` (Room v2, AutoMigration 1→2) recorded by LibraryRepository (counted at threshold, marked,
-  season finished, list changes) and PlayerViewModel (started once per 30 min, ended); AniList's ListActivity via
-  `listActivities`; `HistoryCompare` tags (On/Not on AniList, Kept local, Not in Nagare, Rewatch), 24 h window.
-- Selection: long press on posters/rows (`LocalAnimeSelection`), `ShowActionCard` (also a show page's ⋮) with an
-  "Also update AniList" switch: `sync=false` skips the pending-sync queue (a later pull may undo it). Hide/ignore/
-  remind are DataStore id sets (`ShowFlags`); remind feeds release alerts, ignore mutes and leaves Activity.
-- Episode marks are staged until Save (tap/swipe; hold = up to here). Blurred bars: 96×54 PixelCopy/s, blur on 12+.
+- Torrents: own libtorrent4j build (thread-safe OpenSSL, `scripts/build-libtorrent4j.sh`); a native crash in it
+  falls back to POSIX (NagareApp). `PieceHold` ≈ Stremio's critical pieces; player buffer = heap/4 (256 MB → OOM).
+- UI: one HomeRoute, tabs Discover/Activity/Library (`HomeTab` order = bar order, stored by name). Swipe halves
+  (`SwipeZones`); while bars show, their strips claim sideways drags in the Initial pass (`claimSideSwipes`), so
+  rails underneath can't take them (vertical drags pass). Bars slide via graphicsLayer, no fades.
+- "Fade into the centre" on back was read as the player activity's system close/predictive-back animation:
+  `overrideActivityTransition` (34+) / `overridePendingTransition` slide it up/down; the NavHost was already slides.
+- Backup (`core:data/backup`): zip of manifest (format, db version, SHA-256 each) + Room's db file (copied inside a
+  transaction, log folded in, integrity-checked) + settings/networks DataStore files. Not the account (Keystore
+  token). Restore is staged, applied in `NagareApp.attachBaseContext` before anything opens the data; replaced files
+  go to `restore-previous/` (undo). Future versions: keep every Room migration (DatabaseMigrationTest), only add
+  manifest fields with defaults, bump `FORMAT` only with a reader for older ones.
+- Player: Media3 `MediaSession` (`PlayerSession`) shown by `PlaybackService` (MediaSessionService) when the
+  notification is on, or always for background sound (Android needs the foreground). PiP buttons are RemoteActions
+  via a not-exported receiver. DB v3 adds `logoUrl`/`fanartUrl` from ani.zip (Clearlogo, Fanart; `/icons/` and
+  `/blank/` skipped); the 2→3 spec resets `mappingFetchedAt` so cached shows fetch them.
 
 ## Untested and open
-- None of the UI on a phone: gestures (pull-down vs list scroll, swipe halves vs rails), card slides with
-  predictive back, the blurred fill (PlayerView transparent; shutter too), History against real AniList data.
-- Not done: hidden shows still appear in Discover's "See all" grids (BrowseScreen); no setting for instant marks.
-- `core:torrent` tests flaky on desktop (one SIGSEGV, one failure in 3 runs): likely upstream's desktop lib
-  (same OpenSSL) under the threaded-engine test. `preloadInActive` still uses the part file; stats hide file errors.
+- Nothing here ran on a phone: swipe strips vs rails, bar slides, player slide transitions with predictive back and
+  rotation, the media notification's buttons (Media3 slots), background sound, PiP buttons, the loading screen,
+  backup/restore and the restart (`makeRestartActivityTask` + exit).
+- Not run (Maven Central 429 on Robolectric's jar): `core:data`/app tests (BackupManagerTest, DatabaseMigrationTest), lint.
+- Two notifications while a torrent plays (streaming + media); could merge. Hidden shows still in "See all" grids.
+  `core:torrent` tests flaky on desktop (upstream's desktop lib under the threaded engine).

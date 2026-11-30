@@ -1,11 +1,7 @@
 package io.github.cyberowl7.nagare.ui.home
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -71,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -120,11 +118,12 @@ class HomeActions(
 private enum class ActivityPage { NOW, HISTORY }
 
 /**
- * The start screen (after Ultraviolet's): Activity, Discover and Library as tabs, with a floating tab bar of icons
- * (bottom, or top in Settings) that slides away while scrolling down and comes back on scrolling up. One row at the
+ * The start screen (after Ultraviolet's): Discover, Activity and Library as tabs (Activity in the middle), with a
+ * floating tab bar of icons (bottom, or top in Settings) that slides away while scrolling down and comes back on scrolling up. One row at the
  * very top holds the tab's name, its pages (Activity: Now and History; Library: its lists) and its actions, so the
  * lists get the rest of the screen. Sideways swipes are split by where they start ([SwipeZones]): the half on the tab
- * bar's side changes tabs, the other the tab's pages. Long presses select shows for the action card.
+ * bar's side changes tabs, the other the tab's pages; while the bars show, a swipe in their strips always moves pages,
+ * even over a row that scrolls sideways ([claimSideSwipes]). Long presses select shows for the action card.
  */
 @Composable
 fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: HomeActions) {
@@ -157,6 +156,11 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     fun selectPage(tab: HomeTab, index: Int) {
         scope.launch { pagesOf(tab).animateScrollToPage(index) }
     }
+    /** A tap on the tab bar: another tab, or the current tab's first page when it's already shown. */
+    fun selectOrTop(index: Int) {
+        val tab = tabs[index]
+        if (tab == current && pagesOf(tab).currentPage != 0) selectPage(tab, 0) else select(tab)
+    }
     fun openSearch() {
         searchOpen = true
         select(HomeTab.DISCOVER)
@@ -177,17 +181,20 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     }
 
     val density = LocalDensity.current
-    var headerSpace by remember { mutableStateOf(HEADER_SPACE) }
-    var topTabsSpace by remember { mutableStateOf(TOP_TABS_SPACE) }
-    var bottomSpace by remember { mutableStateOf(BAR_SPACE) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // The heights of the floating bars at the top and the bottom (insets included), measured.
+    var topSpace by remember { mutableStateOf(statusTop + HEADER_SPACE + if (barAtTop) TOP_TABS_SPACE else 0.dp) }
+    var bottomSpace by remember { mutableStateOf(navBottom + BAR_SPACE) }
     val contentPadding = PaddingValues(
-        top = statusTop + headerSpace + if (barAtTop) topTabsSpace else 0.dp,
-        bottom = navBottom + if (barAtTop) 16.dp else bottomSpace,
+        top = topSpace,
+        bottom = if (barAtTop) navBottom + 16.dp else maxOf(bottomSpace, navBottom + BAR_SPACE),
     )
     val continueVisible = settings.floatingContinue && continueShow != null && continueShow.anime.id != dismissedContinue &&
         current != HomeTab.ACTIVITY && !selection.active
+    // Bars slide off their edge as a whole: no fading, nothing left half-drawn under the system bars.
+    val barShift by animateFloatAsState(if (barVisible) 0f else 1f, Motion.move(), label = "bars")
+    val bottomShift = if (selection.active) 0f else barShift
 
     // Sideways swipes: which pager moves depends on where the finger lands (SwipeZones). Both pagers have their own
     // swiping off; this drives them and settles them on a page when the finger lifts.
@@ -197,29 +204,38 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     var settle by remember { mutableStateOf<Job?>(null) }
     val flingVelocity = with(density) { FLING_VELOCITY.toPx() }
     val drag = rememberDraggableState { delta -> dragged?.dispatchRawDelta(-delta) }
+    fun startDrag(y: Float) {
+        settle?.cancel()
+        val inner = pagesOf(current)
+        val target = if (inner.pageCount <= 1 || zones.swipesTabs(y, areaHeight, barAtTop)) pager else inner
+        dragged = target
+        dragStart = target.currentPage
+    }
+    fun stopDrag(velocity: Float) {
+        val target = dragged
+        dragged = null
+        if (target != null) {
+            val page = settlePage(target.currentPage + target.currentPageOffsetFraction, dragStart, velocity, flingVelocity, target.pageCount)
+            settle = scope.launch { target.animateScrollToPage(page) }
+        }
+    }
+    // While the bars show, the strips they float in always swipe pages, even over a row that scrolls sideways
+    // (Discover's rails would take the swipe otherwise).
+    val topReserved = with(density) { topSpace.toPx() }
+    val bottomReserved = with(density) { bottomSpace.toPx() }
+    fun reserved(y: Float): Boolean = !selection.active && barVisible &&
+        (y < topReserved || (y > areaHeight - bottomReserved && (!barAtTop || continueVisible)))
 
     CompositionLocalProvider(LocalAnimeSelection provides selection) {
         Box(
             Modifier.fillMaxSize()
                 .onSizeChanged { areaHeight = it.height.toFloat() }
+                .claimSideSwipes(::reserved, onStart = { startDrag(it.y) }, onDelta = { dragged?.dispatchRawDelta(-it) }, onStop = ::stopDrag)
                 .draggable(
                     drag,
                     Orientation.Horizontal,
-                    onDragStarted = { at ->
-                        settle?.cancel()
-                        val inner = pagesOf(current)
-                        val target = if (inner.pageCount <= 1 || zones.swipesTabs(at.y, areaHeight, barAtTop)) pager else inner
-                        dragged = target
-                        dragStart = target.currentPage
-                    },
-                    onDragStopped = { velocity ->
-                        val target = dragged
-                        dragged = null
-                        if (target != null) {
-                            val page = settlePage(target.currentPage + target.currentPageOffsetFraction, dragStart, velocity, flingVelocity, target.pageCount)
-                            settle = scope.launch { target.animateScrollToPage(page) }
-                        }
-                    },
+                    onDragStarted = { at -> startDrag(at.y) },
+                    onDragStopped = { velocity -> stopDrag(velocity) },
                 ),
         ) {
             HorizontalPager(
@@ -265,19 +281,23 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 }
             }
 
-            // The header row: the tab's name, its pages and its actions. It slides away while scrolling down.
+            val tabItems = tabs.map { PillItem(it.icon, it.title) }
+            // Top: the header row (the tab's name, its pages and its actions), and the tab bar when it's on top.
             val pages = pagesOf(current)
             val pageItems = pageItems(current, counts)
-            HidingBar(
-                barVisible,
-                top = true,
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = HEADER_PAD),
+            Column(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .onSizeChanged { if (it.height > 0) topSpace = with(density) { it.height.toDp() } }
+                    .graphicsLayer { translationY = -barShift * size.height }
+                    .statusBarsPadding().padding(horizontal = 12.dp, vertical = HEADER_PAD),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     // Many pages (Library's lists): they get the room, the name goes.
                     val showName = pageItems.size <= 1 || (pageItems.size <= 2 && maxWidth >= NAME_MIN_WIDTH)
                     Row(
-                        Modifier.onSizeChanged { headerSpace = maxOf(HEADER_SPACE, with(density) { it.height.toDp() } + HEADER_PAD * 2) },
+                        Modifier.heightIn(min = HEADER_SPACE - HEADER_PAD * 2),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -316,33 +336,24 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         }
                     }
                 }
-            }
-
-            val tabItems = tabs.map { PillItem(it.icon, it.title) }
-            if (barAtTop) {
-                HidingBar(
-                    barVisible && !selection.active,
-                    top = true,
-                    Modifier.align(Alignment.TopCenter).padding(top = statusTop + headerSpace)
-                        .onSizeChanged { if (it.height > 0) topTabsSpace = maxOf(TOP_TABS_SPACE, with(density) { it.height.toDp() }) },
-                ) {
-                    PillTabBar(tabItems, pager.currentPage, { select(tabs[it]) }, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
+                if (barAtTop) {
+                    SlidingBar(!selection.active, top = true) {
+                        PillTabBar(tabItems, pager.currentPage, ::selectOrTop, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
+                    }
                 }
             }
             // Bottom: the "continue watching" bar and the tab bar, or the action card while shows are selected.
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)
-                    .onSizeChanged { bottomSpace = maxOf(BAR_SPACE, with(density) { it.height.toDp() } + 12.dp) },
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .onSizeChanged { bottomSpace = with(density) { it.height.toDp() } }
+                    .graphicsLayer { translationY = bottomShift * size.height }
+                    .navigationBarsPadding().padding(bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                AnimatedVisibility(
-                    selection.active,
-                    enter = fadeIn(Motion.enter()) + slideInVertically(Motion.enter()) { it },
-                    exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.exit()) { it },
-                ) {
+                SlidingBar(selection.active, top = false) {
                     ShowActionCard(selection.shows, onDone = { selection.clear() }, modifier = Modifier.padding(horizontal = 12.dp))
                 }
-                HidingBar(continueVisible && barVisible, top = false) {
+                SlidingBar(continueVisible, top = false) {
                     continueShow?.let { show ->
                         ContinueBar(
                             show, settings.titleLanguage,
@@ -353,8 +364,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                     }
                 }
                 if (!barAtTop) {
-                    HidingBar(barVisible && !selection.active, top = false, Modifier.padding(top = 8.dp)) {
-                        PillTabBar(tabItems, pager.currentPage, { select(tabs[it]) }, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
+                    SlidingBar(!selection.active, top = false, Modifier.padding(top = 8.dp)) {
+                        PillTabBar(tabItems, pager.currentPage, ::selectOrTop, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
                     }
                 }
             }

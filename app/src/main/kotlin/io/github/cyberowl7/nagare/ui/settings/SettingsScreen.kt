@@ -2,7 +2,20 @@ package io.github.cyberowl7.nagare.ui.settings
 
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import io.github.cyberowl7.nagare.core.data.BackgroundPlay
+import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,12 +105,31 @@ fun SettingsScreen(
         }
     }
 
+    val scroll = rememberScrollState()
+    val sections = remember { mutableStateMapOf<String, Int>() }
+    val jumpScope = rememberCoroutineScope()
+    var jumpOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Settings") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            actions = {
+                // A long page: jump straight to a section.
+                Box {
+                    IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") }
+                    DropdownMenu(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
+                        sections.entries.sortedBy { it.value }.forEach { (title, y) ->
+                            DropdownMenuItem(text = { Text(title) }, onClick = {
+                                jumpOpen = false
+                                jumpScope.launch { scroll.animateScrollTo(y) }
+                            })
+                        }
+                    }
+                }
+            },
         )
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        CompositionLocalProvider(LocalSectionPositions provides sections) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             Section("Appearance")
             ChoiceRow("Theme", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -117,6 +149,12 @@ fun SettingsScreen(
             SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
                 vm.update { setFloatingContinue(v) }
             }
+            SwitchRow(
+                "Scroll Discover's rows sideways",
+                s.discoverRowScroll,
+                hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
+                else "Each row shows what fits; \"See all\" opens the rest, and sideways swipes always change tabs",
+            ) { v -> vm.update { setDiscoverRowScroll(v) } }
             ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
                 vm.update { setTitleLanguage(l) }
             }
@@ -229,6 +267,41 @@ fun SettingsScreen(
             ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
                 vm.update { setSubtitleRenderMode(m) }
             }
+
+            Section("Leaving the player")
+            ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
+                vm.update { setBackgroundPlay(v) }
+            }
+            Text(
+                when (s.backgroundPlay) {
+                    BackgroundPlay.PIP -> "Home or another app: the video goes on in a small window. Screen off: pauses."
+                    BackgroundPlay.AUDIO -> "Home, another app or the screen off: the sound goes on, with controls in the notification."
+                    BackgroundPlay.PAUSE -> "Pauses; the player is where you left it when you come back."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            SwitchRow("Back goes to picture-in-picture", s.pipOnBack, hint = "While playing; otherwise Back closes the player") { v ->
+                vm.update { setPipOnBack(v) }
+            }
+            SwitchRow("Seek buttons in picture-in-picture", s.pipSeekButtons, hint = "Otherwise only play and pause") { v ->
+                vm.update { setPipSeekButtons(v) }
+            }
+            ChoiceRow("Seek buttons jump", SEEK_STEP_PRESETS_S, s.seekStepSeconds, { "$it seconds" }) { v -> vm.update { setSeekStepSeconds(v) } }
+
+            Section("Player notification")
+            val n = s.notification
+            SwitchRow(
+                "Media notification",
+                n.enabled,
+                hint = if (s.backgroundPlay == BackgroundPlay.AUDIO) "Shown anyway while the sound plays in the background: Android needs it"
+                else "Controls in the notification and on the lock screen while the player is open",
+            ) { v -> vm.update { setPlayerNotification(n.copy(enabled = v)) } }
+            SwitchRow("Seek buttons", n.seekButtons) { v -> vm.update { setPlayerNotification(n.copy(seekButtons = v)) } }
+            SwitchRow("Next episode button", n.nextButton) { v -> vm.update { setPlayerNotification(n.copy(nextButton = v)) } }
+            SwitchRow("Close button", n.stopButton, hint = "Closes the player") { v -> vm.update { setPlayerNotification(n.copy(stopButton = v)) } }
+            SwitchRow("Show artwork", n.artwork, hint = "The show's banner, also on the lock screen") { v -> vm.update { setPlayerNotification(n.copy(artwork = v)) } }
 
             Section("Torrents")
             SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
@@ -365,6 +438,7 @@ fun SettingsScreen(
             }
 
             Section("Data")
+            BackupRows(vm)
             var confirm by remember { mutableStateOf(false) }
             TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
             if (confirm) {
@@ -407,7 +481,72 @@ fun SettingsScreen(
                 modifier = Modifier.padding(16.dp),
             )
         }
+        }
     }
+}
+
+/** Where each section's title is on the page, for the top bar's "Go to section". */
+private val LocalSectionPositions = staticCompositionLocalOf<MutableMap<String, Int>?> { null }
+
+/** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BackupRows(vm: SettingsViewModel) {
+    val context = LocalContext.current
+    val busy by vm.backupBusy.collectAsStateWithLifecycle()
+    val canUndo by vm.canUndoRestore.collectAsStateWithLifecycle()
+    val ready by vm.restoreReady.collectAsStateWithLifecycle()
+    var confirmRestore by remember { mutableStateOf<android.net.Uri?>(null) }
+    var confirmUndo by remember { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let(vm::exportBackup) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmRestore = uri }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Backup")
+        Text(
+            "Everything Nagare keeps: library, progress, history, addons, settings, network profiles and show marks. " +
+                "Not the AniList login (it stays on this phone). Any later Nagare restores it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy, onClick = { save.launch("nagare-backup-${java.time.LocalDate.now()}.zip") }) { Text("Back up") }
+            OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Restore…") }
+            if (canUndo) OutlinedButton(enabled = !busy, onClick = { confirmUndo = true }) { Text("Undo last restore") }
+        }
+    }
+    confirmRestore?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { confirmRestore = null },
+            title = { Text("Restore this backup?") },
+            text = { Text("It replaces the library, history, addons and settings here. What's here now is kept until the next restore, so this can be undone.") },
+            confirmButton = { TextButton(onClick = { confirmRestore = null; vm.restoreBackup(uri) }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { confirmRestore = null }) { Text("Cancel") } },
+        )
+    }
+    if (confirmUndo) {
+        AlertDialog(
+            onDismissRequest = { confirmUndo = false },
+            title = { Text("Undo the last restore?") },
+            text = { Text("Brings back the data from before it. What's here now is kept in its place, so this can be undone too.") },
+            confirmButton = { TextButton(onClick = { confirmUndo = false; vm.undoRestore() }) { Text("Undo") } },
+            dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("Cancel") } },
+        )
+    }
+    ready?.let { text ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Ready to restore") },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { restartNagare(context) }) { Text("Restart now") } },
+            dismissButton = { TextButton(onClick = vm::cancelRestore) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun backgroundLabel(v: BackgroundPlay) = when (v) {
+    BackgroundPlay.PIP -> "Picture-in-picture"
+    BackgroundPlay.AUDIO -> "Keep the sound playing"
+    BackgroundPlay.PAUSE -> "Pause"
 }
 
 private fun sizeLabel(v: UiSize) = when (v) {
@@ -451,7 +590,12 @@ private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {
 
 @Composable
 internal fun Section(title: String) {
-    HorizontalDivider(Modifier.padding(top = 8.dp))
+    val positions = LocalSectionPositions.current
+    HorizontalDivider(
+        Modifier.padding(top = 8.dp).then(
+            if (positions != null) Modifier.onGloballyPositioned { positions[title] = it.positionInParent().y.toInt() } else Modifier,
+        ),
+    )
     Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
 }
 

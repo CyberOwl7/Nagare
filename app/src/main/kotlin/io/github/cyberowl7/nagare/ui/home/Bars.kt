@@ -6,10 +6,12 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,15 +188,79 @@ fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-/** Slides a bar out towards its edge and back. */
+/**
+ * Shows or hides a bar by sliding it towards its edge while the space it takes grows or shrinks; no fading, so it's
+ * whole until it's gone.
+ */
 @Composable
-fun HidingBar(visible: Boolean, top: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun SlidingBar(visible: Boolean, top: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(Motion.enter()) + slideInVertically(Motion.enter()) { if (top) -it else it },
-        exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.exit()) { if (top) -it else it },
+        enter = expandVertically(Motion.enter(), expandFrom = if (top) Alignment.Top else Alignment.Bottom, clip = false) +
+            slideInVertically(Motion.enter()) { if (top) -it else it },
+        exit = shrinkVertically(Motion.exit(), shrinkTowards = if (top) Alignment.Top else Alignment.Bottom, clip = false) +
+            slideOutVertically(Motion.exit()) { if (top) -it else it },
         modifier = modifier,
     ) { content() }
+}
+
+/**
+ * Claims sideways drags that start where [reserved] says (by height), before the content under the finger sees them:
+ * a row that scrolls sideways there would otherwise take the swipe. Vertical drags and taps pass through untouched.
+ */
+fun Modifier.claimSideSwipes(
+    reserved: (Float) -> Boolean,
+    onStart: (Offset) -> Unit,
+    onDelta: (Float) -> Unit,
+    onStop: (Float) -> Unit,
+): Modifier = composed {
+    val isReserved by rememberUpdatedState(reserved)
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onDelta)
+    val stop by rememberUpdatedState(onStop)
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!isReserved(down.position.y)) return@awaitEachGesture
+            val slop = viewConfiguration.touchSlop
+            val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+            var total = Offset.Zero
+            var claimed = false
+            var stopped = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (!change.pressed) {
+                        if (claimed) {
+                            change.consume()
+                            stopped = true
+                            stop(tracker.calculateVelocity().x)
+                        }
+                        break
+                    }
+                    val delta = change.positionChange()
+                    if (claimed) {
+                        move(delta.x)
+                        change.consume()
+                        continue
+                    }
+                    total += delta
+                    if (abs(total.x) > slop && abs(total.x) > abs(total.y)) {
+                        claimed = true
+                        start(down.position)
+                        move(total.x)
+                        change.consume()
+                    } else if (abs(total.y) > slop) {
+                        break // a vertical drag: the list's
+                    }
+                }
+            } finally {
+                if (claimed && !stopped) stop(0f)
+            }
+        }
+    }
 }
 
 /**

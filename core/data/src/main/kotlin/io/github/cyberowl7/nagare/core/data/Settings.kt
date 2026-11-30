@@ -33,8 +33,32 @@ enum class ThemeMode { DARK, LIGHT, SYSTEM }
 /** Where the floating tab bar sits (the old docked and floating bottom bars both read as BOTTOM). */
 enum class TabBarPosition { BOTTOM, TOP }
 
-/** The tab the app opens on. */
-enum class HomeTab { ACTIVITY, DISCOVER, LIBRARY }
+/** The start screen's tabs, in their order on the tab bar (stored by name, so the order can change). */
+enum class HomeTab { DISCOVER, ACTIVITY, LIBRARY }
+
+/** What the player does when Nagare leaves the screen while playing (Home, another app, the screen turning off). */
+enum class BackgroundPlay {
+    /** Keeps playing in a picture-in-picture window. */
+    PIP,
+    /** Keeps playing the sound only (the video track is off until Nagare comes back). */
+    AUDIO,
+    /** Pauses. */
+    PAUSE,
+}
+
+/** The player's media notification (and lock screen controls). */
+data class PlayerNotification(
+    /** Shown while the player is open; background audio shows it anyway (Android requires it). */
+    val enabled: Boolean = true,
+    val seekButtons: Boolean = true,
+    val nextButton: Boolean = true,
+    val stopButton: Boolean = true,
+    /** The show's banner or cover in the notification. */
+    val artwork: Boolean = true,
+)
+
+/** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
+val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
 
 /** 12- or 24-hour times; SYSTEM follows the phone's own setting (not just the language's habit). */
 enum class ClockFormat { SYSTEM, H12, H24 }
@@ -100,6 +124,16 @@ data class AppSettings(
     val swipeZonesInverted: Boolean = false,
     /** Fill the player's black bars with a blurred copy of the picture. */
     val ambientFill: Boolean = true,
+    /** Discover's rows scroll sideways; off, each shows what fits and "See all" opens the rest. */
+    val discoverRowScroll: Boolean = true,
+    val backgroundPlay: BackgroundPlay = BackgroundPlay.PIP,
+    /** Back while playing goes to picture-in-picture instead of closing the player. */
+    val pipOnBack: Boolean = false,
+    /** Seek buttons in the picture-in-picture window (otherwise only play/pause). */
+    val pipSeekButtons: Boolean = true,
+    /** How far the notification's and the picture-in-picture window's seek buttons jump, in seconds. */
+    val seekStepSeconds: Int = 10,
+    val notification: PlayerNotification = PlayerNotification(),
     /** Optional TMDB API key (v3) or read access token (v4) for higher-resolution backdrops. */
     val tmdbApiKey: String = "",
     /** Start the best stream right away when an episode is tapped; a long press still shows the list. */
@@ -210,6 +244,16 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val defaultTab = stringPreferencesKey("default_tab")
         val swipeZonesInverted = booleanPreferencesKey("swipe_zones_inverted")
         val ambientFill = booleanPreferencesKey("ambient_fill")
+        val discoverRowScroll = booleanPreferencesKey("discover_row_scroll")
+        val backgroundPlay = stringPreferencesKey("background_play")
+        val pipOnBack = booleanPreferencesKey("pip_on_back")
+        val pipSeekButtons = booleanPreferencesKey("pip_seek_buttons")
+        val seekStep = intPreferencesKey("seek_step_s")
+        val notifEnabled = booleanPreferencesKey("notif_enabled")
+        val notifSeek = booleanPreferencesKey("notif_seek")
+        val notifNext = booleanPreferencesKey("notif_next")
+        val notifStop = booleanPreferencesKey("notif_stop")
+        val notifArtwork = booleanPreferencesKey("notif_artwork")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -242,6 +286,18 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             defaultTab = enumOr(p[K.defaultTab], d.defaultTab),
             swipeZonesInverted = p[K.swipeZonesInverted] ?: d.swipeZonesInverted,
             ambientFill = p[K.ambientFill] ?: d.ambientFill,
+            discoverRowScroll = p[K.discoverRowScroll] ?: d.discoverRowScroll,
+            backgroundPlay = enumOr(p[K.backgroundPlay], d.backgroundPlay),
+            pipOnBack = p[K.pipOnBack] ?: d.pipOnBack,
+            pipSeekButtons = p[K.pipSeekButtons] ?: d.pipSeekButtons,
+            seekStepSeconds = p[K.seekStep] ?: d.seekStepSeconds,
+            notification = PlayerNotification(
+                enabled = p[K.notifEnabled] ?: d.notification.enabled,
+                seekButtons = p[K.notifSeek] ?: d.notification.seekButtons,
+                nextButton = p[K.notifNext] ?: d.notification.nextButton,
+                stopButton = p[K.notifStop] ?: d.notification.stopButton,
+                artwork = p[K.notifArtwork] ?: d.notification.artwork,
+            ),
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
             syncEnabled = p[K.syncEnabled] ?: d.syncEnabled,
@@ -388,6 +444,18 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setDefaultTab(v: HomeTab) = store.edit { it[K.defaultTab] = v.name }
     suspend fun setSwipeZonesInverted(v: Boolean) = store.edit { it[K.swipeZonesInverted] = v }
     suspend fun setAmbientFill(v: Boolean) = store.edit { it[K.ambientFill] = v }
+    suspend fun setDiscoverRowScroll(v: Boolean) = store.edit { it[K.discoverRowScroll] = v }
+    suspend fun setBackgroundPlay(v: BackgroundPlay) = store.edit { it[K.backgroundPlay] = v.name }
+    suspend fun setPipOnBack(v: Boolean) = store.edit { it[K.pipOnBack] = v }
+    suspend fun setPipSeekButtons(v: Boolean) = store.edit { it[K.pipSeekButtons] = v }
+    suspend fun setSeekStepSeconds(v: Int) = store.edit { it[K.seekStep] = v.coerceIn(1, 120) }
+    suspend fun setPlayerNotification(v: PlayerNotification) = store.edit {
+        it[K.notifEnabled] = v.enabled
+        it[K.notifSeek] = v.seekButtons
+        it[K.notifNext] = v.nextButton
+        it[K.notifStop] = v.stopButton
+        it[K.notifArtwork] = v.artwork
+    }
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
         val current = it[K.mutedAlerts].orEmpty()
         it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()

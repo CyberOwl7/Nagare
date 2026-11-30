@@ -19,6 +19,10 @@ data class AnimeMetadata(
     val episodes: List<Episode>,
     /** False when ani.zip couldn't be reached and only the Kitsu fallback answered: worth asking again soon. */
     val complete: Boolean = true,
+    /** The show's title logo (a "clear logo", the name drawn in the show's own lettering), if TheTVDB has one. */
+    val logoUrl: String? = null,
+    /** A wide background picture of the show. */
+    val fanartUrl: String? = null,
 )
 
 /**
@@ -56,7 +60,10 @@ class AnimeMappingClient(
             if (kitsu != null) mapping = mapping.copy(kitsuId = kitsu)
         }
         if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
-        return AnimeMetadata(mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null)
+        return AnimeMetadata(
+            mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null,
+            logoUrl = aniZip?.logoUrl, fanartUrl = aniZip?.fanartUrl,
+        )
     }
 
     internal suspend fun fetchAniZip(anilistId: Int): AnimeMetadata {
@@ -88,7 +95,12 @@ class AnimeMappingClient(
                 seasonEpisode = e.intLike("episodeNumber"),
             )
         }?.sortedBy { it.number } ?: emptyList()
-        return AnimeMetadata(mapping, episodes)
+        val images = (root["images"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        fun image(type: String) = images.firstOrNull { it.string("coverType").equals(type, ignoreCase = true) }?.string("url")
+            ?.takeIf { it.startsWith("https://") && "/blank/" !in it }
+        // TheTVDB sometimes files a square icon as the logo; only a real one reads as the show's name.
+        val logo = image("Clearlogo")?.takeIf { "/icons/" !in it }
+        return AnimeMetadata(mapping, episodes, logoUrl = logo, fanartUrl = image("Fanart"))
     }
 
     private suspend fun kitsuOrNull(externalSite: String, externalId: Int): Int? = try {

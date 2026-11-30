@@ -10,6 +10,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import dagger.hilt.android.HiltAndroidApp
+import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
@@ -47,6 +48,12 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // A restore staged in Settings → Data replaces the database and settings before anything opens them.
+        BackupManager.applyPending(base)
+    }
 
     override fun onCreate() {
         // First, so a crash while Hilt injects is kept too.

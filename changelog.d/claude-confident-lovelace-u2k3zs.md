@@ -1,6 +1,6 @@
 ### Added
 
-- A new start screen: Activity, Discover and Library as icons in a floating tab bar (at the bottom, or on top in
+- A new start screen: Discover, Activity and Library as icons in a floating tab bar (at the bottom, or on top in
   Settings), each tab's pages in a bar at the top (Activity: Now and History; Library: its lists). Swiping on the
   tab bar's half of the screen changes tabs, on the other half a tab's pages; the bars slide away while scrolling
   down. Settings → Appearance: the tab Nagare opens on, and swapping the swipe halves.
@@ -10,6 +10,18 @@
   watched, remove, hide, ignore or get reminded of new episodes, with or without updating AniList. A show page's
   ⋮ button offers the same.
 - The player fills black bars with a blurred copy of the picture (Settings → Playback).
+- Settings → Data: back up everything Nagare keeps (library, progress, history, addons, settings, network profiles,
+  show marks) to a file, restore it on this or another phone, and undo the last restore. Later versions of Nagare
+  restore earlier backups. The AniList login isn't included.
+- A media notification for the player, also on the lock screen: seek buttons, next episode and close, each optional,
+  with the show's artwork (Settings → Player notification).
+- Settings → Leaving the player: keep playing in picture-in-picture, keep only the sound playing, or pause when
+  Nagare leaves the screen; Back to picture-in-picture while playing; seek buttons in the picture-in-picture window;
+  how far seek buttons jump.
+- While an episode loads, the player shows the show's art and its title logo instead of a black screen.
+- Discover can show its rows without sideways scrolling: each shows what fits and "See all" opens the rest (the
+  tune button on Discover, or Settings → Appearance).
+- Settings: a button in the top bar to go straight to a section.
 
 - Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
   no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
@@ -32,6 +44,11 @@
 
 - Screens slide in as cards and back out the same way, without half-faded frames; show pages come up from the
   bottom and close by pulling them down (no back arrow).
+- Activity is now the middle tab (Discover, Activity, Library). Tapping the current tab goes back to its first page.
+- While the floating bars show, swiping across them always changes tabs or pages, even over Discover's rows.
+- The floating bars slide fully off screen and back, instead of fading.
+- The player slides up when it opens and back down when it closes (also with the back gesture), instead of
+  shrinking and fading into the middle of the screen.
 - Marking episodes watched in the episode list now waits for Save; holding an episode's mark marks every episode up
   to it.
 - The fast disk engine is on by default. Should Nagare crash in it, the plain engine takes over until you turn it on

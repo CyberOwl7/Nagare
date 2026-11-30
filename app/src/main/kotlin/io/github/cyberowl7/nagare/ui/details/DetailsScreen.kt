@@ -131,7 +131,7 @@ fun DetailsScreen(
                 is DetailsEvent.Play -> if (e.external) {
                     StreamingService.startExternal(context, e.request)
                 } else {
-                    context.startActivity(PlayerActivity.intent(context, e.request))
+                    context.startActivity(PlayerActivity.intent(context, e.request), PlayerActivity.openAnimation(context))
                 }
                 is DetailsEvent.Message -> Toast.makeText(context, e.text, Toast.LENGTH_SHORT).show()
             }

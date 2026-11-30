@@ -69,6 +69,9 @@ data class PlayerUiState(
         ?.takeIf { it.key != currentKey && it.key !in tried }
 }
 
+/** A show's pictures in the player: [backdropUrl] behind the loading screen, [logoUrl] its title in its own lettering. */
+data class ShowArt(val backdropUrl: String? = null, val logoUrl: String? = null, val coverUrl: String? = null)
+
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
@@ -81,6 +84,7 @@ class PlayerViewModel @Inject constructor(
     private val chapterReader: ChapterReader,
     private val aniSkip: AniSkipClient,
     private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
+    private val metadata: io.github.cyberowl7.nagare.core.data.repo.MetadataRepository,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -121,9 +125,34 @@ class PlayerViewModel @Inject constructor(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     val stats: StateFlow<StreamStats?> = coordinator.stats
 
+    private val _art = MutableStateFlow(ShowArt())
+
+    /** The show's pictures, for the loading screen and the media notification. */
+    val art: StateFlow<ShowArt> = _art.asStateFlow()
+    private var artFor = -1
+
     init {
+        loadArt(request.anilistId)
         start(request)
         watchForSlowStreams()
+    }
+
+    /** The show's banner at once (cached), then its fan art and logo (the mapping, usually cached by the show page). */
+    private fun loadArt(anilistId: Int) {
+        if (artFor == anilistId) return
+        artFor = anilistId
+        viewModelScope.launch {
+            val a = catalog.cached(anilistId)
+            _art.value = ShowArt(a?.bannerUrl ?: a?.coverUrl, null, a?.coverUrl)
+            val meta = try {
+                metadata.metadata(anilistId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            _art.value = ShowArt(meta?.fanartUrl ?: a?.bannerUrl ?: a?.coverUrl, meta?.logoUrl, a?.coverUrl)
+        }
     }
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
@@ -324,6 +353,7 @@ class PlayerViewModel @Inject constructor(
         lastPosition = null
         candidatesComplete = true
         preloadedAfter = -1
+        loadArt(r.anilistId)
         start(r)
     }
 

@@ -41,6 +41,9 @@ data class AnimeEntity(
     /** When the id mapping and episode list were last fetched; 0 = never. */
     val mappingFetchedAt: Long = 0,
     val updatedAt: Long,
+    /** The show's title logo and a wide background image (ani.zip, from TheTVDB), fetched with the mapping. */
+    val logoUrl: String? = null,
+    val fanartUrl: String? = null,
 ) {
     fun toModel() = Anime(
         id = id,
@@ -91,6 +94,8 @@ data class AnimeEntity(
             tvdbId = existing?.tvdbId,
             mappingFetchedAt = existing?.mappingFetchedAt ?: 0,
             updatedAt = now,
+            logoUrl = existing?.logoUrl,
+            fanartUrl = existing?.fanartUrl,
         )
     }
 }

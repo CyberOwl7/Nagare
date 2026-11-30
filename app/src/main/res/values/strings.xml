@@ -10,4 +10,5 @@
     <string name="downloads_channel">Downloads</string>
     <string name="downloads_channel_description">New episodes downloading in the background</string>
     <string name="cancel">Cancel</string>
+    <string name="playback_channel">Now playing</string>
 </resources>

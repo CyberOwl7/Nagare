@@ -21,7 +21,7 @@ class MetadataRepository @Inject constructor(
         val maxAge = if (entity?.status == AiringStatus.RELEASING.name) 12 * HOUR else 7 * 24 * HOUR
         val fresh = entity != null && System.currentTimeMillis() - entity.mappingFetchedAt < maxAge
         if (fresh && !forceRefresh) {
-            return AnimeMetadata(entity.mapping(), episodeDao.forAnime(anilistId).map { it.toModel() })
+            return AnimeMetadata(entity.mapping(), episodeDao.forAnime(anilistId).map { it.toModel() }, logoUrl = entity.logoUrl, fanartUrl = entity.fanartUrl)
         }
         return try {
             val meta = client.fetch(anilistId, entity?.malId)
@@ -37,6 +37,7 @@ class MetadataRepository @Inject constructor(
                 // Only a complete answer counts as fresh; otherwise the next request asks again.
                 val fetchedAt = if (meta.complete) System.currentTimeMillis() else entity.mappingFetchedAt
                 animeDao.updateMapping(anilistId, m.kitsuId, m.imdbId, m.tvdbId, m.malId, fetchedAt)
+                animeDao.updateArt(anilistId, meta.logoUrl, meta.fanartUrl)
             }
             val episodes = if (meta.episodes.isNotEmpty()) {
                 episodeDao.replace(anilistId, meta.episodes.map { EpisodeEntity.from(anilistId, it) })
@@ -44,11 +45,11 @@ class MetadataRepository @Inject constructor(
             } else {
                 episodeDao.forAnime(anilistId).map { it.toModel() }
             }
-            AnimeMetadata(m, episodes, meta.complete)
+            AnimeMetadata(m, episodes, meta.complete, meta.logoUrl ?: entity?.logoUrl, meta.fanartUrl ?: entity?.fanartUrl)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Offline: fall back to whatever we have.
-            entity?.let { AnimeMetadata(it.mapping(), episodeDao.forAnime(anilistId).map { e -> e.toModel() }) } ?: throw e
+            entity?.let { AnimeMetadata(it.mapping(), episodeDao.forAnime(anilistId).map { e -> e.toModel() }, logoUrl = it.logoUrl, fanartUrl = it.fanartUrl) } ?: throw e
         }
     }
 

@@ -136,6 +136,8 @@ class PlayerChrome {
     var handledSkips by mutableStateOf(emptySet<SkipSegment>())
     var showRemaining by mutableStateOf(false)
     var inPip by mutableStateOf(false)
+    /** The current media drew its first picture (until then, the loading screen covers the player). */
+    var firstFrame by mutableStateOf(false)
     /** A double tap's running total (−30 s, +20 s…), shown on that side. */
     var doubleTapMs by mutableLongStateOf(0L)
     /** Bumped on every interaction, so the controls stay up while the user is busy. */

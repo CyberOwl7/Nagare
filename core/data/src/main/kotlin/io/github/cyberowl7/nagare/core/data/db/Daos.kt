@@ -24,6 +24,10 @@ interface AnimeDao {
 
     @Query("UPDATE anime SET kitsuId = :kitsuId, imdbId = :imdbId, tvdbId = :tvdbId, malId = COALESCE(:malId, malId), mappingFetchedAt = :fetchedAt WHERE id = :id")
     suspend fun updateMapping(id: Int, kitsuId: Int?, imdbId: String?, tvdbId: Int?, malId: Int?, fetchedAt: Long)
+
+    /** Keeps known artwork when an answer has none. */
+    @Query("UPDATE anime SET logoUrl = COALESCE(:logoUrl, logoUrl), fanartUrl = COALESCE(:fanartUrl, fanartUrl) WHERE id = :id")
+    suspend fun updateArt(id: Int, logoUrl: String?, fanartUrl: String?)
 }
 
 @Dao

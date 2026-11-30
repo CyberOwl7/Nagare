@@ -1,8 +1,11 @@
 package io.github.cyberowl7.nagare.player
 
+import android.app.ActivityOptions
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -60,6 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -94,7 +99,9 @@ import androidx.media3.ui.SubtitleView
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.debug.DebugEventLogger
+import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.AppSettings
+import io.github.cyberowl7.nagare.core.data.BackgroundPlay
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.data.SubtitleEdge
@@ -137,6 +144,27 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
 
     private val chrome = PlayerChrome()
+    private var playerSession: PlayerSession? = null
+
+    /** The picture-in-picture window's buttons ([PipControls]). */
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val p = player ?: return
+            when (intent.getIntExtra(PipControls.EXTRA, 0)) {
+                PipControls.REWIND -> p.seekBack()
+                PipControls.FORWARD -> p.seekForward()
+                PipControls.TOGGLE -> togglePlay()
+            }
+        }
+    }
+
+    /** Settings → Player: Back while playing goes to picture-in-picture instead of closing. */
+    private val backToPip = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = back()
+    }
+
+    /** The video track was turned off for sound-only playback in the background. */
+    private var videoOffInBackground = false
     private var settings by mutableStateOf(AppSettings())
     private var loadedGeneration = -1
     private var keepingScreenOn = false
@@ -157,8 +185,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Leaving slides the player back down the way it came, a predictive back gesture included (Android 15+), instead
+        // of the system's default, which shrank it into the middle and faded it out with the video gone first.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.player_enter, R.anim.hold)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.hold, R.anim.player_exit)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+        onBackPressedDispatcher.addCallback(this, backToPip)
+        ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PipControls.ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         playerView = PlayerView(this).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -183,13 +219,20 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 settingsRepository.settings.collect {
                     settings = it
                     applyLook(it)
+                    backToPip.isEnabled = it.pipOnBack
+                    playerSession?.update(it, vm.state.value.hasNextEpisode)
+                    updatePip()
                 }
             }
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    vm.art.collect { updateMediaMetadata() }
+                }
                 vm.state.collect { s ->
                     val media = s.media
                     if (media != null) load(media, s.isTorrent) else if (loadedGeneration != -1) unload()
                     updateKeepScreenOn()
+                    playerSession?.update(settings, s.hasNextEpisode)
                 }
             }
         }
@@ -231,8 +274,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(30_000, true)
             .build()
+        val step = settings.seekStepSeconds * 1000L
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
+            .setSeekBackIncrementMs(step)
+            .setSeekForwardIncrementMs(step)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
             .buildWithAssSupport(
                 context = this,
@@ -264,7 +310,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 chrome.isPlaying = isPlaying
                 if (!isPlaying) saveProgress()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { setPictureInPictureParams(pipParams(autoEnter = isPlaying)) }
+                updatePip()
+            }
+
+            override fun onRenderedFirstFrame() {
+                chrome.firstFrame = true
             }
 
             override fun onTracksChanged(tracks: Tracks) = refreshTracks()
@@ -275,9 +325,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 chrome.speed = playbackParameters.speed
             }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { setPictureInPictureParams(pipParams(autoEnter = p.isPlaying)) }
-            }
+            override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
 
             override fun onPlayerError(error: PlaybackException) {
                 // The on-screen message is a guess from the error code; keep the real cause in logcat.
@@ -287,6 +335,21 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         })
         playerView.player = p
         player = p
+        playerSession = PlayerSession(this, p, onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
+    }
+
+    /** The notification's title and picture for what's loaded (the art may arrive after the stream). */
+    private fun mediaItem(url: String): MediaItem = MediaItem.Builder()
+        .setUri(url)
+        .setMediaMetadata(PlayerSession.metadata(vm.state.value.title, vm.art.value, settings.notification.artwork))
+        .build()
+
+    private fun updateMediaMetadata() {
+        val p = player ?: return
+        val item = p.currentMediaItem ?: return
+        val url = item.localConfiguration?.uri?.toString() ?: return
+        // Same stream, new metadata: ExoPlayer swaps it in without interrupting playback.
+        runCatching { p.replaceMediaItem(p.currentMediaItemIndex, mediaItem(url)) }
     }
 
     private fun load(media: MediaToPlay, isTorrent: Boolean) {
@@ -297,7 +360,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.handledSkips = emptySet()
         lastChapter = null
         httpFactory.setDefaultRequestProperties(media.headers)
-        p.setMediaItem(MediaItem.fromUri(media.url), vm.startPosition(media))
+        chrome.firstFrame = false
+        p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
         p.playWhenReady = true
     }
@@ -396,7 +460,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     // --- PlayerActions ---
 
-    override fun back() = finish()
+    /** Back (the top bar's or the system's): to picture-in-picture while playing, when set so; otherwise closes. */
+    override fun back() {
+        if (settings.pipOnBack && player?.isPlaying == true && !chrome.inPip && supportsPip()) enterPip() else finish()
+    }
+
+    private fun supportsPip() = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    override fun finish() {
+        super.finish()
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) overridePendingTransition(R.anim.hold, R.anim.player_exit)
+    }
 
     override fun togglePlay() {
         val p = player ?: return
@@ -469,7 +544,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     override fun enterPip() {
-        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        if (!supportsPip()) {
             showMessage("Picture in picture isn't available on this device")
             return
         }
@@ -616,9 +691,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (player?.isPlaying == true && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (player?.isPlaying == true && settings.backgroundPlay == BackgroundPlay.PIP && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
         }
+    }
+
+    private fun updatePip() {
+        val p = player ?: return
+        runCatching { setPictureInPictureParams(pipParams(autoEnter = p.isPlaying && settings.backgroundPlay == BackgroundPlay.PIP)) }
     }
 
     /** On Android 12+, the system enters PiP by itself when leaving while playing (smoother animation). */
@@ -633,6 +713,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000))
             .apply { videoBounds?.let(::setSourceRectHint) }
             .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(autoEnter) }
+            // Without buttons of its own, the window shows the media session's play/pause.
+            .setActions(if (settings.pipSeekButtons) PipControls.actions(this, player?.isPlaying == true, settings.seekStepSeconds) else emptyList())
             .build()
     }
 
@@ -642,16 +724,33 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         if (isInPictureInPictureMode) chrome.panel = Panel.NONE
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (videoOffInBackground) {
+            videoOffInBackground = false
+            player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         saveProgress()
-        // Stopped means not visible (a PiP window is only paused): pause. Not only outside PiP, because on Android
-        // 8-13 closing the PiP window stops the activity before it leaves PiP mode.
-        player?.pause()
+        val p = player ?: return
+        // Stopped means not visible (a PiP window is only paused). Closing the PiP window stops the activity too (on
+        // Android 8-13 before it leaves PiP mode): that pauses. Otherwise, as set: sound only, or pause.
+        if (!isFinishing && !chrome.inPip && settings.backgroundPlay == BackgroundPlay.AUDIO && p.playWhenReady) {
+            videoOffInBackground = true
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+        } else {
+            p.pause()
+        }
     }
 
     override fun onDestroy() {
         saveProgress()
+        runCatching { unregisterReceiver(pipReceiver) }
+        playerSession?.release()
+        playerSession = null
         player?.release()
         player = null
         super.onDestroy()
@@ -731,6 +830,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 AmbientBackdrop({ playerView.videoSurfaceView as? SurfaceView }, playing = c.isPlaying)
             }
             AndroidView(factory = { playerView }, modifier = Modifier.fillMaxSize())
+            // Until the first picture: the show's art and logo instead of black (also between episodes).
+            val art by vm.art.collectAsStateWithLifecycle()
+            val loading = (state.resolving || !c.firstFrame) && state.error == null
+            if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
 
             Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures))
@@ -739,7 +842,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
             )
 
-            val busy = state.resolving || state.error != null
+            val busy = loading || state.error != null
             AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding()) {
@@ -770,13 +873,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             when {
                 state.error != null -> ErrorOverlay(state.error!!, state.nextBest, hasOthers = state.candidates.size > 1)
-                state.resolving -> Status(
-                    when {
-                        state.loadingNext -> "Loading next episode…"
-                        state.resolvingText != null && stats == null -> state.resolvingText!!
-                        else -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
-                    },
-                )
+                loading -> Unit // the loading screen says it
                 // With the controls up, the play button spins; the torrent's numbers go below it.
                 c.buffering -> Status(if (state.isTorrent) stats.describe(resolving = false) else null, spinner = !c.controlsVisible)
             }
@@ -879,6 +976,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         }
     }
 
+    private fun loadingStatus(state: PlayerUiState, stats: StreamStats?): String? = when {
+        state.loadingNext -> "Loading next episode…"
+        state.resolving && state.resolvingText != null && stats == null -> state.resolvingText
+        state.resolving -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
+        state.isTorrent -> stats.describe(resolving = false)
+        else -> null
+    }
+
     @Composable
     private fun Status(text: String?, spinner: Boolean = true) {
         if (text == null && !spinner) return
@@ -924,6 +1029,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
         fun intent(context: Context, request: PlaybackRequest): Intent =
             Intent(context, PlayerActivity::class.java).putExtra(EXTRA_REQUEST, request.encode())
+
+        /** The player slides up over the screen it's opened from, which stays put (no fade, no zoom). */
+        fun openAnimation(context: Context): Bundle? =
+            ActivityOptions.makeCustomAnimation(context, R.anim.player_enter, R.anim.hold).toBundle()
     }
 }
 
