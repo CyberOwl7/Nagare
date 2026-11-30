@@ -163,6 +163,7 @@ settings.
 | `Run tests.cmd` | All unit tests |
 | `Run all checks (like CI).cmd` | Tests, Android lint and a debug build, as CI runs them |
 | `Publish release.cmd` | Asks for the version, then publishes the release (see `release` below). Run it on `main`. |
+| `Publish release (build here).cmd` | The same, but this PC builds the signed APKs with your release key and publishes the GitHub Release itself; the release workflow then skips that tag. Run it on an up-to-date `main`. Needs the [GitHub CLI](https://cli.github.com) (`winget install GitHub.cli`, then `gh auth login` once). If the build fails, it undoes the release commit and tag. |
 | `Set up Android SDK.cmd` | Only the SDK setup. The other files do this by themselves when needed. |
 
 Notes:
@@ -199,6 +200,7 @@ GitHub, like the Windows build files.
 | `scripts/check.sh` | What CI runs: tests, Android lint, debug build |
 | `scripts/make-keystore.sh` | One-time: creates the release signing key and prints the GitHub secrets to set |
 | `scripts/release.sh X.Y.Z` | Bumps the version, rolls changelog fragments into `CHANGELOG.md`, tags `vX.Y.Z` and pushes. GitHub Actions then builds signed APKs and publishes the release. |
+| `scripts/release.sh --local X.Y.Z` | The same, but builds the signed APKs here (`build-release.sh`, with its `NAGARE_*` variables) and publishes the release with the GitHub CLI (`gh`, logged in); the tag is marked `[local-build]`, so the release workflow skips it. |
 
 Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.gradle/gradle.properties`
 (`nagare.keystore`, `nagare.keystorePassword`, `nagare.keyAlias`, `nagare.keyPassword`,
@@ -214,6 +216,8 @@ Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.grad
   - `NAGARE_KEY_ALIAS`
   - `NAGARE_KEY_PASSWORD`
   - optionally `ANILIST_CLIENT_ID`
+  Tags published with `Publish release (build here).cmd` or `release.sh --local` carry `[local-build]` in their
+  annotation; the workflow skips those, so they don't need the secrets.
 - The release APKs work with Obtainium, and can be submitted to IzzyOnDroid.
 
 ## Architecture

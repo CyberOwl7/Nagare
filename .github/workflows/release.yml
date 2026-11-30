@@ -1,6 +1,7 @@
 name: Release
 
-# Pushed by scripts/release.sh: builds signed APKs and publishes a GitHub Release.
+# Pushed by scripts/release.sh: builds signed APKs and publishes a GitHub Release. Skipped for tags whose annotation
+# contains [local-build] (release.sh --local / "Publish release (build here).cmd"): that PC publishes the release itself.
 on:
   push:
     tags: ['v*.*.*']
@@ -9,7 +10,33 @@ permissions:
   contents: write
 
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      local: ${{ steps.check.outputs.local }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          local=false
+          if [ "${{ github.event_name }}" = push ]; then
+            ref=$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG")
+            if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
+              sha=$(jq -r .object.sha <<<"$ref")
+              if gh api "repos/${{ github.repository }}/git/tags/$sha" --jq .message | grep -qF '[local-build]'; then
+                local=true
+                echo "Tag $TAG was built and published locally; skipping the build."
+              fi
+            fi
+          fi
+          echo "local=$local" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: source
+    if: needs.source.outputs.local != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
