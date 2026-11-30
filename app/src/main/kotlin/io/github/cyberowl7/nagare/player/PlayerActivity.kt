@@ -123,6 +123,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -182,6 +183,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var gestureTarget = 0L
     private var brightness = 0.5f
     private var volume = 0f
+    /** How far an episode or close swipe has gone (px), and whether it has gone far enough to act on release. */
+    private var gestureTravel = 0f
+    private var gestureArmed = false
+    /** The speed to go back to when a touch-and-hold ends; null while not holding. */
+    private var speedBeforeHold: Float? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -551,7 +557,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
     }
 
-    override fun playNext() = vm.playNext()
+    override fun playNext() {
+        if (vm.state.value.hasNextEpisode) vm.playNext() else showMessage("No next episode")
+    }
+
+    override fun playPrevious() {
+        vm.playPrevious()?.let(::showMessage)
+    }
 
     override fun skip(segment: SkipSegment) {
         chrome.handledSkips = chrome.handledSkips + segment
@@ -584,6 +596,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 val audio = getSystemService(AudioManager::class.java)
                 volume = audio?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) } ?: 0f
             }
+            GestureKind.EPISODE, GestureKind.CLOSE -> {
+                gestureTravel = 0f
+                gestureArmed = false
+            }
         }
         gestureJob?.cancel()
     }
@@ -609,11 +625,52 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * max).roundToInt(), 0)
                 chrome.gesture = GestureFeedback.Volume(volume)
             }
+            GestureKind.EPISODE -> {
+                gestureTravel += dx
+                gestureArmed = abs(gestureTravel) >= width * ACTION_SWIPE_SHARE
+                val label = if (gestureTravel >= 0) "Next episode" else "Previous episode"
+                chrome.gesture = GestureFeedback.Action(label, gestureArmed)
+            }
+            GestureKind.CLOSE -> {
+                gestureTravel = (gestureTravel + dy).coerceAtLeast(0f)
+                gestureArmed = gestureTravel >= height * ACTION_SWIPE_SHARE
+                chrome.gesture = GestureFeedback.Action("Close the player", gestureArmed)
+            }
         }
     }
 
     override fun gestureEnd(kind: GestureKind) {
-        if (kind == GestureKind.SEEK && gestureTarget != gestureFrom) seekTo(gestureTarget)
+        when (kind) {
+            GestureKind.SEEK -> if (gestureTarget != gestureFrom) seekTo(gestureTarget)
+            // Let go short of the mark: nothing happens.
+            GestureKind.EPISODE -> if (gestureArmed) {
+                if (gestureTravel > 0) playNext() else playPrevious()
+            }
+            GestureKind.CLOSE -> if (gestureArmed) {
+                finish()
+                return
+            }
+            else -> {}
+        }
+        clearGestureSoon()
+    }
+
+    override val holding get() = speedBeforeHold != null
+
+    override fun holdStart(): Boolean {
+        val target = settings.gestures.holdSpeed
+        if (target <= 0f || player?.isPlaying != true || speedBeforeHold != null) return false
+        speedBeforeHold = chrome.speed
+        setSpeed(target)
+        gestureJob?.cancel()
+        chrome.gesture = GestureFeedback.Action("${speedLabel(target)} while held", armed = true)
+        return true
+    }
+
+    override fun holdEnd() {
+        val before = speedBeforeHold ?: return
+        speedBeforeHold = null
+        setSpeed(before)
         clearGestureSoon()
     }
 
@@ -836,7 +893,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
 
-            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures))
+            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.gestures))
             DoubleTapBadge(
                 c.doubleTapMs,
                 Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
@@ -905,12 +962,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.TRACKS -> "Audio & subtitles"
                 Panel.SUBTITLE_STYLE -> "Subtitle style"
                 Panel.PLAYBACK -> "Playback"
+                Panel.GESTURES -> "Gestures"
+                Panel.MORE -> "More"
                 Panel.CHAPTERS -> "Chapters"
                 Panel.SOURCES -> "Sources"
                 Panel.NONE -> ""
             },
             onDismiss = close,
-            onBack = if (shown == Panel.SUBTITLE_STYLE) ({ c.panel = Panel.TRACKS }) else null,
+            onBack = when (shown) {
+                Panel.SUBTITLE_STYLE -> ({ c.panel = Panel.TRACKS })
+                Panel.GESTURES -> ({ c.panel = Panel.PLAYBACK })
+                else -> null
+            },
         ) {
             when (shown) {
                 Panel.TRACKS -> tracksPanel(
@@ -924,15 +987,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     c,
                     fit = settings.videoFit,
                     skipMode = settings.skipMode,
-                    gestures = settings.playerGestures,
                     hasSources = state.candidates.size > 1,
                     onSpeed = ::setSpeed,
                     onFit = { f -> save { setVideoFit(f) } },
                     onZoom = ::setZoom,
                     onSkipMode = { m -> save { setSkipMode(m) } },
-                    onGestures = { g -> save { setPlayerGestures(g) } },
+                    onGesturePage = { c.panel = Panel.GESTURES },
                     onSources = { c.panel = Panel.SOURCES },
                 )
+                Panel.GESTURES -> gesturesPanel(settings.gestures) { g -> save { setPlayerGestures(g) } }
                 Panel.CHAPTERS -> chaptersPanel(state.chapters, c.positionMs) { ms ->
                     seekTo(ms)
                     close()
@@ -941,6 +1004,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     close()
                     if (stream.key != state.currentKey) vm.switchTo(stream)
                 }
+                // Each opens its own panel or acts; picture in picture closes this first (panels aren't drawn in PiP).
+                Panel.MORE -> morePanel(playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, this@PlayerActivity).map { a ->
+                    a.copy(run = { close(); a.run() })
+                })
                 Panel.NONE -> Unit
             }
         }
@@ -977,7 +1044,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     private fun loadingStatus(state: PlayerUiState, stats: StreamStats?): String? = when {
-        state.loadingNext -> "Loading next episode…"
+        state.loadingNext -> "Loading the episode…"
         state.resolving && state.resolvingText != null && stats == null -> state.resolvingText
         state.resolving -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
         state.isTorrent -> stats.describe(resolving = false)
@@ -1025,6 +1092,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         private const val TAG = "NagarePlayer"
         private const val CONTROLS_TIMEOUT_MS = 4_000L
         private const val SWIPE_SEEK_RANGE_MS = 90_000L
+        /** An episode or close swipe acts once it has crossed this share of the screen. */
+        private const val ACTION_SWIPE_SHARE = 0.2f
         private const val MAX_ZOOM = 4f
 
         fun intent(context: Context, request: PlaybackRequest): Intent =

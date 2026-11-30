@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun CrashReportDialog(report: String, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
     val context = LocalContext.current
-    AlertDialog(
+    SlideAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nagare closed unexpectedly last time") },
         text = {

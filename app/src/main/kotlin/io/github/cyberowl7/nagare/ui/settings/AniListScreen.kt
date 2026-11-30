@@ -27,7 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material3.AlertDialog
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -170,7 +170,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
         }
     }
     if (confirmDownload) {
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { confirmDownload = false },
             title = { Text("Download your AniList list") },
             text = {
@@ -189,7 +189,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
         )
     }
     if (confirmLogout) {
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("Log out of AniList?") },
             text = { Text("Your library and history stay on this device. Logging in again later merges them with AniList.") },

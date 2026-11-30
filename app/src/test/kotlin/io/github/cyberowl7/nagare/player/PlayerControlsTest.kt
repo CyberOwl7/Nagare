@@ -46,6 +46,7 @@ class PlayerControlsTest {
         override fun screenshot() = Unit
         override fun enterPip() = Unit
         override fun playNext() = Unit
+        override fun playPrevious() = Unit
         override fun skip(segment: SkipSegment) = Unit
         override fun toggleControls() = Unit
         override fun touched() = Unit
@@ -53,6 +54,9 @@ class PlayerControlsTest {
         override fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float) = Unit
         override fun gestureEnd(kind: GestureKind) = Unit
         override fun pinch(zoomChange: Float) = Unit
+        override fun holdStart() = false
+        override val holding = false
+        override fun holdEnd() = Unit
     }
 
     private val chapters = listOf(

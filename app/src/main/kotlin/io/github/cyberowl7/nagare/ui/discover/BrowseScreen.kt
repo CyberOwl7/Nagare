@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -59,7 +60,12 @@ data class BrowseState(
     val error: String? = null,
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    /** Shows fetched so far, hidden ones included: what paging counts (a page of only hidden shows still moves on). */
+    val fetched: Int = 0,
 )
+
+/** Hidden shows stay out of "See all" too, as on Discover. */
+internal fun BrowseState.withoutHidden(hidden: Set<Int>) = copy(items = items.filter { it.id !in hidden }, fetched = items.size)
 
 @HiltViewModel
 class BrowseViewModel @Inject constructor(
@@ -77,8 +83,10 @@ class BrowseViewModel @Inject constructor(
     val state: StateFlow<BrowseState> = combine(
         page,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
-        settings.settings.map { it.titleLanguage },
-    ) { p, ids, lang -> p.copy(inLibrary = ids, titleLanguage = lang) }
+        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
+        // Only a change to the hidden set re-filters the list (the flags flow emits on every settings write).
+        settings.showFlags.map { it.hidden }.distinctUntilChanged(),
+    ) { p, ids, lang, hidden -> p.withoutHidden(hidden).copy(inLibrary = ids, titleLanguage = lang) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)
 
     init {
@@ -111,7 +119,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
         derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - 6 } ?: false }
     }
     // Also when a page arrived and the end is still in view (a short page, a tall screen).
-    LaunchedEffect(nearEnd, state.items.size) { if (nearEnd && state.error == null) vm.loadMore() }
+    LaunchedEffect(nearEnd, state.fetched) { if (nearEnd && state.error == null) vm.loadMore() }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(state.title) },

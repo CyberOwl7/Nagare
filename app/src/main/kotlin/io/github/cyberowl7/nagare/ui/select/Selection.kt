@@ -1,8 +1,5 @@
 package io.github.cyberowl7.nagare.ui.select
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -89,15 +86,15 @@ val LocalAnimeSelection = compositionLocalOf<AnimeSelection?> { null }
 /** The tick on a selected poster; an empty ring on the others while a selection is open. */
 @Composable
 fun SelectedMark(selected: Boolean, selecting: Boolean, modifier: Modifier = Modifier) {
-    AnimatedVisibility(selecting, modifier.padding(6.dp), enter = scaleIn(), exit = scaleOut()) {
-        Box(
-            Modifier.size(24.dp)
-                .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)
-                .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-        }
+    // Appears and goes at once: no zoom.
+    if (!selecting) return
+    Box(
+        modifier.padding(6.dp).size(24.dp)
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)
+            .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
     }
 }
 

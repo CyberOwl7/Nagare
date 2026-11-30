@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.data.SubtitleEdge
 import io.github.cyberowl7.nagare.core.data.SubtitleStyle
@@ -146,6 +147,10 @@ fun SidePanel(
     }
 }
 
+private fun LazyListScope.divider(key: String) = item(key = key) {
+    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.1f))
+}
+
 private fun LazyListScope.header(text: String) = item(key = "h-$text") {
     Text(
         text.uppercase(),
@@ -179,6 +184,16 @@ private fun NavRow(title: String, detail: String?, onClick: () -> Unit) {
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+    }
+}
+
+/** Every player action, for those the top bar has no room for. */
+fun LazyListScope.morePanel(menu: List<PlayerMenuAction>) {
+    items(menu, key = { it.label }) { a ->
+        Row(Modifier.fillMaxWidth().clickable(onClick = a.run).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(a.icon, null)
+            Text(a.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 20.dp))
+        }
     }
 }
 
@@ -320,13 +335,12 @@ fun LazyListScope.playbackPanel(
     chrome: PlayerChrome,
     fit: VideoFit,
     skipMode: SkipMode,
-    gestures: Boolean,
     hasSources: Boolean,
     onSpeed: (Float) -> Unit,
     onFit: (VideoFit) -> Unit,
     onZoom: (Float) -> Unit,
     onSkipMode: (SkipMode) -> Unit,
-    onGestures: (Boolean) -> Unit,
+    onGesturePage: () -> Unit,
     onSources: () -> Unit,
 ) {
     header("Speed")
@@ -363,11 +377,26 @@ fun LazyListScope.playbackPanel(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
     }
-    item(key = "div") { HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.1f)) }
-    item(key = "gestures") {
-        SwitchLine("Swipe gestures", gestures, hint = "Sideways to seek; up and down for brightness (left) and volume (right)", onChange = onGestures)
-    }
+    divider("div")
+    item(key = "gesture-page") { NavRow("Gestures", "What each swipe, tap and hold does", onGesturePage) }
     if (hasSources) item(key = "sources") { NavRow("Sources", "Switch to another release", onSources) }
+}
+
+/** Each gesture's action, as in Settings → Player gestures. */
+fun LazyListScope.gesturesPanel(g: PlayerGestures, onChange: (PlayerGestures) -> Unit) {
+    item(key = "swipes") { SwitchLine(GestureLabels.SWIPES, g.swipes) { onChange(g.copy(swipes = it)) } }
+    GestureLabels.choices(g).forEach { choice(it, g, onChange) }
+    divider("div-g")
+    item(key = "middle") { SwitchLine(GestureLabels.MIDDLE_DOUBLE_TAP, g.middleDoubleTapPlays) { onChange(g.copy(middleDoubleTapPlays = it)) } }
+    item(key = "pinch") { SwitchLine(GestureLabels.PINCH, g.pinchZoom) { onChange(g.copy(pinchZoom = it)) } }
+}
+
+private fun <T> LazyListScope.choice(c: GestureChoice<T>, g: PlayerGestures, onChange: (PlayerGestures) -> Unit) {
+    header(c.title)
+    item(key = c.title) {
+        val names = c.options.map(c.name)
+        Chips(names, c.name(c.get(g))) { n -> onChange(c.set(g, c.options[names.indexOf(n)])) }
+    }
 }
 
 fun LazyListScope.chaptersPanel(chapters: List<Chapter>, positionMs: Long, onSeek: (Long) -> Unit) {

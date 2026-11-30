@@ -3,11 +3,11 @@ package io.github.cyberowl7.nagare.ui
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
-import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
@@ -60,12 +60,12 @@ private fun NavHostController.back(): Boolean =
     currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED && popBackStack()
 
 /**
- * The app's screens. The start screen holds the tabs ([HomeScreen]); everything else comes in as a card over it
- * ([NavMotion]): from the right, or from the bottom for a show page, which also goes back when pulled down.
+ * The app's screens. The start screen holds the tabs ([HomeScreen]); everything else comes up from the bottom as a
+ * card over it ([NavMotion], [Page]) and goes back down on Back, a back gesture, or when pulled down.
  */
 @Composable
 fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: UnfinishedShow? = null) {
-    val motion = remember { NavMotion(fromBottom = { it.hasRoute(DetailsRoute::class) }) }
+    val motion = NavMotion
     val play: (Int, Int) -> Unit = { id, episode -> nav.go(DetailsRoute(id, episode)) }
     val openDetails: (Int) -> Unit = { nav.go(DetailsRoute(it)) }
     val openSettings = { nav.go(SettingsRoute) }
@@ -95,11 +95,12 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         predictivePopEnterTransition = motion.predictivePopEnter,
         predictivePopExitTransition = motion.predictivePopExit,
     ) {
-        composable<HomeRoute> { CardFrame { HomeScreen(settings, continueShow, home) } }
-        composable<BrowseRoute> { CardFrame { BrowseScreen(onOpen = openDetails, onBack = { nav.back() }) } }
-        composable<ScheduleRoute> { CardFrame { ScheduleScreen(onOpen = openDetails, onBack = { nav.back() }) } }
+        // Not a card: it never moves (pages come up over it), so it shouldn't round or shadow while covered.
+        composable<HomeRoute> { HomeScreen(settings, continueShow, home) }
+        composable<BrowseRoute> { Page({ nav.back() }) { BrowseScreen(onOpen = openDetails, onBack = { nav.back() }) } }
+        composable<ScheduleRoute> { Page({ nav.back() }) { ScheduleScreen(onOpen = openDetails, onBack = { nav.back() }) } }
         composable<SettingsRoute> {
-            CardFrame {
+            Page({ nav.back() }) {
                 SettingsScreen(
                     initial = settings,
                     onBack = { nav.back() },
@@ -110,26 +111,30 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                 )
             }
         }
-        composable<NetworksRoute> { CardFrame { NetworksScreen(onBack = { nav.back() }) } }
-        composable<AddonsRoute> { CardFrame { AddonsScreen(onBack = { nav.back() }) } }
-        composable<AniListRoute> { CardFrame { AniListScreen(onBack = { nav.back() }, onOpenLogin = { nav.go(AniListLoginRoute) }) } }
-        composable<AniListLoginRoute> { CardFrame { AniListLoginScreen(onDone = { nav.back() }) } }
+        composable<NetworksRoute> { Page({ nav.back() }) { NetworksScreen(onBack = { nav.back() }) } }
+        composable<AddonsRoute> { Page({ nav.back() }) { AddonsScreen(onBack = { nav.back() }) } }
+        composable<AniListRoute> { Page({ nav.back() }) { AniListScreen(onBack = { nav.back() }, onOpenLogin = { nav.go(AniListLoginRoute) }) } }
+        composable<AniListLoginRoute> { Page({ nav.back() }) { AniListLoginScreen(onDone = { nav.back() }) } }
         composable<DetailsRoute> {
-            CardFrame(fromBottom = true) {
-                // No back arrow: pull the page down (or use Back) to go back.
-                PullToDismiss(onDismiss = { nav.back() }) {
-                    DetailsScreen(
-                        onBack = { nav.back() },
-                        onAddSources = { nav.go(AddonsRoute()) },
-                        onOpen = openDetails,
-                        // Switching seasons replaces the page instead of stacking one page per season.
-                        onSwitchSeason = { id ->
-                            nav.go(DetailsRoute(id)) { popUpTo<DetailsRoute> { inclusive = true } }
-                        },
-                    )
-                }
+            // No back arrow: pull the page down (or use Back) to go back.
+            Page({ nav.back() }) {
+                DetailsScreen(
+                    onBack = { nav.back() },
+                    onAddSources = { nav.go(AddonsRoute()) },
+                    onOpen = openDetails,
+                    // Switching seasons replaces the page instead of stacking one page per season.
+                    onSwitchSeason = { id ->
+                        nav.go(DetailsRoute(id)) { popUpTo<DetailsRoute> { inclusive = true } }
+                    },
+                )
             }
         }
     }
     }
+}
+
+/** A page as a card from the bottom over the screen it was opened from; pulled down from its top, it goes back. */
+@Composable
+private fun AnimatedVisibilityScope.Page(onDismiss: () -> Boolean, content: @Composable () -> Unit) {
+    CardFrame { PullToDismiss(onDismiss = onDismiss) { content() } }
 }

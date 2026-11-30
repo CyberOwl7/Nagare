@@ -57,6 +57,54 @@ data class PlayerNotification(
     val artwork: Boolean = true,
 )
 
+/** What a sideways swipe on the video does. */
+enum class SideSwipe {
+    OFF,
+    /** Scrubs through the episode with the finger. */
+    SEEK,
+    /** Right: the next episode; left: the previous one. */
+    EPISODES,
+}
+
+/** What an up-and-down swipe on one half of the video does. */
+enum class UpDownSwipe {
+    OFF,
+    BRIGHTNESS,
+    VOLUME,
+    /** Down closes the player; up does nothing. */
+    CLOSE,
+}
+
+/** What a double tap on the left or right third of the video does. */
+enum class SideDoubleTap {
+    OFF,
+    /** Back or forward 10 s (taps add up). */
+    SEEK,
+    /** Left: the previous episode; right: the next one. */
+    EPISODES,
+}
+
+/**
+ * The player's touch gestures, each changeable or off on its own. The defaults are what the player always did;
+ * closing and changing episodes by gesture are opt-in.
+ */
+data class PlayerGestures(
+    /** Swipes at all (each one's action below); off leaves taps, hold and pinch. */
+    val swipes: Boolean = true,
+    val sideSwipe: SideSwipe = SideSwipe.SEEK,
+    val leftSwipe: UpDownSwipe = UpDownSwipe.BRIGHTNESS,
+    val rightSwipe: UpDownSwipe = UpDownSwipe.VOLUME,
+    val sideDoubleTap: SideDoubleTap = SideDoubleTap.SEEK,
+    /** Double tap in the middle third: play or pause. */
+    val middleDoubleTapPlays: Boolean = true,
+    val pinchZoom: Boolean = true,
+    /** Touch and hold the video to play at this speed until let go; 0 = off. */
+    val holdSpeed: Float = 0f,
+)
+
+/** Speeds offered for touch-and-hold ([PlayerGestures.holdSpeed]); 0 is off. */
+val HOLD_SPEEDS = listOf(0f, 1.5f, 2f, 3f)
+
 /** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
 val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
 
@@ -152,8 +200,7 @@ data class AppSettings(
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val skipMode: SkipMode = SkipMode.ASK,
     val videoFit: VideoFit = VideoFit.FIT,
-    /** Swipes on the video: sideways to seek, up and down for brightness (left) and volume (right). */
-    val playerGestures: Boolean = true,
+    val gestures: PlayerGestures = PlayerGestures(),
     /** Settings → Debug: records what the player and torrent engine do, to share when something goes wrong. */
     val debugMode: Boolean = false,
 )
@@ -236,6 +283,13 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val skipMode = stringPreferencesKey("skip_mode")
         val videoFit = stringPreferencesKey("video_fit")
         val playerGestures = booleanPreferencesKey("player_gestures")
+        val gestureSideSwipe = stringPreferencesKey("gesture_side_swipe")
+        val gestureLeftSwipe = stringPreferencesKey("gesture_left_swipe")
+        val gestureRightSwipe = stringPreferencesKey("gesture_right_swipe")
+        val gestureSideDoubleTap = stringPreferencesKey("gesture_side_double_tap")
+        val gestureMiddleDoubleTap = booleanPreferencesKey("gesture_middle_double_tap")
+        val gesturePinchZoom = booleanPreferencesKey("gesture_pinch_zoom")
+        val gestureHoldSpeed = floatPreferencesKey("gesture_hold_speed")
         val debugMode = booleanPreferencesKey("debug_mode")
         // A new key: the old one ("mapped_disk_io_test") was debug mode's crash test, off unless turned on.
         val fastDiskEngine = booleanPreferencesKey("fast_disk_engine")
@@ -335,7 +389,16 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             ),
             skipMode = enumOr(p[K.skipMode], d.skipMode),
             videoFit = enumOr(p[K.videoFit], d.videoFit),
-            playerGestures = p[K.playerGestures] ?: d.playerGestures,
+            gestures = PlayerGestures(
+                swipes = p[K.playerGestures] ?: d.gestures.swipes,
+                sideSwipe = enumOr(p[K.gestureSideSwipe], d.gestures.sideSwipe),
+                leftSwipe = enumOr(p[K.gestureLeftSwipe], d.gestures.leftSwipe),
+                rightSwipe = enumOr(p[K.gestureRightSwipe], d.gestures.rightSwipe),
+                sideDoubleTap = enumOr(p[K.gestureSideDoubleTap], d.gestures.sideDoubleTap),
+                middleDoubleTapPlays = p[K.gestureMiddleDoubleTap] ?: d.gestures.middleDoubleTapPlays,
+                pinchZoom = p[K.gesturePinchZoom] ?: d.gestures.pinchZoom,
+                holdSpeed = p[K.gestureHoldSpeed] ?: d.gestures.holdSpeed,
+            ),
             debugMode = p[K.debugMode] ?: d.debugMode,
         )
     }
@@ -427,7 +490,6 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     }
     suspend fun setSkipMode(v: SkipMode) = store.edit { it[K.skipMode] = v.name }
     suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
-    suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
     suspend fun setDebugMode(v: Boolean) = store.edit { it[K.debugMode] = v }
     /** Turning the fast disk engine on also ends a fallback after a crash. */
     suspend fun setThreadedDiskIo(v: Boolean) = store.edit {
@@ -449,6 +511,17 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setPipOnBack(v: Boolean) = store.edit { it[K.pipOnBack] = v }
     suspend fun setPipSeekButtons(v: Boolean) = store.edit { it[K.pipSeekButtons] = v }
     suspend fun setSeekStepSeconds(v: Int) = store.edit { it[K.seekStep] = v.coerceIn(1, 120) }
+    suspend fun setPlayerGestures(v: PlayerGestures) = store.edit {
+        it[K.playerGestures] = v.swipes
+        it[K.gestureSideSwipe] = v.sideSwipe.name
+        it[K.gestureLeftSwipe] = v.leftSwipe.name
+        it[K.gestureRightSwipe] = v.rightSwipe.name
+        it[K.gestureSideDoubleTap] = v.sideDoubleTap.name
+        it[K.gestureMiddleDoubleTap] = v.middleDoubleTapPlays
+        it[K.gesturePinchZoom] = v.pinchZoom
+        it[K.gestureHoldSpeed] = v.holdSpeed
+    }
+
     suspend fun setPlayerNotification(v: PlayerNotification) = store.edit {
         it[K.notifEnabled] = v.enabled
         it[K.notifSeek] = v.seekButtons
