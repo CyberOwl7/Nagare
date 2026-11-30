@@ -39,3 +39,7 @@
   with thread-safe OpenSSL. The engine also no longer memory-maps files, so any crash shows where it happened.
 - A preloaded episode could play as garbage when started while its preload was still downloading: the preload
   now writes straight into the episode's file instead of libtorrent's side file, which failed to move it.
+- Torrent episodes start, resume and seek much sooner: while the player waits for part of an episode, every peer
+  is put on that part alone, as Stremio's engine does, so it no longer hangs on a few slow peers or competes with
+  the rest of the episode. A resumed episode fetches where it resumes along with the file's start.
+- The screen could turn off while an episode played.

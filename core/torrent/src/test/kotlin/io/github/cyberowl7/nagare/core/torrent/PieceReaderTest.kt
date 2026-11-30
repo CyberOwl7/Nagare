@@ -21,6 +21,10 @@ class PieceReaderTest {
         val lowered = CopyOnWriteArrayList<Int>()
         override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) { requests += Request(urgent, ahead, jump) }
         override fun deprioritize(pieces: List<Int>) { lowered += pieces }
+        val focused = CopyOnWriteArrayList<List<Int>>()
+        @Volatile var settled = 0
+        override fun focus(pieces: List<Int>, reason: String) { focused += pieces }
+        override fun settle() { settled++ }
     }
 
     // A 3-file torrent with 100-byte pieces; our file starts at offset 250 and is 1000 bytes long (pieces 2..12).
@@ -179,6 +183,43 @@ class PieceReaderTest {
             Request(urgent = listOf(3, 4), ahead = emptyList(), jump = true),
         ).inOrder()
         assertThat(access.lowered).containsExactly(5, 6).inOrder() // the head's other pieces go back to normal
+        assertThat(access.focused).isEmpty() // the jumps' pieces were there: nothing to wait for
+    }
+
+    @Test
+    fun `a jump to a missing piece puts the swarm on it, until it's there`() {
+        // A seek's target took 12 s while the whole file downloaded around it (owner's debug log).
+        val access = FakeAccess().apply { addAll(2..4) }
+        val (r, bytes) = reader(access)
+        val buf = ByteArray(10)
+        r.read(0, buf, 0, 10)
+        val read = thread { r.read(700, buf, 0, 10) } // file 700 = torrent 950 = piece 9
+        Thread.sleep(200)
+        assertThat(access.focused).containsExactly(listOf(9, 10)) // the piece read and the next urgent one
+        val settledBefore = access.settled
+        access.have += 9
+        r.onPieceFinished(9)
+        read.join(2_000)
+        assertThat(buf).isEqualTo(bytes.copyOfRange(700, 710))
+        assertThat(access.settled).isGreaterThan(settledBefore)
+    }
+
+    @Test
+    fun `a piece waited on for a second puts the swarm on it`() {
+        // A piece hung 10 s on its last two blocks, asked of slow peers (owner's debug log).
+        val access = FakeAccess().apply { have += 2 }
+        val (r, _) = reader(access, timeoutMs = 5_000)
+        val buf = ByteArray(10)
+        r.read(0, buf, 0, 10)
+        val read = thread { r.read(50, buf, 0, 10) } // the next piece, 3: no jump
+        Thread.sleep(500)
+        assertThat(access.focused).isEmpty()
+        Thread.sleep(1_000)
+        assertThat(access.focused).containsExactly(listOf(3, 4))
+        access.have += 3
+        r.onPieceFinished(3)
+        read.join(2_000)
+        assertThat(read.isAlive).isFalse()
     }
 
     @Test

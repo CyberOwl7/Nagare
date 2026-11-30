@@ -83,6 +83,17 @@ object Swarm {
         return (head.take(1) + tail + head.drop(1)).distinct()
     }
 
+    /**
+     * The pieces where an episode resumed at [fraction] of its play time starts, fetched with the start-up pieces:
+     * the player reads there right after the container's index. The byte offset is a guess from the fraction (the
+     * bitrate varies; off by 1 MB in the owner's log), so the pieces either side of it come too. Empty from the start.
+     */
+    fun resumePieces(fileOffset: Long, fileLength: Long, pieceLength: Int, fraction: Double?): List<Int> {
+        if (fraction == null || fraction.isNaN() || fraction <= 0 || fraction >= 1 || fileLength <= 0 || pieceLength <= 0) return emptyList()
+        val at = fileOffset + (fileLength * fraction).toLong()
+        return piecesFor(maxOf(fileOffset, at - pieceLength), minOf(fileOffset + fileLength, at + pieceLength), pieceLength).toList()
+    }
+
     /** A file's first pieces can be tiny (16 KiB); don't hand libtorrent hundreds of deadlines. */
     private const val MAX_STARTUP_PIECES = 64
 

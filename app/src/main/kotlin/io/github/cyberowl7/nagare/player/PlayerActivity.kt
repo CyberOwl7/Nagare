@@ -15,6 +15,7 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -138,6 +139,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private val chrome = PlayerChrome()
     private var settings by mutableStateOf(AppSettings())
     private var loadedGeneration = -1
+    private var keepingScreenOn = false
     private var readyGeneration = -1
 
     /** Direct links go through the disk cache (seeking back and rewatching don't download again); torrents are on disk already. */
@@ -652,12 +654,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /**
      * On while a stream is being found (the player is idle then) and while playing or buffering towards it; paused,
-     * ended or failed, the screen may sleep.
+     * ended or failed, the screen may sleep. The window's flag, not the player view's: a view's keepScreenOn only
+     * counts while the view is attached and shown, and this one lives inside Compose (the screen went off mid-episode).
      */
     private fun updateKeepScreenOn() {
         val p = player
         val playing = p != null && p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED
-        playerView.keepScreenOn = vm.state.value.resolving || playing
+        val on = vm.state.value.resolving || playing
+        if (on == keepingScreenOn) return
+        keepingScreenOn = on
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        DebugLog.log("player") { "screen ${if (on) "stays on" else "may sleep"}" }
     }
 
     private fun hideSystemBars() {

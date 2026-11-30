@@ -13,6 +13,18 @@ class SwarmTest {
     }
 
     @Test
+    fun `a resumed episode also fetches the pieces around its guessed resume point`() {
+        val mib = 1 shl 20
+        // The owner's log: 919 MB in 2 MiB pieces, resumed 38.5 s into 24 minutes; the player read piece 12.
+        assertThat(Swarm.resumePieces(0, 919_154_799, 2 * mib, 38.49 / 1440)).containsExactly(10, 11, 12).inOrder()
+        // A file starting at piece 10: the guess falls in it, and never outside it.
+        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.5)).containsExactly(59, 60).inOrder()
+        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.999)).containsExactly(108, 109).inOrder()
+        // From the start, or nothing known.
+        for (fraction in listOf(null, 0.0, 1.0, Double.NaN)) assertThat(Swarm.resumePieces(0, 100L * mib, mib, fraction)).isEmpty()
+    }
+
+    @Test
     fun `startup pieces are the file's first piece, its end, then the rest of its start`() {
         val mib = 1 shl 20
         // 1 MiB pieces, a 400 MiB file starting at piece 10: four head pieces, the end, in the order players read.

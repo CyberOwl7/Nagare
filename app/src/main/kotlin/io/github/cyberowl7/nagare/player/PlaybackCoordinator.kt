@@ -49,7 +49,8 @@ class PlaybackCoordinator @Inject constructor(
     val stats: StateFlow<StreamStats?> = engine.stats
 
     /** Prepares [request] for [owner], replacing whatever streamed before. */
-    suspend fun prepare(request: PlaybackRequest, owner: Any): PreparedStream = mutex.withLock {
+    /** [resumeAt]: where playback will start as a share of the play time, when it resumes partway. */
+    suspend fun prepare(request: PlaybackRequest, owner: Any, resumeAt: Double? = null): PreparedStream = mutex.withLock {
         // The service stays up from one torrent to the next: stopping it here would also cancel an external open
         // running in it.
         val wasStreaming = closeCurrent()
@@ -68,7 +69,7 @@ class PlaybackCoordinator @Inject constructor(
                 withContext(Dispatchers.IO) { engine.start(s.torrent) }
                 StreamingService.keepAlive(context, request.title)
                 try {
-                    val stream = open(source, request, owner)
+                    val stream = open(source, request, owner, resumeAt)
                     current = stream
                     currentOwner = owner
                     PreparedStream(stream.url, emptyMap(), isTorrent = true)
@@ -80,9 +81,9 @@ class PlaybackCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun open(source: StreamSource.Torrent, request: PlaybackRequest, owner: Any): TorrentStream =
+    private suspend fun open(source: StreamSource.Torrent, request: PlaybackRequest, owner: Any, resumeAt: Double?): TorrentStream =
         coroutineScope {
-            val job = async { engine.open(source, request.episode, request.title) }
+            val job = async { engine.open(source, request.episode, request.title, resumeAt = resumeAt) }
             opening = owner to job
             try {
                 job.await()

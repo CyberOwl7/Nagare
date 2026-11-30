@@ -151,11 +151,14 @@ class PlayerViewModel @Inject constructor(
                 setRequest(concrete)
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
+                val saved = library.progressFor(concrete.anilistId, concrete.episode)
                 val resumeAt = lastPosition?.takeIf { it.first == concrete.episode }?.second
-                    ?: library.progressFor(concrete.anilistId, concrete.episode)
-                        ?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
+                    ?: saved?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
                     ?: 0
-                val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel)
+                // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
+                val duration = saved?.durationMs?.takeIf { it > 0 } ?: durationMs
+                val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
+                val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
                 generation++
                 published = generation to concrete
                 bufferingSince = System.currentTimeMillis()
