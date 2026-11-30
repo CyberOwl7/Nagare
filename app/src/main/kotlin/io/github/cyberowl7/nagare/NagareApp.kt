@@ -10,6 +10,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import dagger.hilt.android.HiltAndroidApp
+import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
@@ -48,6 +49,12 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // A restore staged in Settings → Data replaces the database and settings before anything opens them.
+        BackupManager.applyPending(base)
+    }
+
     override fun onCreate() {
         // First, so a crash while Hilt injects is kept too.
         CrashLog.install(this)
@@ -55,6 +62,14 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         debugMode.start()
         // Torrents moved off shared storage (see DataModule.torrentDir); free what the old folder holds.
         appScope.launch(Dispatchers.IO) { DataModule.legacyTorrentDir(this@NagareApp)?.takeIf { it.exists() }?.deleteRecursively() }
+        // The fast disk engine is the default; after Nagare crashed in it, the plain one takes over (Settings).
+        appScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            if (settings.current().torrent.threadedDiskIo) {
+                CrashLog.torrentNativeCrashAfter(this@NagareApp, settings.fastDiskCheckedAt())?.let { settings.fallBackFromFastDisk(it) }
+            }
+            settings.setFastDiskCheckedAt(now)
+        }
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSync()
         ReleaseNotifier.ensureChannel(this)

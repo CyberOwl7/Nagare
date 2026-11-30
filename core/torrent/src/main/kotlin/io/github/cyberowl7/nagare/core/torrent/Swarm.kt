@@ -83,6 +83,22 @@ object Swarm {
         return (head.take(1) + tail + head.drop(1)).distinct()
     }
 
+    /**
+     * The pieces where an episode resumed at [fraction] of its play time starts, fetched with the start-up pieces:
+     * the player reads there right after the container's index. The byte offset is a guess from the fraction, and
+     * the player landed later in both of the owner's logs (1 MB, and 5 MB with fonts attached before the video), so
+     * the window reaches [RESUME_BEFORE_BYTES] before it and [RESUME_AFTER_BYTES] after. Empty from the start.
+     */
+    fun resumePieces(fileOffset: Long, fileLength: Long, pieceLength: Int, fraction: Double?): List<Int> {
+        if (fraction == null || fraction.isNaN() || fraction <= 0 || fraction >= 1 || fileLength <= 0 || pieceLength <= 0) return emptyList()
+        val at = fileOffset + (fileLength * fraction).toLong()
+        val end = fileOffset + fileLength
+        return piecesFor(maxOf(fileOffset, at - RESUME_BEFORE_BYTES), minOf(end, at + RESUME_AFTER_BYTES), pieceLength).toList()
+    }
+
+    const val RESUME_BEFORE_BYTES = 2L shl 20
+    const val RESUME_AFTER_BYTES = 6L shl 20
+
     /** A file's first pieces can be tiny (16 KiB); don't hand libtorrent hundreds of deadlines. */
     private const val MAX_STARTUP_PIECES = 64
 
@@ -93,9 +109,18 @@ object Swarm {
      */
     const val URGENT_BYTES = 8L shl 20
 
-    /** How many pieces [URGENT_BYTES] spans: at least 2, so the next piece is always on its way; at most 16. */
-    fun urgentPieces(pieceLength: Int): Int =
-        if (pieceLength <= 0) MIN_URGENT_PIECES else (URGENT_BYTES / pieceLength).toInt().coerceIn(MIN_URGENT_PIECES, MAX_URGENT_PIECES)
+    /**
+     * How many pieces are requested with deadlines: about [URGENT_SECONDS] of the download rate, up to [URGENT_BYTES];
+     * at least 2, so the next piece is always on its way; at most 16. While a stream starts the rate is low, so the
+     * first piece doesn't share the swarm with 8 MB of others (it took 5.6 s in the owner's log).
+     */
+    fun urgentPieces(pieceLength: Int, downloadRateBytesPerSec: Long = Long.MAX_VALUE / URGENT_SECONDS): Int {
+        if (pieceLength <= 0) return MIN_URGENT_PIECES
+        val bytes = (downloadRateBytesPerSec * URGENT_SECONDS).coerceAtMost(URGENT_BYTES)
+        return (bytes / pieceLength).toInt().coerceIn(MIN_URGENT_PIECES, MAX_URGENT_PIECES)
+    }
+
+    const val URGENT_SECONDS = 2L
 
     private const val MIN_URGENT_PIECES = 2
     private const val MAX_URGENT_PIECES = 16

@@ -7,7 +7,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -100,11 +104,22 @@ fun PosterCard(
     badge: String? = null,
     progress: Float? = null,
 ) {
-    Column(modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick)) {
+    // Inside a screen with a selection (LocalAnimeSelection): a long press selects, and while anything is selected a
+    // tap selects or unselects instead of opening the show.
+    val selection = io.github.cyberowl7.nagare.ui.select.LocalAnimeSelection.current
+    val selected = selection?.contains(anime.id) == true
+    Column(
+        modifier.clip(MaterialTheme.shapes.medium).combinedClickable(
+            onClick = { if (selection?.active == true) selection.toggle(anime) else onClick() },
+            onLongClick = selection?.let { { it.toggle(anime) } },
+            onLongClickLabel = if (selection != null) "Select" else null,
+        ),
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium)) {
             Artwork(anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh))
             if (badge != null) Pill(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
             if (progress != null && progress > 0f) WatchProgress(progress, Modifier.align(Alignment.BottomCenter))
+            io.github.cyberowl7.nagare.ui.select.SelectedMark(selected, selection?.active == true, Modifier.align(Alignment.TopEnd))
         }
         Text(
             anime.title.preferred(titleLanguage),
@@ -150,15 +165,35 @@ fun SectionHeader(
     }
 }
 
-/** A horizontally scrolling row of posters. */
+/**
+ * A horizontally scrolling row of posters. Without [scroll], only the posters that fit (or, with [wrap], all of them,
+ * wrapping onto more lines), so the row never takes a sideways swipe.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PosterRail(
     items: List<Anime>,
     titleLanguage: TitleLanguage,
     onClick: (Anime) -> Unit,
     width: Dp = LocalUiDims.current.posterWidth,
+    scroll: Boolean = true,
+    wrap: Boolean = false,
     subtitle: (Anime) -> String? = { null },
 ) {
+    if (!scroll) {
+        val gap = 12.dp
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val fits = ((maxWidth + gap) / (width + gap)).toInt().coerceAtLeast(1)
+            // Spread what fits over the whole width instead of leaving a gap at the end.
+            val each = (maxWidth - gap * (fits - 1)) / fits
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                (if (wrap) items else items.take(fits)).forEach { anime ->
+                    PosterCard(anime, titleLanguage, onClick = { onClick(anime) }, modifier = Modifier.width(each), subtitle = subtitle(anime))
+                }
+            }
+        }
+        return
+    }
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(items, key = { it.id }) { anime ->
             PosterCard(anime, titleLanguage, onClick = { onClick(anime) }, modifier = Modifier.width(width), subtitle = subtitle(anime))

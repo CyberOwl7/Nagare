@@ -19,6 +19,14 @@ class PlayerFormattingTest {
     }
 
     @Test
+    fun `the player's buffer leaves most of the heap free`() {
+        // A 256 MB buffer in a 256 MB heap ran Nagare out of memory (owner's debug log).
+        assertThat(playerBufferBytes(256L shl 20)).isEqualTo(64 shl 20)
+        assertThat(playerBufferBytes(96L shl 20)).isEqualTo(32 shl 20) // small heaps keep a usable buffer
+        assertThat(playerBufferBytes(1L shl 30)).isEqualTo(128 shl 20) // big ones don't need more
+    }
+
+    @Test
     fun `track details`() {
         assertThat(PlayerTracks.detail(MimeTypes.AUDIO_FLAC, null, 6, -1, -1, forced = false, default = true)).isEqualTo("FLAC · 5.1 · default")
         assertThat(PlayerTracks.detail(MimeTypes.TEXT_SSA, null, -1, -1, -1, forced = false, default = false, label = "Forced")).isEqualTo("ASS · forced")

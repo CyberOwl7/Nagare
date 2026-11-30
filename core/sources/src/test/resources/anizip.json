@@ -1,4 +1,4 @@
-{"titles":{"en":"Show"},"episodes":{
+{"titles":{"en":"Show"},"images":[{"coverType":"Banner","url":"https://artworks.thetvdb.com/banners/blank/1.jpg"},{"coverType":"Fanart","url":"https://artworks.thetvdb.com/banners/v4/series/1/backgrounds/a.jpg"},{"coverType":"Clearlogo","url":"https://artworks.thetvdb.com/banners/v4/series/1/clearlogo/b.png"}],"episodes":{
  "1":{"episode":"1","seasonNumber":1,"episodeNumber":1,"title":{"en":"The Start","x-jat":"Hajimari"},"overview":"First.","image":"https://img.example/1.jpg","airDate":"2023-09-29","runtime":26},
  "2":{"episode":"2","seasonNumber":1,"episodeNumber":2,"title":{"x-jat":"Tsugi"},"length":24},
  "S1":{"episode":"S1","title":{"en":"Special"}}},

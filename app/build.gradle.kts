@@ -83,6 +83,9 @@ android {
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*", "/META-INF/NOTICE*")
         jniLibs.useLegacyPackaging = false
+        // Nagare's own libtorrent4j build keeps its symbol table so native crash reports name the functions; AGP would
+        // otherwise strip it, but only on machines with an NDK installed.
+        jniLibs.keepDebugSymbols += "**/libtorrent4j.so"
     }
 
     testOptions.unitTests.isIncludeAndroidResources = true
@@ -125,6 +128,7 @@ dependencies {
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation(libs.media3.session)
     implementation(libs.ass.media)
     implementation(libs.jellyfin.ffmpeg)
 

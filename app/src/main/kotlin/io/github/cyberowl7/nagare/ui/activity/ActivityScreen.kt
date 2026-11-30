@@ -52,7 +52,7 @@ import io.github.cyberowl7.nagare.core.model.TimelineEvent
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
-import io.github.cyberowl7.nagare.ui.TabHeader
+import io.github.cyberowl7.nagare.ui.select.selectableShow
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.InfoCard
 import io.github.cyberowl7.nagare.ui.components.Pill
@@ -87,6 +87,10 @@ data class ActivityState(
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
 )
 
+/** The feed without the shows marked "Ignore" (the action card). */
+private fun ActivityFeed.without(ignored: Set<Int>): ActivityFeed =
+    if (ignored.isEmpty()) this else copy(unfinished = unfinished.filter { it.anime.id !in ignored }, upcoming = upcoming.filter { it.anime.id !in ignored })
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ActivityViewModel @Inject constructor(
@@ -107,7 +111,7 @@ class ActivityViewModel @Inject constructor(
     }
 
     val state: StateFlow<ActivityState> = combine(
-        feedWithThumbs,
+        combine(feedWithThumbs, settings.showFlags) { (feed, thumbs), flags -> feed.without(flags.ignored) to thumbs },
         refreshing,
         addons.addons.map { it.isNotEmpty() },
         accounts.account.map { it?.needsReauth == true },
@@ -146,13 +150,13 @@ fun ActivityScreen(
     onOpenSettings: () -> Unit,
     onOpenSchedule: () -> Unit = {},
     onChooseSource: (Int, Int) -> Unit = { _, _ -> },
+    contentPadding: PaddingValues = PaddingValues(bottom = 24.dp),
     vm: ActivityViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val feed = state.feed
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item { TabHeader("Activity", onOpenSettings) }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
             if (!state.hasAddons) {
                 item {
                     InfoCard(
@@ -231,7 +235,7 @@ private fun UnfinishedRow(
     onOpen: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().selectableShow(show.anime, onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -287,7 +291,7 @@ private fun UpcomingCard(up: UpcomingEpisode, lang: TitleLanguage, onClick: () -
 private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -> Unit) {
     val time = LocalFormats.current.time(event.at)
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().selectableShow(event.anime, onClick).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(

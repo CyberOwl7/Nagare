@@ -22,6 +22,7 @@ import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.data.db.SyncDao
+import io.github.cyberowl7.nagare.core.data.db.WatchEventDao
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
@@ -67,6 +68,7 @@ object DataModule {
     @Provides fun libraryDao(db: NagareDatabase): LibraryDao = db.libraryDao()
     @Provides fun progressDao(db: NagareDatabase): ProgressDao = db.progressDao()
     @Provides fun syncDao(db: NagareDatabase): SyncDao = db.syncDao()
+    @Provides fun watchEventDao(db: NagareDatabase): WatchEventDao = db.watchEventDao()
     @Provides fun addonDao(db: NagareDatabase): AddonDao = db.addonDao()
 
     @Provides @Singleton @SettingsStore

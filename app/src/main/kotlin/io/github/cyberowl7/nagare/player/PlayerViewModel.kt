@@ -69,6 +69,9 @@ data class PlayerUiState(
         ?.takeIf { it.key != currentKey && it.key !in tried }
 }
 
+/** A show's pictures in the player: [backdropUrl] behind the loading screen, [logoUrl] its title in its own lettering. */
+data class ShowArt(val backdropUrl: String? = null, val logoUrl: String? = null, val coverUrl: String? = null)
+
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
@@ -80,6 +83,8 @@ class PlayerViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val chapterReader: ChapterReader,
     private val aniSkip: AniSkipClient,
+    private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
+    private val metadata: io.github.cyberowl7.nagare.core.data.repo.MetadataRepository,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -120,9 +125,34 @@ class PlayerViewModel @Inject constructor(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     val stats: StateFlow<StreamStats?> = coordinator.stats
 
+    private val _art = MutableStateFlow(ShowArt())
+
+    /** The show's pictures, for the loading screen and the media notification. */
+    val art: StateFlow<ShowArt> = _art.asStateFlow()
+    private var artFor = -1
+
     init {
+        loadArt(request.anilistId)
         start(request)
         watchForSlowStreams()
+    }
+
+    /** The show's banner at once (cached), then its fan art and logo (the mapping, usually cached by the show page). */
+    private fun loadArt(anilistId: Int) {
+        if (artFor == anilistId) return
+        artFor = anilistId
+        viewModelScope.launch {
+            val a = catalog.cached(anilistId)
+            _art.value = ShowArt(a?.bannerUrl ?: a?.coverUrl, null, a?.coverUrl)
+            val meta = try {
+                metadata.metadata(anilistId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            _art.value = ShowArt(meta?.fanartUrl ?: a?.bannerUrl ?: a?.coverUrl, meta?.logoUrl, a?.coverUrl)
+        }
     }
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
@@ -151,11 +181,14 @@ class PlayerViewModel @Inject constructor(
                 setRequest(concrete)
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
+                val saved = library.progressFor(concrete.anilistId, concrete.episode)
                 val resumeAt = lastPosition?.takeIf { it.first == concrete.episode }?.second
-                    ?: library.progressFor(concrete.anilistId, concrete.episode)
-                        ?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
+                    ?: saved?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
                     ?: 0
-                val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel)
+                // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
+                val duration = saved?.durationMs?.takeIf { it > 0 } ?: durationMs
+                val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
+                val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
                 generation++
                 published = generation to concrete
                 bufferingSince = System.currentTimeMillis()
@@ -224,6 +257,8 @@ class PlayerViewModel @Inject constructor(
         if (generation != playing || markersFor == generation || media.generation != generation || durationMs <= 0) return
         markersFor = generation
         val a = anime
+        // History: the episode started (once per sitting).
+        if (a != null) appScope.launch { runCatching { history.recordStart(a, r.episode) } }
         var fromChapters = emptyList<SkipSegment>()
         var fromAniSkip = emptyList<SkipSegment>()
         fun publish(chapters: List<Chapter>? = null) {
@@ -318,6 +353,7 @@ class PlayerViewModel @Inject constructor(
         lastPosition = null
         candidatesComplete = true
         preloadedAfter = -1
+        loadArt(r.anilistId)
         start(r)
     }
 
@@ -348,6 +384,8 @@ class PlayerViewModel @Inject constructor(
     fun onEnded(generation: Int, durationMs: Long) {
         if (generation != published?.first) return
         onProgress(generation, durationMs, durationMs, force = true)
+        val (_, r) = published ?: return
+        anime?.let { a -> appScope.launch { runCatching { history.record(a, io.github.cyberowl7.nagare.core.model.WatchEventType.ENDED, r.episode) } } }
         viewModelScope.launch {
             if (settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
         }

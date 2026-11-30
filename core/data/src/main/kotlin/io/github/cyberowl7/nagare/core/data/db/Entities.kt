@@ -41,6 +41,9 @@ data class AnimeEntity(
     /** When the id mapping and episode list were last fetched; 0 = never. */
     val mappingFetchedAt: Long = 0,
     val updatedAt: Long,
+    /** The show's title logo and a wide background image (ani.zip, from TheTVDB), fetched with the mapping. */
+    val logoUrl: String? = null,
+    val fanartUrl: String? = null,
 ) {
     fun toModel() = Anime(
         id = id,
@@ -91,6 +94,8 @@ data class AnimeEntity(
             tvdbId = existing?.tvdbId,
             mappingFetchedAt = existing?.mappingFetchedAt ?: 0,
             updatedAt = now,
+            logoUrl = existing?.logoUrl,
+            fanartUrl = existing?.fanartUrl,
         )
     }
 }
@@ -193,4 +198,24 @@ data class AddonEntity(
             a.streamTypes.joinToString(","), a.streamIdPrefixes.joinToString(","), a.enabled, a.position,
         )
     }
+}
+
+/**
+ * One thing that happened to a show, for Activity › History: an episode started, ended or counted as watched, a
+ * season finished, the list changed. [episode] is null for show-wide events; [synced] is false for changes kept
+ * local (the action card's AniList switch off, or no account).
+ */
+@Entity(tableName = "watch_events", indices = [Index("at"), Index("anilistId")])
+data class WatchEventEntity(
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val anilistId: Int,
+    val episode: Int?,
+    val type: String,
+    val detail: String?,
+    val at: Long,
+    val synced: Boolean,
+) {
+    fun toModel() = io.github.cyberowl7.nagare.core.model.WatchEvent(
+        id, anilistId, episode, io.github.cyberowl7.nagare.core.model.WatchEventType.parse(type), detail, at, synced,
+    )
 }

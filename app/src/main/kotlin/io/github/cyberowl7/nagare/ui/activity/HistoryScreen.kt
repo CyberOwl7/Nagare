@@ -1,0 +1,314 @@
+package io.github.cyberowl7.nagare.ui.activity
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.data.repo.HistoryItem
+import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.HistoryCompare
+import io.github.cyberowl7.nagare.core.model.HistoryTag
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.RemoteActivity
+import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.WatchEventType
+import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.Pill
+import io.github.cyberowl7.nagare.ui.components.label
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.select.selectableShow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.inject.Inject
+
+/** Which side History shows: Nagare's own record, AniList's, or both side by side. */
+enum class HistoryView(val label: String) { LOCAL("Nagare"), SPLIT("Both"), ANILIST("AniList") }
+
+data class HistoryState(
+    val local: List<HistoryItem> = emptyList(),
+    /** Null until loaded, and without an account. */
+    val remote: List<RemoteActivity>? = null,
+    val linked: Boolean = false,
+    val remoteError: String? = null,
+    val loadingRemote: Boolean = false,
+    val localTags: Map<Long, Set<HistoryTag>> = emptyMap(),
+    val remoteTags: Map<Long, Set<HistoryTag>> = emptyMap(),
+    val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+)
+
+@HiltViewModel
+class HistoryViewModel @Inject constructor(
+    private val history: HistoryRepository,
+    accounts: AccountRepository,
+    settings: SettingsRepository,
+) : ViewModel() {
+    private val remote = MutableStateFlow<Result<List<RemoteActivity>>?>(null)
+    private val loading = MutableStateFlow(false)
+
+    val state: StateFlow<HistoryState> = combine(
+        history.local,
+        remote,
+        loading,
+        accounts.account.map { it != null },
+        settings.settings.map { it.titleLanguage },
+    ) { local, r, busy, linked, lang ->
+        val remoteList = r?.getOrNull()
+        val events = local.map { it.event }
+        HistoryState(
+            local = local,
+            remote = remoteList,
+            linked = linked,
+            remoteError = r?.exceptionOrNull()?.let { it.message ?: "Couldn't reach AniList" },
+            loadingRemote = busy,
+            localTags = HistoryCompare.localTags(events, if (linked) remoteList else null),
+            remoteTags = remoteList?.let { HistoryCompare.remoteTags(it, events) }.orEmpty(),
+            titleLanguage = lang,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryState())
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            loading.value = true
+            remote.value = try {
+                history.remote()?.let { Result.success(it) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Result.failure(e)
+            } finally {
+                loading.value = false
+            }
+        }
+    }
+}
+
+/**
+ * Activity › History: what Nagare recorded (episodes started, watched to the end, counted as watched at the
+ * completion threshold, seasons finished, list changes) and what AniList knows, each alone or side by side, with
+ * tags where the two differ.
+ */
+@Composable
+fun HistoryScreen(onOpen: (Int) -> Unit, contentPadding: PaddingValues, vm: HistoryViewModel = hiltViewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var view by rememberSaveable { mutableStateOf(HistoryView.SPLIT) }
+    val shown = if (state.linked) view else HistoryView.LOCAL
+    val lang = state.titleLanguage
+    Column(Modifier.fillMaxSize()) {
+        val top = contentPadding.calculateTopPadding()
+        val bottom = contentPadding.calculateBottomPadding()
+        if (state.linked) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = top, bottom = 4.dp)) {
+                HistoryView.entries.forEachIndexed { i, v ->
+                    SegmentedButton(selected = view == v, onClick = { view = v }, shape = SegmentedButtonDefaults.itemShape(i, HistoryView.entries.size)) {
+                        Text(v.label)
+                    }
+                }
+            }
+        }
+        val padding = PaddingValues(top = if (state.linked) 4.dp else top, bottom = bottom)
+        when (shown) {
+            HistoryView.LOCAL -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                if (!state.linked) item { Note("Log in to AniList to compare this with what AniList knows.") }
+                localItems(state, lang, compact = false, onOpen)
+            }
+            HistoryView.ANILIST -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                remoteItems(state, lang, compact = false, onOpen)
+            }
+            HistoryView.SPLIT -> Row(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = padding) {
+                    item { ColumnTitle("Nagare") }
+                    localItems(state, lang, compact = true, onOpen)
+                }
+                VerticalDivider()
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = padding) {
+                    item { ColumnTitle("AniList") }
+                    remoteItems(state, lang, compact = true, onOpen)
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.localItems(state: HistoryState, lang: TitleLanguage, compact: Boolean, onOpen: (Int) -> Unit) {
+    if (state.local.isEmpty()) {
+        item { Note("Episodes you start, finish and mark show up here.") }
+        return
+    }
+    val byDay = state.local.groupBy { day(it.event.at / 1000) }
+    byDay.forEach { (day, items) ->
+        item(key = "ld$day") { DayHeader(day) }
+        items(items, key = { "l${it.event.id}" }) { item ->
+            val e = item.event
+            HistoryRow(
+                anime = item.anime,
+                title = item.anime?.title?.preferred(lang) ?: "Show ${e.anilistId}",
+                line = localLine(item),
+                atSec = e.at / 1000,
+                tags = state.localTags[e.id].orEmpty(),
+                highlight = e.type == WatchEventType.SEASON_FINISHED,
+                compact = compact,
+                onOpen = { onOpen(e.anilistId) },
+            )
+        }
+    }
+}
+
+private fun LazyListScope.remoteItems(state: HistoryState, lang: TitleLanguage, compact: Boolean, onOpen: (Int) -> Unit) {
+    val remote = state.remote
+    when {
+        !state.linked -> item { Note("Log in to AniList to see its history here.") }
+        state.remoteError != null && remote == null -> item { Note("Couldn't load AniList's history: ${state.remoteError}") }
+        remote == null -> item { Note(if (state.loadingRemote) "Loading…" else "Nothing yet") }
+        remote.isEmpty() -> item { Note("AniList has no list activity for you yet.") }
+        else -> remote.groupBy { day(it.createdAt) }.forEach { (day, items) ->
+            item(key = "rd$day") { DayHeader(day) }
+            items(items, key = { "r${it.id}" }) { a ->
+                HistoryRow(
+                    anime = a.anime,
+                    title = a.anime.title.preferred(lang),
+                    line = listOfNotNull(a.status.replaceFirstChar { it.uppercase() }, a.progress).joinToString(" "),
+                    atSec = a.createdAt,
+                    tags = state.remoteTags[a.id].orEmpty(),
+                    highlight = a.completes,
+                    compact = compact,
+                    onOpen = { onOpen(a.anime.id) },
+                )
+            }
+        }
+    }
+}
+
+private fun localLine(item: HistoryItem): String {
+    val e = item.event
+    val episode = e.episode?.let { if (item.anime?.isMovie == true) null else "Episode $it" }
+    val what = when (e.type) {
+        WatchEventType.STATUS, WatchEventType.ADDED -> {
+            val status = ListStatus.parse(e.detail)
+            if (e.type == WatchEventType.ADDED) "Added to ${status?.label ?: "the library"}" else "Moved to ${status?.label ?: e.detail}"
+        }
+        WatchEventType.COUNTED -> listOfNotNull(e.type.label, e.detail).joinToString(" ")
+        WatchEventType.SEASON_FINISHED -> listOfNotNull(e.type.label, e.detail?.let { "($it)" }).joinToString(" ")
+        else -> e.type.label
+    }
+    return listOfNotNull(episode, what).joinToString(" · ")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HistoryRow(
+    anime: Anime?,
+    title: String,
+    line: String,
+    atSec: Long,
+    tags: Set<HistoryTag>,
+    highlight: Boolean,
+    compact: Boolean,
+    onOpen: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().selectableShow(anime, onOpen).padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(
+            anime?.coverUrl,
+            Modifier.width(if (compact) 32.dp else 44.dp).height(if (compact) 46.dp else 62.dp).clip(MaterialTheme.shapes.small),
+            anime?.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh) ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+        )
+        Column(Modifier.weight(1f).padding(start = if (compact) 8.dp else 14.dp)) {
+            Text(title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (highlight) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (compact) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (tags.isNotEmpty()) {
+                FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tags.forEach { tag ->
+                        val warn = tag == HistoryTag.NOT_ON_ANILIST || tag == HistoryTag.NOT_IN_NAGARE
+                        Pill(
+                            tag.label,
+                            container = if (warn) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            content = if (warn) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        if (!compact) Text(LocalFormats.current.time(atSec * 1000), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DayHeader(day: LocalDate) {
+    Text(
+        LocalFormats.current.day(day),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun ColumnTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+}
+
+@Composable
+private fun Note(text: String) {
+    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+private fun day(epochSec: Long): LocalDate = Instant.ofEpochSecond(epochSec).atZone(ZoneId.systemDefault()).toLocalDate()

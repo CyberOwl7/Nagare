@@ -41,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,7 +70,6 @@ import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
-import io.github.cyberowl7.nagare.ui.TabHeader
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -92,6 +93,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -133,7 +135,13 @@ data class DiscoverState(
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val feed: FeedLayout = FeedLayout(),
+    /** Shows marked "Hide" (the action card): left out of rows and search. */
+    val hidden: Set<Int> = emptySet(),
+    /** Rows scroll sideways; off, each shows what fits and "See all" opens the rest. */
+    val rowScroll: Boolean = true,
 )
+
+private data class FeedPrefs(val lang: TitleLanguage, val feed: FeedLayout, val hidden: Set<Int>, val rowScroll: Boolean)
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
@@ -157,8 +165,8 @@ class DiscoverViewModel @Inject constructor(
         rows,
         search,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
-        settings.settings.map { it.titleLanguage to it.discoverFeed },
-    ) { r, s, ids, (lang, feed) -> DiscoverState(r, s, ids, lang, feed) }
+        combine(settings.settings, settings.showFlags) { st, flags -> FeedPrefs(st.titleLanguage, st.discoverFeed, flags.hidden, st.discoverRowScroll) },
+    ) { r, s, ids, p -> DiscoverState(r, s, ids, p.lang, p.feed, p.hidden, p.rowScroll) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
     init {
@@ -193,6 +201,10 @@ class DiscoverViewModel @Inject constructor(
 
     fun editFeed(change: (FeedLayout) -> FeedLayout) {
         viewModelScope.launch { settings.setDiscoverFeed(change(settings.current().discoverFeed)) }
+    }
+
+    fun setRowScroll(v: Boolean) {
+        viewModelScope.launch { settings.setDiscoverRowScroll(v) }
     }
 
     fun resetFeed() {
@@ -248,26 +260,33 @@ class DiscoverViewModel @Inject constructor(
 fun DiscoverScreen(
     onOpen: (Int) -> Unit,
     onBrowse: (BrowseKind, String?) -> Unit,
-    onOpenSettings: () -> Unit,
+    /** The search box shows after the header's search button (or while it holds text). */
+    searchOpen: Boolean = true,
+    /** The header's "Customize feed" button opens the editor; [onEditDone] closes it. */
+    editing: Boolean = false,
+    onEditDone: () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(bottom = 24.dp),
     vm: DiscoverViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var editing by rememberSaveable { mutableStateOf(false) }
-    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed) { editing = false }
+    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed, onEditDone, state.rowScroll, vm::setRowScroll)
+    val scroll = state.rowScroll
     Column(Modifier.fillMaxSize()) {
-        TabHeader("Discover", onOpenSettings) {
-            IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Tune, contentDescription = "Customize feed") }
+        val showSearch = searchOpen || vm.query.isNotBlank()
+        if (showSearch) {
+            Box(Modifier.padding(top = contentPadding.calculateTopPadding())) { SearchField(vm.query, vm::onQueryChange) }
         }
-        SearchField(vm.query, vm::onQueryChange)
+        val padding = if (showSearch) PaddingValues(bottom = contentPadding.calculateBottomPadding()) else contentPadding
         if (vm.query.isNotBlank()) {
-            SearchResultsGrid(state, vm.query, onOpen)
+            SearchResultsGrid(state, vm.query, onOpen, padding)
             return@Column
         }
         val r = state.rows
         val feed = state.feed
-        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them).
-        fun fresh(list: List<Anime>?) = list.orEmpty().filter { !feed.hideInLibrary || it.id !in state.inLibrary }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them), and
+        // hidden shows always.
+        fun fresh(list: List<Anime>?) = list.orEmpty().filter { (!feed.hideInLibrary || it.id !in state.inLibrary) && it.id !in state.hidden }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (r.error != null && r.rows.isEmpty()) {
                 item { MessageBox(r.error, Modifier.padding(top = 48.dp), "Retry", vm::refresh) }
             }
@@ -277,7 +296,7 @@ fun DiscoverScreen(
                     val list = fresh(r.genreRows[genre])
                     if (list.isNotEmpty()) {
                         item(key = "hg$genre") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
-                        item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine) }
+                        item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
                     } else if (r.loading || genre !in r.genreRows) {
                         item(key = "hg$genre") { SectionHeader(genre) }
                         item(key = "pg$genre") { PlaceholderRail() }
@@ -291,7 +310,7 @@ fun DiscoverScreen(
                         val hero = fresh(r.rows[BrowseKind.TRENDING]).filter { it.bannerUrl != null }.take(6)
                         item(key = "hero") {
                             when {
-                                hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen)
+                                hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen, swipe = scroll)
                                 // Same size as the hero, so the list anchors on this slot from the first frame.
                                 r.loading -> Box(
                                     Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().aspectRatio(16f / 10f)
@@ -304,7 +323,8 @@ fun DiscoverScreen(
                         if (r.suggestions.isNotEmpty()) {
                             Column {
                                 SectionHeader("For you", subtitle = "Based on what you've watched")
-                                PosterRail(r.suggestions.map { it.anime }, state.titleLanguage, { onOpen(it.id) }) { anime ->
+                                // No grid of its own to open: without sideways scrolling, all of them wrap.
+                                PosterRail(r.suggestions.map { it.anime }, state.titleLanguage, { onOpen(it.id) }, scroll = scroll, wrap = true) { anime ->
                                     r.suggestions.firstOrNull { it.anime.id == anime.id }?.let { "Like ${it.because.title.preferred(state.titleLanguage)}" }
                                 }
                             }
@@ -329,7 +349,7 @@ fun DiscoverScreen(
                             item(key = "p$kind") { PlaceholderRail() }
                         } else if (list.isNotEmpty()) {
                             item(key = "h$kind") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
-                            item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine) }
+                            item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
                         }
                     }
                 }
@@ -356,6 +376,8 @@ private fun FeedEditor(
     onChange: ((FeedLayout) -> FeedLayout) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
+    rowScroll: Boolean,
+    onRowScroll: (Boolean) -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -372,6 +394,22 @@ private fun FeedEditor(
                 ) {
                     Text("Hide shows already in my library", modifier = Modifier.weight(1f))
                     Switch(checked = feed.hideInLibrary, onCheckedChange = { v -> onChange { it.copy(hideInLibrary = v) } })
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().clickable { onRowScroll(!rowScroll) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Scroll rows sideways")
+                        Text(
+                            "Off: each row shows what fits, \"See all\" opens the rest, and sideways swipes always change tabs",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = rowScroll, onCheckedChange = onRowScroll)
                 }
             }
             item { SectionHeader("Rows", subtitle = "Tick to show; arrows to reorder") }
@@ -435,7 +473,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit) {
+private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit, padding: PaddingValues) {
     val s = state.search
     when {
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
@@ -443,11 +481,11 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
         query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            items(s.items, key = { it.id }) { anime ->
+            items(s.items.filter { it.id !in state.hidden }, key = { it.id }) { anime ->
                 PosterCard(
                     anime,
                     state.titleLanguage,
@@ -462,11 +500,22 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
 
 /** Swipeable banners of what's trending, with title, genres and score over the artwork. */
 @Composable
-private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> Unit) {
+private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> Unit, swipe: Boolean = true) {
     val pager = rememberPagerState { items.size }
+    // Without swiping, the banners turn by themselves (and the dots pick one).
+    if (!swipe && items.size > 1) {
+        LaunchedEffect(pager, items.size) {
+            while (true) {
+                delay(HERO_TURN_MS)
+                pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+            }
+        }
+    }
+    val scope = rememberCoroutineScope()
     Column {
         HorizontalPager(
             state = pager,
+            userScrollEnabled = swipe,
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.padding(top = 12.dp),
@@ -501,7 +550,8 @@ private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> 
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
             repeat(items.size) { i ->
                 Box(
-                    Modifier.padding(3.dp).size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape).background(
+                    Modifier.clip(CircleShape).clickable(enabled = !swipe, onClickLabel = "Show banner ${i + 1}") { scope.launch { pager.animateScrollToPage(i) } }
+                        .padding(3.dp).size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape).background(
                         if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                     ),
                 )
@@ -509,3 +559,5 @@ private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> 
         }
     }
 }
+
+private const val HERO_TURN_MS = 6_000L

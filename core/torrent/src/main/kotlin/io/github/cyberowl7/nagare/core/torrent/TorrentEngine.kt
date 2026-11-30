@@ -75,9 +75,10 @@ data class TorrentSettings(
     val preload: Boolean = true,
     /**
      * libtorrent's threaded disk back-end instead of the POSIX one (Settings → Debug; applies when the session next
-     * starts): disk writes and hash checks run on their own threads, not on the one serving the peers. It normally
-     * memory-maps the files, and Nagare died of SIGSEGV with that on a Pixel 10 Pro (Android 17); here it never maps
-     * them and uses pread/pwrite instead ([buildSettings]). An experiment until it has held up on a phone.
+     * starts): disk writes and hash checks run on their own threads, not on the one serving the peers. With
+     * upstream's libtorrent4j it crashed: its OpenSSL is built without thread support, and hashing on several threads
+     * corrupted OpenSSL's shared digests. Nagare's own build (scripts/build-libtorrent4j.sh) has thread-safe OpenSSL.
+     * An experiment until it has held up on a phone.
      */
     val threadedDiskIo: Boolean = false,
 )
@@ -130,8 +131,8 @@ class TorrentStream internal constructor(
     internal val handle: TorrentHandle,
     /** The hash libtorrent's alerts carry for this torrent; differs from [infoHash] for hybrid v1/v2 torrents. */
     internal val alertKey: String = infoHash,
-    /** While the start-up pieces download, nothing else of the file does; null when they were there already. */
-    internal val startupHold: StartupHold? = null,
+    /** Keeps the swarm on the pieces the player waits for: the start-up pieces, a seek's target, a stuck piece. */
+    internal val hold: PieceHold? = null,
 ) {
     /** The whole file is downloaded, so it needs no more bandwidth (a preload may have it then). */
     @Volatile
@@ -345,9 +346,8 @@ class TorrentEngine(
         .setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 2 shl 20)
         .setInteger(settings_pack.int_types.hashing_threads.swigValue(), Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
         // The threaded back-end memory-maps every file bigger than this many 16 KiB blocks; with the most there is, it
-        // maps none and reads and writes with pread/pwrite. Nagare died of SIGSEGV with mapped files on a phone, and
-        // to catch faults in mapped memory libtorrent installs its own SIGSEGV handler, which left Android no
-        // backtrace for any native crash. No effect on the POSIX back-end.
+        // maps none and reads and writes with pread/pwrite. To catch faults in mapped memory libtorrent installs its
+        // own SIGSEGV handler, and Android then records no backtrace for any native crash. No effect on POSIX.
         .setInteger(settings_pack.int_types.mmap_file_size_cutoff.swigValue(), Int.MAX_VALUE)
         .setInteger(settings_pack.int_types.disk_write_mode.swigValue(), settings_pack.mmap_write_mode_t.always_pwrite.swigValue())
         .setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)
@@ -394,17 +394,19 @@ class TorrentEngine(
     /**
      * Opens [source] for streaming [episode] and returns once the file is known and served.
      * Only one torrent streams at a time; opening another closes the previous one.
+     * [resumeAt] is the share of the play time where playback will start (0 to 1), when it resumes partway.
      */
     suspend fun open(
         source: StreamSource.Torrent,
         episode: Int?,
         displayName: String?,
         metadataTimeoutMs: Long = 90_000,
+        resumeAt: Double? = null,
     ): TorrentStream {
         var opened: TorrentStream? = null
         try {
             return withContext(Dispatchers.IO) {
-                openOnIo(source, episode, displayName, metadataTimeoutMs).also { opened = it }
+                openOnIo(source, episode, displayName, metadataTimeoutMs, resumeAt).also { opened = it }
             }
         } catch (e: CancellationException) {
             // Cancelled just as the stream became ready: nobody will play or close it, so don't leave it streaming.
@@ -418,6 +420,7 @@ class TorrentEngine(
         episode: Int?,
         displayName: String?,
         metadataTimeoutMs: Long,
+        resumeAt: Double?,
     ): TorrentStream {
         val openedAt = System.currentTimeMillis()
         start()
@@ -461,7 +464,7 @@ class TorrentEngine(
             preloaded?.job?.cancel()
 
             return try {
-                stream(handle, dir, hash, source, episode, openedAt)
+                stream(handle, dir, hash, source, episode, openedAt, resumeAt)
             } catch (e: Exception) {
                 // Metadata arrived, but there's nothing to play in it: don't leave the whole torrent downloading.
                 withContext(NonCancellable) { removeTorrent(hash, keepFiles = false) }
@@ -491,6 +494,7 @@ class TorrentEngine(
         source: StreamSource.Torrent,
         episode: Int?,
         openedAt: Long,
+        resumeAt: Double?,
     ): TorrentStream {
         val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
         val storage = info.files()
@@ -508,8 +512,10 @@ class TorrentEngine(
         handle.setDownloadLimit(0) // a preload held back while another torrent played keeps its limit otherwise
         handle.resume()
 
-        // The pieces the player reads before the first frame, in the order it reads them.
-        val startup = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength())
+        // The pieces the player reads before the first frame, in the order it reads them: resuming, also the resume point's.
+        val offset = storage.fileOffset(file.index)
+        val startup = (Swarm.startupPieces(offset, file.size, info.pieceLength()) +
+            Swarm.resumePieces(offset, file.size, info.pieceLength(), resumeAt)).distinct()
         val access = HandlePieceAccess(handle, info.numPieces())
         val reader = PieceReader(
             file = File(dir, storage.filePath(file.index)),
@@ -520,6 +526,7 @@ class TorrentEngine(
             access = access,
             fileName = file.name,
             readAhead = { Swarm.readAheadBytes(currentRate) },
+            urgentPieces = { Swarm.urgentPieces(info.pieceLength(), currentRate) },
             startupPieces = startup,
         )
         // Keyed by the hash alerts carry, so every finished piece reaches the reader at once. Registered before the
@@ -529,11 +536,14 @@ class TorrentEngine(
         access.load()
         // A preloaded episode already has them. A deadline also raises the piece to top priority.
         val missingStartup = startup.filterNot(access::havePiece)
-        val hold = missingStartup.takeIf { it.isNotEmpty() }?.let {
-            StartupHold(handle, reader.firstPiece..reader.lastPieceOfFile, startup.toSet(), access::havePiece).apply { hold() }
-        }
-        access.startupHold = hold
-        missingStartup.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
+        val hold = PieceHold(handle, reader.firstPiece..reader.lastPieceOfFile, access::havePiece)
+        hold.hold(missingStartup, "start-up")
+        access.hold = hold
+        // Deadlines (top priority) only on what the player reads first, the file's first piece and its end: the
+        // rest of the hold follows in file order. With all of them top priority, the first piece shared the swarm
+        // with a dozen others and took 5.6 s (owner's log).
+        val firstReads = setOf(reader.firstPiece, reader.lastPieceOfFile, reader.lastPieceOfFile - 1)
+        missingStartup.filter { it in firstReads }.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
         val url = server.register(reader)
         DebugLog.log("torrent") {
             "open $hash: file ${file.index} \"${file.name}\", ${file.size} bytes at offset ${storage.fileOffset(file.index)}; " +
@@ -1037,7 +1047,7 @@ class TorrentEngine(
                     val progress = stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
                     val fileDone = progress.getOrNull(stream.file.index) ?: 0L
                     stream.fileComplete = fileDone >= stream.file.size
-                    stream.startupHold?.releaseIfDone()
+                    stream.hold?.releaseIfDone()
                     if (DebugLog.enabled) logPiecesInFlight(stream)
                     val buffered = stream.reader.bufferedAheadBytes()
                     val state = when {
@@ -1098,9 +1108,9 @@ class TorrentEngine(
     private class HandlePieceAccess(private val handle: TorrentHandle, numPieces: Int) : PieceAccess {
         private val state = PieceState(numPieces)
 
-        /** The stream's [StartupHold]: a jump away from the start-up pieces ends it, the player has moved on. */
+        /** The stream's [PieceHold], set before the reader is served. */
         @Volatile
-        var startupHold: StartupHold? = null
+        var hold: PieceHold? = null
         private val info by lazy { runCatching { handle.torrentFile() }.getOrNull() }
 
         /** v2-only torrents have no SHA-1 piece hashes. */
@@ -1133,23 +1143,29 @@ class TorrentEngine(
 
         override fun deprioritize(pieces: List<Int>) {
             if (!handle.isValid) return
-            // During the start-up hold, pieces left behind go back to not wanted, or the first jump (to the file's
-            // end, for its index) would open the whole file again.
-            val to = if (startupHold?.isReleased == false) Priority.IGNORE else Priority.DEFAULT
+            // During a hold, pieces left behind go back to not wanted, or the first jump (to the file's end, for its
+            // index) would open the whole file again.
+            val to = if (hold?.isHolding == true) Priority.IGNORE else Priority.DEFAULT
             for (p in pieces) handle.piecePriority(p, to)
         }
 
         override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) {
             if (!handle.isValid) return
-            // The reader lists the jump's target first, then the start-up pieces still missing.
-            startupHold?.takeIf { hold -> jump && urgent.firstOrNull()?.let { it !in hold.pieces } == true }
-                ?.release("the player jumped to piece ${urgent.first()}")
             // Once no deadline is left, setting one makes libtorrent cancel the requests still outstanding, so the
             // position jumped to gets the bandwidth at once.
             if (jump) handle.clearPieceDeadlines()
             // A deadline also raises the piece to top priority.
             urgent.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
-            for (p in ahead) handle.piecePriority(p, Priority.TOP_PRIORITY)
+            // During a hold the read-ahead waits, or it would take the held pieces' bandwidth.
+            if (hold?.raiseLater(ahead) != true) for (p in ahead) handle.piecePriority(p, Priority.TOP_PRIORITY)
+        }
+
+        override fun focus(pieces: List<Int>, reason: String) {
+            hold?.hold(pieces, reason)
+        }
+
+        override fun settle() {
+            hold?.releaseIfDone()
         }
     }
 }

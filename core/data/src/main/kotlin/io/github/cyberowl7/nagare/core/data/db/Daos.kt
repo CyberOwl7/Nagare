@@ -24,6 +24,10 @@ interface AnimeDao {
 
     @Query("UPDATE anime SET kitsuId = :kitsuId, imdbId = :imdbId, tvdbId = :tvdbId, malId = COALESCE(:malId, malId), mappingFetchedAt = :fetchedAt WHERE id = :id")
     suspend fun updateMapping(id: Int, kitsuId: Int?, imdbId: String?, tvdbId: Int?, malId: Int?, fetchedAt: Long)
+
+    /** Keeps known artwork when an answer has none. */
+    @Query("UPDATE anime SET logoUrl = COALESCE(:logoUrl, logoUrl), fanartUrl = COALESCE(:fanartUrl, fanartUrl) WHERE id = :id")
+    suspend fun updateArt(id: Int, logoUrl: String?, fanartUrl: String?)
 }
 
 @Dao
@@ -165,4 +169,26 @@ interface AddonDao {
 
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM addons")
     suspend fun nextPosition(): Int
+}
+
+data class WatchEventRow(
+    @androidx.room.Embedded val event: WatchEventEntity,
+    @androidx.room.Relation(parentColumn = "anilistId", entityColumn = "id") val anime: AnimeEntity?,
+)
+
+@Dao
+interface WatchEventDao {
+    @androidx.room.Insert
+    suspend fun insert(event: WatchEventEntity): Long
+
+    @Transaction
+    @Query("SELECT * FROM watch_events ORDER BY at DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<WatchEventRow>>
+
+    /** The latest event of [type] for an episode, to record an episode's start once per playback. */
+    @Query("SELECT * FROM watch_events WHERE anilistId = :anilistId AND episode = :episode AND type = :type ORDER BY at DESC LIMIT 1")
+    suspend fun latest(anilistId: Int, episode: Int, type: String): WatchEventEntity?
+
+    @Query("DELETE FROM watch_events")
+    suspend fun deleteAll()
 }

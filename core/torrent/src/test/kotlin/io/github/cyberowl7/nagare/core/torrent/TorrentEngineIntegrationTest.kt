@@ -217,7 +217,7 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
-    fun `until its start-up pieces are in, nothing else of the episode is asked for`() = runBlocking {
+    fun `until its start-up pieces are in, nothing else of the episode is asked for, and a jump moves the hold`() = runBlocking {
         // With 80+ peers each on another piece, the first one took 26 s at 2 MB/s (owner's debug log).
         val seeded = seedBatch(ep2Bytes = 8_000_000)
         val metadata = tmp.newFolder("metadata")
@@ -229,7 +229,7 @@ class TorrentEngineIntegrationTest {
         while (!saved.isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
         first.stop()
 
-        // No peers this time: nothing arrives, so the hold lasts until the player jumps away from the start.
+        // No peers this time: nothing arrives, so the hold lasts.
         val second = engine(cache = tmp.newFolder("cache2"), metadata = metadata)
         val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
         val r = stream.reader
@@ -237,19 +237,35 @@ class TorrentEngineIntegrationTest {
         assertThat(stream.handle.piecePriority(between)).isEqualTo(org.libtorrent4j.Priority.IGNORE)
         assertThat(stream.handle.piecePriority(r.firstPiece)).isEqualTo(org.libtorrent4j.Priority.TOP_PRIORITY)
 
-        // The player reads the start, then jumps to where it left off last time.
+        // The player reads the start, then jumps to where it left off last time: the swarm goes there, and still not
+        // to the rest (opening the whole file there made a seek's target take 12 s, owner's debug log).
         fun get(from: Long) = kotlin.concurrent.thread {
             runCatching { (URL(stream.url).openConnection() as HttpURLConnection).apply { setRequestProperty("Range", "bytes=$from-"); readTimeout = 30_000 }.inputStream.read() }
         }
         val start = get(0)
         Thread.sleep(300)
         val resume = get(7_000_000)
+        val target = r.pieceAt(7_000_000)
         val until = System.currentTimeMillis() + 5_000
-        while (stream.handle.piecePriority(between) == org.libtorrent4j.Priority.IGNORE && System.currentTimeMillis() < until) Thread.sleep(50)
-        assertThat(stream.handle.piecePriority(between)).isEqualTo(org.libtorrent4j.Priority.DEFAULT)
+        while (stream.handle.piecePriority(target) != org.libtorrent4j.Priority.TOP_PRIORITY && System.currentTimeMillis() < until) Thread.sleep(50)
+        assertThat(stream.handle.piecePriority(target)).isEqualTo(org.libtorrent4j.Priority.TOP_PRIORITY)
+        assertThat(stream.handle.piecePriority(between)).isEqualTo(org.libtorrent4j.Priority.IGNORE)
         second.close(stream)
         start.join(5_000)
         resume.join(5_000)
+    }
+
+    @Test
+    fun `a resumed episode fetches its resume point with the start`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 8_000_000)
+        seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
+        val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
+        val e = engine(metadata = metadata)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, resumeAt = 0.9)
+        val r = stream.reader
+        assertThat(stream.handle.piecePriority(r.pieceAt((stream.file.size * 0.9).toLong()))).isEqualTo(Priority.DEFAULT)
+        assertThat(stream.handle.piecePriority(r.pieceAt(5_000_000))).isEqualTo(Priority.IGNORE) // past the start, before it
+        e.close(stream)
     }
 
     @Test
@@ -396,7 +412,11 @@ class TorrentEngineIntegrationTest {
         val info = stream.handle.torrentFile()!!
         val startup = Swarm.startupPieces(info.files().fileOffset(stream.file.index), stream.file.size, info.pieceLength())
         assertThat(startup).isNotEmpty()
-        assertThat(startup.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        // The first piece and the end (what the player reads first) top priority, the rest of the start after them.
+        val r = stream.reader
+        val firstReads = startup.filter { it == r.firstPiece || it >= r.lastPieceOfFile - 1 }
+        assertThat(firstReads.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        assertThat((startup - firstReads.toSet()).map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.DEFAULT)
         e.close(stream)
     }
 

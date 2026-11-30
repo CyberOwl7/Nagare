@@ -41,6 +41,15 @@ interface PieceAccess {
 
     /** [piece]'s SHA-1 from the torrent, as hex, for debug mode's check of what's on disk; null when unknown. */
     fun pieceSha1(piece: Int): String? = null
+
+    /**
+     * The player waits for [pieces] (the one it reads first): fetch them before anything else of the file, until
+     * they're in ([settle]).
+     */
+    fun focus(pieces: List<Int>, reason: String) = Unit
+
+    /** The reader got a piece it waited for: a [focus] whose pieces are all in ends. */
+    fun settle() = Unit
 }
 
 /**
@@ -59,8 +68,8 @@ class PieceReader(
     override val fileName: String = file.name,
     /** How far ahead of the read position to request pieces; asked again as the read position moves. */
     private val readAhead: () -> Long = { Swarm.MIN_READ_AHEAD_BYTES },
-    /** How many pieces from the read position on are requested with deadlines. */
-    private val urgentPieces: Int = Swarm.urgentPieces(pieceLength),
+    /** How many pieces from the read position on are requested with deadlines; asked again as the position moves. */
+    private val urgentPieces: () -> Int = { Swarm.urgentPieces(pieceLength) },
     /** The pieces a player reads before the first frame ([Swarm.startupPieces]); a jump never drops them. */
     startupPieces: List<Int> = emptyList(),
     private val readTimeoutMs: Long = 120_000,
@@ -187,7 +196,7 @@ class PieceReader(
         lastPiece = piece
         if (previous == piece) return
         val jump = previous != -1 && (piece < previous || piece > previous + 1)
-        val urgentEnd = minOf(lastPieceOfFile, piece + maxOf(1, urgentPieces) - 1)
+        val urgentEnd = urgentEnd(piece)
         val end = maxOf(urgentEnd, minOf(lastPieceOfFile, piece + maxOf(4L, readAhead() / pieceLength).toInt()))
         val urgent = missing(piece..urgentEnd)
         // Sequential download fetches the window in order, from the first missing piece. After a jump forward that
@@ -202,6 +211,11 @@ class PieceReader(
             // Before the first frame the player jumps between the file's start and its end (MKV cues, an MP4 index):
             // those pieces stay urgent until they're on disk, or each jump would drop the ones it jumped away from.
             val startup = if (jump) missing(startupPieces).filter { it !in piece..urgentEnd } else emptyList()
+            // A seek, or the player moving on to the resume point: it waits for this piece, so the swarm goes to it.
+            // The first read is the start-up pieces' (already held), unless it starts elsewhere.
+            if ((jump || previous == -1 && piece !in startupPieces) && !access.havePiece(piece)) {
+                access.focus(urgent + startup, "the player jumped to piece $piece")
+            }
             // The first read is not a jump: dropping deadlines there would undo the start-up pieces' ones.
             access.prioritize(urgent + startup, if (raise) missing(urgentEnd + 1..end) else emptyList(), jump)
             windowStart = piece
@@ -216,6 +230,9 @@ class PieceReader(
 
     private fun missing(pieces: Iterable<Int>): List<Int> = pieces.filterNot(access::havePiece)
 
+    /** The last piece of the window after [piece] that is requested with deadlines. */
+    private fun urgentEnd(piece: Int) = minOf(lastPieceOfFile, piece + maxOf(1, urgentPieces()) - 1)
+
     private fun firstMissingPiece(): Int {
         var p = maxOf(completeUpTo, firstPiece)
         while (p <= lastPieceOfFile && access.havePiece(p)) p++
@@ -224,17 +241,24 @@ class PieceReader(
     }
 
     private fun awaitPiece(piece: Int, cancelled: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
-        var checkedAt = System.nanoTime() - CANCEL_CHECK_NS
+        val start = System.nanoTime()
+        val deadline = start + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
+        var checkedAt = start - CANCEL_CHECK_NS
+        var focused = false
         while (true) {
             // A reader that went away (the player seeked) mustn't wait out the timeout. Asked about twice a second
             // (pieces can finish hundreds of times a second), and outside the lock: the check blocks for a moment,
             // and the engine's thread takes the lock to report finished pieces.
             val askNow = lock.withLock { waitForPiece(piece, deadline, checkedAt) }
-            if (!askNow) return
+            if (!askNow) return access.settle()
             // Whether a reported piece is in the file yet, or in case its report was missed (the alert queue
             // overflowed, say).
-            if (access.recheckPiece(piece)) return
+            if (access.recheckPiece(piece)) return access.settle()
+            // Stuck, typically on a few last blocks asked of slow peers: every peer is put on it.
+            if (!focused && System.nanoTime() - start >= FOCUS_AFTER_NS) {
+                focused = true
+                access.focus(missing(piece..urgentEnd(piece)), "waited ${(System.nanoTime() - start) / 1_000_000} ms for piece $piece")
+            }
             if (System.nanoTime() - checkedAt >= CANCEL_CHECK_NS) {
                 checkedAt = System.nanoTime()
                 if (cancelled()) throw IOException("Reader went away")
@@ -284,6 +308,8 @@ class PieceReader(
 
     private companion object {
         val CANCEL_CHECK_NS = TimeUnit.MILLISECONDS.toNanos(400)
+        /** How long the reader waits for a piece before the whole swarm is put on it ([PieceAccess.focus]). */
+        val FOCUS_AFTER_NS = TimeUnit.MILLISECONDS.toNanos(1_000)
         /** How often to ask whether a reported piece is in the file yet. */
         const val WRITE_POLL_MS = 5L
     }

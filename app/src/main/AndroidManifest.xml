@@ -63,6 +63,16 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Nagare.Player" />
 
+        <!-- The player's media notification and lock screen controls (Media3); it also keeps background playback alive. -->
+        <service
+            android:name=".player.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".player.StreamingService"
             android:exported="false"

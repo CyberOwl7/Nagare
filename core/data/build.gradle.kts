@@ -19,6 +19,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+    // DatabaseMigrationTest reads the exported schemas.
+    sourceSets.getByName("test").assets.srcDir("$projectDir/schemas")
 }
 
 room {

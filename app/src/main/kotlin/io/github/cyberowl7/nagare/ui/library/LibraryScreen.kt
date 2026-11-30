@@ -56,7 +56,7 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
-import io.github.cyberowl7.nagare.ui.TabHeader
+import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.label
@@ -91,69 +91,55 @@ class LibraryViewModel @Inject constructor(
 
 enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("Title"), SCORE("Score"), AIRING("Next episode") }
 
-private val statusTabs = ListStatus.entries
+/** The library's lists, one page each in the header's pill. */
+val libraryStatuses = ListStatus.entries
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The Library tab's header actions: sorting, and syncing with AniList (or connecting it). */
 @Composable
-fun LibraryScreen(
-    onOpen: (Int) -> Unit,
-    onDiscover: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAniList: () -> Unit = onOpenSettings,
-    vm: LibraryViewModel = hiltViewModel(),
-) {
+fun LibraryActions(sort: LibrarySort, onSort: (LibrarySort) -> Unit, onOpenAniList: () -> Unit, button: @Composable (ImageVector, String, () -> Unit) -> Unit, vm: LibraryViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var sort by rememberSaveable { mutableStateOf(LibrarySort.UPDATED) }
     var sortMenu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        TabHeader("Library", onOpenSettings) {
-            Box {
-                IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort") }
-                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                    LibrarySort.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option.label) },
-                            onClick = { sort = option; sortMenu = false },
-                            trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },
-                        )
-                    }
-                }
-            }
-            if (state.account != null) {
-                IconButton(onClick = vm::syncNow) {
-                    BadgedBox(badge = { if (state.pendingSync > 0) androidx.compose.material3.Badge { Text("${state.pendingSync}") } }) {
-                        Icon(Icons.Filled.Sync, contentDescription = "Sync with AniList")
-                    }
-                }
-            } else {
-                IconButton(onClick = onOpenAniList) { Icon(Icons.Filled.CloudOff, contentDescription = "Not syncing: connect AniList") }
-            }
-        }
-        // Swipe sideways between statuses; the chips follow, and tapping a chip scrolls the pager.
-        val pager = rememberPagerState(initialPage = tab) { statusTabs.size }
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(pager.currentPage) { tab = pager.currentPage }
-        val chips = rememberLazyListState()
-        LaunchedEffect(pager.currentPage) { chips.animateScrollToItem(pager.currentPage) }
-        LazyRow(
-            state = chips,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(statusTabs) { i, status ->
-                val count = state.items.count { it.entry.status == status }
-                FilterChip(
-                    selected = pager.currentPage == i,
-                    onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                    label = { Text(if (count > 0) "${status.label}  $count" else status.label) },
+    Box {
+        button(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
+        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+            LibrarySort.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = { onSort(option); sortMenu = false },
+                    trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },
                 )
             }
         }
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { statusTabs[it].name }) { page ->
-            StatusPage(state, page, sort, onOpen, onDiscover, onOpenAniList)
-        }
     }
+    if (state.account != null) {
+        BadgedBox(badge = { if (state.pendingSync > 0) androidx.compose.material3.Badge { Text("${state.pendingSync}") } }) {
+            button(Icons.Filled.Sync, "Sync with AniList", vm::syncNow)
+        }
+    } else {
+        button(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
+    }
+}
+
+/** How many shows a list holds, for its name in the header ("Watching 12"). */
+@Composable
+fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> {
+    val state by vm.state.collectAsStateWithLifecycle()
+    return remember(state.items) { state.items.groupingBy { it.entry.status }.eachCount() }
+}
+
+/** One of the library's lists ([page] indexes [libraryStatuses]). */
+@Composable
+fun LibraryPage(
+    page: Int,
+    sort: LibrarySort,
+    onOpen: (Int) -> Unit,
+    onDiscover: () -> Unit,
+    onOpenAniList: () -> Unit,
+    contentPadding: PaddingValues,
+    vm: LibraryViewModel = hiltViewModel(),
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    StatusPage(state, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding)
 }
 
 @Composable
@@ -164,8 +150,9 @@ private fun StatusPage(
     onOpen: (Int) -> Unit,
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
+    contentPadding: PaddingValues,
 ) {
-    val status = statusTabs[page]
+    val status = libraryStatuses[page]
     val items = remember(state.items, status, sort, state.titleLanguage) {
         val list = state.items.filter { it.entry.status == status && it.anime != null }
         when (sort) {
@@ -178,12 +165,12 @@ private fun StatusPage(
     }
     if (items.isEmpty()) {
         Column(
-            Modifier.fillMaxSize().padding(32.dp),
+            Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${statusTabs[page].label.lowercase()} yet",
+                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${libraryStatuses[page].label.lowercase()} yet",
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -207,7 +194,10 @@ private fun StatusPage(
     } else {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                top = 16.dp + contentPadding.calculateTopPadding(), bottom = 16.dp + contentPadding.calculateBottomPadding(),
+            ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),

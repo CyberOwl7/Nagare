@@ -16,6 +16,12 @@ import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import android.content.Context
+import android.net.Uri
+import io.github.cyberowl7.nagare.BuildConfig
+import io.github.cyberowl7.nagare.core.data.backup.BackupException
+import io.github.cyberowl7.nagare.core.data.backup.BackupManager
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import coil3.SingletonImageLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +52,7 @@ class SettingsViewModel @Inject constructor(
     private val releaseScheduler: ReleaseScheduler,
     private val debug: DebugMode,
     @param:ApplicationContext private val context: Context,
+    private val backups: BackupManager,
     sync: SyncRepository,
     addons: AddonRepository,
 ) : ViewModel() {
@@ -119,6 +126,56 @@ class SettingsViewModel @Inject constructor(
     fun checkReleasesNow() {
         releaseScheduler.checkNow()
         _messages.value = "Checking for new episodes…"
+    }
+
+    /** A restore checked and staged: it applies when Nagare restarts ([restartNagare]). */
+    private val _restoreReady = MutableStateFlow<String?>(null)
+    val restoreReady: StateFlow<String?> = _restoreReady.asStateFlow()
+
+    private val _canUndoRestore = MutableStateFlow(backups.canUndo())
+    val canUndoRestore: StateFlow<Boolean> = _canUndoRestore.asStateFlow()
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    fun exportBackup(uri: Uri) = backupJob {
+        val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file")
+        out.use { backups.export(it, "${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})") }
+        _messages.value = "Backup saved"
+    }
+
+    fun restoreBackup(uri: Uri) = backupJob {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open the file")
+        val manifest = input.use { backups.stageRestore(it) }
+        val made = if (manifest.createdAt > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(manifest.createdAt)) else "an unknown date"
+        _restoreReady.value = "The backup from $made (Nagare ${manifest.appVersion.ifBlank { "?" }}) is checked. " +
+            "Nagare restarts to put it in place; what's here now is kept, so the restore can be undone."
+    }
+
+    fun undoRestore() = backupJob {
+        backups.stageUndo()
+        _restoreReady.value = "Nagare restarts with the data from before the last restore."
+    }
+
+    /** Leaves the staged restore unapplied. */
+    fun cancelRestore() {
+        backups.cancelPending()
+        _restoreReady.value = null
+    }
+
+    private fun backupJob(block: suspend () -> Unit) = viewModelScope.launch {
+        if (_backupBusy.value) return@launch
+        _backupBusy.value = true
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _messages.value = (e as? BackupException)?.message ?: "Backup failed: ${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            _backupBusy.value = false
+            _canUndoRestore.value = backups.canUndo()
+        }
     }
 
     fun consumeMessage() {

@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +36,16 @@ class AnimeMappingClientTest {
         assertThat(meta.episodes[0].seasonEpisode).isEqualTo(1)
         assertThat(meta.episodes[1].title).isEqualTo("Tsugi")
         assertThat(meta.episodes[1].runtimeMinutes).isEqualTo(24)
+        assertThat(meta.logoUrl).isEqualTo("https://artworks.thetvdb.com/banners/v4/series/1/clearlogo/b.png")
+        assertThat(meta.fanartUrl).isEqualTo("https://artworks.thetvdb.com/banners/v4/series/1/backgrounds/a.jpg")
+    }
+
+    @Test
+    fun `an icon filed as the logo isn't taken for one`() {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"images":[{"coverType":"Clearlogo","url":"https://artworks.thetvdb.com/banners/series/81797/icons/x.jpg"}]}""",
+        ).jsonObject
+        assertThat(client.parseAniZip(1, root).logoUrl).isNull()
     }
 
     @Test

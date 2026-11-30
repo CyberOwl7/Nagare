@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.model.AiredSnapshot
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
 import kotlinx.coroutines.CancellationException
@@ -49,15 +51,25 @@ class ReleaseRepository @Inject constructor(
         val s = settings.current()
         if (!s.alerts.enabled) return@withLock emptyList()
         val rows = libraryDao.observeAll().first()
-        val ids = rows.filter { it.entry.toModel().status in s.alerts.statuses }.map { it.entry.anilistId }
+        val flags = settings.showFlags.first()
+        val ids = rows.filter { it.entry.toModel().status in s.alerts.statuses }.map { it.entry.anilistId } + flags.remind
         // Fresh schedules; offline, the cached ones still produce "aired" alerts from their airing times.
-        runCatching { catalog.refreshAll(ids) }.onFailure { if (it is CancellationException) throw it }
-        val shows = libraryDao.observeAll().first().mapNotNull { row -> row.anime?.let { row.entry.toModel() to it.toModel() } }
+        runCatching { catalog.refreshAll(ids.distinct()) }.onFailure { if (it is CancellationException) throw it }
+        val listed = libraryDao.observeAll().first().mapNotNull { row -> row.anime?.let { row.entry.toModel() to it.toModel() } }
+        // "Remind me" shows outside the library (or in a list without alerts) count as in one that has them.
+        val remindStatus = s.alerts.statuses.firstOrNull() ?: ListStatus.CURRENT
+        val reminded = flags.remind.mapNotNull { id ->
+            val anime = catalog.cached(id) ?: return@mapNotNull null
+            val entry = listed.firstOrNull { it.first.anilistId == id }?.first
+            (entry ?: LibraryEntry(id, remindStatus, 0, updatedAt = 0)).copy(status = remindStatus) to anime
+        }
+        val shows = listed.filter { it.first.anilistId !in flags.remind } + reminded
 
         val prefs = store.data.first()
         val snapshots = decodeSnapshots(prefs[K.snapshots])
         val posted = prefs[K.posted].orEmpty()
-        val muted = settings.mutedAlerts.first()
+        // Ignored shows get no alerts, whatever else says so.
+        val muted = flags.muted - flags.remind + flags.ignored
         val plan = ReleaseAlerts.plan(shows, muted, snapshots, posted, nowSec, s.alerts)
 
         val alerts = plan.alerts.toMutableList()
