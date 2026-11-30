@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +87,9 @@ import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.ui.activity.ActivityScreen
 import io.github.cyberowl7.nagare.ui.activity.HistoryScreen
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.DismissBack
+import io.github.cyberowl7.nagare.ui.components.dismissDrag
+import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -166,7 +170,10 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
         select(HomeTab.DISCOVER)
     }
 
-    BackHandler(enabled = selection.active) { selection.clear() }
+    // The action card follows a back gesture (or a swipe) down, then the selection closes.
+    val actionDrag = rememberDismissDrag { selection.clear(); true }
+    LaunchedEffect(selection.active) { if (selection.active) actionDrag.reset() }
+    DismissBack(actionDrag, enabled = selection.active)
     BackHandler(enabled = !selection.active && current == HomeTab.DISCOVER && searchOpen) { searchOpen = false }
     BackHandler(enabled = !selection.active && pagesOf(current).currentPage != 0) { selectPage(current, 0) }
     BackHandler(enabled = !selection.active && pagesOf(current).currentPage == 0 && current != settings.defaultTab) { select(settings.defaultTab) }
@@ -351,7 +358,11 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 SlidingBar(selection.active, top = false) {
-                    ShowActionCard(selection.shows, onDone = { selection.clear() }, modifier = Modifier.padding(horizontal = 12.dp))
+                    ShowActionCard(
+                        selection.shows,
+                        onDone = { selection.clear() },
+                        modifier = Modifier.graphicsLayer { translationY = actionDrag.offset }.dismissDrag(actionDrag).padding(horizontal = 12.dp),
+                    )
                 }
                 SlidingBar(continueVisible, top = false) {
                     continueShow?.let { show ->

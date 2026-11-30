@@ -9,21 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import io.github.cyberowl7.nagare.core.data.BackgroundPlay
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -52,6 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -87,6 +84,8 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAddons: () -> Unit,
+    /** The app's already loaded settings, shown until the screen's own arrive. */
+    initial: io.github.cyberowl7.nagare.core.data.AppSettings? = null,
     onOpenSchedule: () -> Unit = {},
     onOpenAniList: () -> Unit = {},
     onOpenNetworks: () -> Unit = {},
@@ -97,7 +96,8 @@ fun SettingsScreen(
     val imageCacheSize by vm.imageCacheSize.collectAsStateWithLifecycle()
     val message by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val s = state.settings
+    // Until the screen's own values arrive (a few frames in, mid-slide), the app's copy: no flip of every row.
+    val s = if (state.loaded || initial == null) state.settings else initial
     LaunchedEffect(message) {
         message?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -105,8 +105,7 @@ fun SettingsScreen(
         }
     }
 
-    val scroll = rememberScrollState()
-    val sections = remember { mutableStateMapOf<String, Int>() }
+    val list = rememberLazyListState()
     val jumpScope = rememberCoroutineScope()
     var jumpOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
@@ -118,375 +117,404 @@ fun SettingsScreen(
                 Box {
                     IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") }
                     DropdownMenu(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
-                        sections.entries.sortedBy { it.value }.forEach { (title, y) ->
+                        SECTIONS.forEachIndexed { i, title ->
                             DropdownMenuItem(text = { Text(title) }, onClick = {
                                 jumpOpen = false
-                                jumpScope.launch { scroll.animateScrollTo(y) }
+                                jumpScope.launch { list.animateScrollToItem(i) }
                             })
                         }
                     }
                 }
             },
         )
-        CompositionLocalProvider(LocalSectionPositions provides sections) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
-            Section("Appearance")
-            ChoiceRow("Theme", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SwitchRow("Use wallpaper colours", s.dynamicColor) { v -> vm.update { setDynamicColor(v) } }
-            }
-            ChoiceRow("Size", UiSize.entries, s.uiSize, ::sizeLabel) { v -> vm.update { setUiSize(v) } }
-            ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
-                vm.update { setTabBarPosition(p) }
-            }
-            ChoiceRow("Open on", HomeTab.entries, s.defaultTab, ::homeTabLabel) { t -> vm.update { setDefaultTab(t) } }
-            SwitchRow(
-                "Swap swipe areas",
-                s.swipeZonesInverted,
-                hint = if (s.swipeZonesInverted) "Swiping on the tab bar's half of the screen changes a tab's pages; the other half changes tabs"
-                else "Swiping on the tab bar's half of the screen changes tabs; the other half changes a tab's pages (History, library lists)",
-            ) { v -> vm.update { setSwipeZonesInverted(v) } }
-            SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
-                vm.update { setFloatingContinue(v) }
-            }
-            SwitchRow(
-                "Scroll Discover's rows sideways",
-                s.discoverRowScroll,
-                hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
-                else "Each row shows what fits; \"See all\" opens the rest, and sideways swipes always change tabs",
-            ) { v -> vm.update { setDiscoverRowScroll(v) } }
-            ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
-                vm.update { setTitleLanguage(l) }
-            }
-
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Discover feed")
-                    Text(
-                        "Rows, order and genre rows: the tune button on Discover",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        // Lazy: only the sections on screen are built, so the page slides in without a first-frame stall.
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+            item(key = "Appearance") { Column {
+                Section("Appearance")
+                ChoiceRow("Theme", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    SwitchRow("Use wallpaper colours", s.dynamicColor) { v -> vm.update { setDynamicColor(v) } }
                 }
-                OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
-            }
-
-            Section("Region")
-            val context = LocalContext.current
-            // The phone's own setting, not the one chosen here: that's what "like the phone" would give.
-            val phoneFormat = remember(context) { AppFormats(use24h = android.text.format.DateFormat.is24HourFormat(context)) }
-            val sample = java.time.LocalDateTime.of(2026, 11, 25, 18, 30)
-            ChoiceRow("Clock", ClockFormat.entries, s.clockFormat, { c ->
-                when (c) {
-                    ClockFormat.SYSTEM -> "Like the phone (now ${phoneFormat.time(sample.toLocalTime())})"
-                    ClockFormat.H12 -> "12-hour (6:30 PM)"
-                    ClockFormat.H24 -> "24-hour (18:30)"
+                ChoiceRow("Size", UiSize.entries, s.uiSize, ::sizeLabel) { v -> vm.update { setUiSize(v) } }
+                ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
+                    vm.update { setTabBarPosition(p) }
                 }
-            }) { v -> vm.update { setClockFormat(v) } }
-            ChoiceRow("Dates", DateStyle.entries, s.dateStyle, { d ->
-                val example = AppFormats(use24h = true, dateStyle = d).date(sample.toLocalDate())
-                when (d) {
-                    DateStyle.SYSTEM -> "Language default ($example)"
-                    else -> example
+                ChoiceRow("Open on", HomeTab.entries, s.defaultTab, ::homeTabLabel) { t -> vm.update { setDefaultTab(t) } }
+                SwitchRow(
+                    "Swap swipe areas",
+                    s.swipeZonesInverted,
+                    hint = if (s.swipeZonesInverted) "Swiping on the tab bar's half of the screen changes a tab's pages; the other half changes tabs"
+                    else "Swiping on the tab bar's half of the screen changes tabs; the other half changes a tab's pages (History, library lists)",
+                ) { v -> vm.update { setSwipeZonesInverted(v) } }
+                SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
+                    vm.update { setFloatingContinue(v) }
                 }
-            }) { v -> vm.update { setDateStyle(v) } }
-
-            Section("Artwork")
-            Text(
-                "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
-                    "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
-
-            Section("AniList")
-            val account = state.account
-            Row(
-                Modifier.fillMaxWidth().clickable(onClick = onOpenAniList).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when {
-                            account == null -> "Connect AniList"
-                            account.needsReauth -> "Log in to AniList again"
-                            else -> "Logged in as ${account.name}"
-                        },
-                    )
-                    Text(
-                        when {
-                            account == null -> "Log in, or import a public list by user name"
-                            account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
-                            state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
-                            else -> "Sync, download your list, import another"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (account?.needsReauth == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                SwitchRow(
+                    "Scroll Discover's rows sideways",
+                    s.discoverRowScroll,
+                    hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
+                    else "Each row shows what fits; \"See all\" opens the rest, and sideways swipes always change tabs",
+                ) { v -> vm.update { setDiscoverRowScroll(v) } }
+                ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
+                    vm.update { setTitleLanguage(l) }
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            }
 
-            Section("Stream sources")
-            Text(
-                "${state.addonCount} addon(s) installed",
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAddons).padding(16.dp),
-            )
-
-            Section("Streams")
-            ChoiceRow("Preferred maximum quality", Quality.entries.filter { it != Quality.UNKNOWN && it != Quality.P360 && it != Quality.P576 }, s.stream.maxQuality, { it.label }) { q ->
-                vm.update { setMaxQuality(q) }
-            }
-            SwitchRow("Prefer dual audio releases", s.stream.preferDualAudio) { v -> vm.update { setPreferDualAudio(v) } }
-            SwitchRow("Avoid HEVC (for older devices)", s.stream.avoidHevc) { v -> vm.update { setAvoidHevc(v) } }
-            TextSetting("Preferred release groups", s.stream.preferredGroups.joinToString(", "), hint = "Comma separated, best first") { v ->
-                vm.update { setPreferredGroups(v.split(',').map { it.trim() }.filter { it.isNotEmpty() }) }
-            }
-
-            Section("Playback")
-            SwitchRow(
-                "Start the best stream right away",
-                s.autoPickStream,
-                hint = "Tap an episode to play; hold it (or the sources button) to choose",
-            ) { v -> vm.update { setAutoPickStream(v) } }
-            SwitchRow("Suggest another source when a stream is slow", s.slowStreamPrompt) { v -> vm.update { setSlowStreamPrompt(v) } }
-            SwitchRow("Play next episode automatically", s.autoPlayNext) { v -> vm.update { setAutoPlayNext(v) } }
-            SwitchRow(
-                "Fill black bars",
-                s.ambientFill,
-                hint = "Shows a blurred copy of the picture where it doesn't fill the screen",
-            ) { v -> vm.update { setAmbientFill(v) } }
-            SliderRow(
-                "Count as watched after ${(s.completionThreshold * 100).roundToInt()}%",
-                s.completionThreshold, 0.5f..1f, steps = 9,
-            ) { v -> vm.update { setCompletionThreshold(v) } }
-            TextSetting("Preferred audio language", s.preferredAudioLanguage, hint = "ISO code, e.g. ja") { v -> vm.update { setPreferredAudioLanguage(v) } }
-            TextSetting("Preferred subtitle language", s.preferredSubtitleLanguage, hint = "ISO code, e.g. en") { v -> vm.update { setPreferredSubtitleLanguage(v) } }
-            ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
-                vm.update { setSubtitleRenderMode(m) }
-            }
-
-            Section("Leaving the player")
-            ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
-                vm.update { setBackgroundPlay(v) }
-            }
-            Text(
-                when (s.backgroundPlay) {
-                    BackgroundPlay.PIP -> "Home or another app: the video goes on in a small window. Screen off: pauses."
-                    BackgroundPlay.AUDIO -> "Home, another app or the screen off: the sound goes on, with controls in the notification."
-                    BackgroundPlay.PAUSE -> "Pauses; the player is where you left it when you come back."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SwitchRow("Back goes to picture-in-picture", s.pipOnBack, hint = "While playing; otherwise Back closes the player") { v ->
-                vm.update { setPipOnBack(v) }
-            }
-            SwitchRow("Seek buttons in picture-in-picture", s.pipSeekButtons, hint = "Otherwise only play and pause") { v ->
-                vm.update { setPipSeekButtons(v) }
-            }
-            ChoiceRow("Seek buttons jump", SEEK_STEP_PRESETS_S, s.seekStepSeconds, { "$it seconds" }) { v -> vm.update { setSeekStepSeconds(v) } }
-
-            Section("Player notification")
-            val n = s.notification
-            SwitchRow(
-                "Media notification",
-                n.enabled,
-                hint = if (s.backgroundPlay == BackgroundPlay.AUDIO) "Shown anyway while the sound plays in the background: Android needs it"
-                else "Controls in the notification and on the lock screen while the player is open",
-            ) { v -> vm.update { setPlayerNotification(n.copy(enabled = v)) } }
-            SwitchRow("Seek buttons", n.seekButtons) { v -> vm.update { setPlayerNotification(n.copy(seekButtons = v)) } }
-            SwitchRow("Next episode button", n.nextButton) { v -> vm.update { setPlayerNotification(n.copy(nextButton = v)) } }
-            SwitchRow("Close button", n.stopButton, hint = "Closes the player") { v -> vm.update { setPlayerNotification(n.copy(stopButton = v)) } }
-            SwitchRow("Show artwork", n.artwork, hint = "The show's banner, also on the lock screen") { v -> vm.update { setPlayerNotification(n.copy(artwork = v)) } }
-
-            Section("Torrents")
-            SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
-            Row(
-                Modifier.fillMaxWidth().clickable(onClick = onOpenNetworks).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Networks & speed")
-                    Text(
-                        "Measured speed per network, how streams will play on it, and its own limits",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Discover feed")
+                        Text(
+                            "Rows, order and genre rows: the tune button on Discover",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            }
-            SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
-                vm.update { setMaxConnections(v.roundToInt()) }
-            }
-            SwitchRow(
-                "Announce to public trackers too",
-                s.torrent.publicTrackers,
-                hint = "Finds more peers in the first seconds; turn off for private-tracker setups",
-            ) { v -> vm.update { setPublicTrackers(v) } }
-            SwitchRow(
-                "Preload the next episode",
-                s.torrent.preload,
-                hint = "Fetches the first few MB of the episode you'll likely play next (on a show page, and near the end of " +
-                    "an episode), so it starts at once. Only on unmetered networks.",
-            ) { v -> vm.update { setPreload(v) } }
-            SwitchRow(
-                "Fast disk engine",
-                s.torrent.threadedDiskIo,
-                hint = if (s.fastDiskFallbackAt > 0) {
-                    "Turned off after Nagare crashed in it (${LocalFormats.current.day(java.time.Instant.ofEpochMilli(s.fastDiskFallbackAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}); the plain engine is " +
-                        "used instead. Turn it on to try again. Applies after restarting Nagare."
-                } else {
-                    "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. Should Nagare " +
-                        "crash in it, the plain engine takes over. Applies after restarting Nagare."
-                },
-            ) { v -> vm.update { setThreadedDiskIo(v) } }
-            SliderRow(
-                "Upload limit: " + (if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s") +
-                    " (a network's own limit comes first)",
-                s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
-            ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
-            SwitchRow("Keep downloaded episodes", s.torrent.keepFiles, hint = "Watched episodes stay until the cache limit is reached") { v ->
-                vm.update { setKeepFiles(v) }
-            }
 
-            Section("Storage")
-            val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
-            PresetRow(
-                "Episode cache limit",
-                TORRENT_CACHE_PRESETS_MB,
-                torrentLimitMb,
-                format = { if (it == 0) "No limit" else formatBytes(it.toLong() shl 20) },
-                customUnit = "GB",
-                toCustom = { if (it == 0) "" else "%.1f".format(it / 1024.0) },
-                fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
-                hint = if (s.torrent.keepFiles) "Oldest episodes are deleted past this" else "Applies when \"Keep downloaded episodes\" is on",
-            ) { v -> vm.update { setCacheLimitMb(v) } }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Episodes on disk: ${formatBytes(cacheSize)}", modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
-            }
-            PresetRow(
-                "Artwork cache limit",
-                IMAGE_CACHE_PRESETS_MB,
-                s.imageCacheMb,
-                format = { formatBytes(it.toLong() shl 20) },
-                customUnit = "MB",
-                toCustom = { it.toString() },
-                fromCustom = { it.trim().toIntOrNull() },
-                hint = "Applies after restarting the app",
-            ) { v -> vm.update { setImageCacheMb(v) } }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Artwork on disk: ${formatBytes(imageCacheSize)}", modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { vm.clearImageCache() }) { Text("Clear") }
-            }
+            } }
+            item(key = "Region") { Column {
+                Section("Region")
+                val context = LocalContext.current
+                // The phone's own setting, not the one chosen here: that's what "like the phone" would give.
+                val phoneFormat = remember(context) { AppFormats(use24h = android.text.format.DateFormat.is24HourFormat(context)) }
+                val sample = java.time.LocalDateTime.of(2026, 11, 25, 18, 30)
+                ChoiceRow("Clock", ClockFormat.entries, s.clockFormat, { c ->
+                    when (c) {
+                        ClockFormat.SYSTEM -> "Like the phone (now ${phoneFormat.time(sample.toLocalTime())})"
+                        ClockFormat.H12 -> "12-hour (6:30 PM)"
+                        ClockFormat.H24 -> "24-hour (18:30)"
+                    }
+                }) { v -> vm.update { setClockFormat(v) } }
+                ChoiceRow("Dates", DateStyle.entries, s.dateStyle, { d ->
+                    val example = AppFormats(use24h = true, dateStyle = d).date(sample.toLocalDate())
+                    when (d) {
+                        DateStyle.SYSTEM -> "Language default ($example)"
+                        else -> example
+                    }
+                }) { v -> vm.update { setDateStyle(v) } }
 
-            Section("Notifications")
-            val a = s.alerts
-            Text(
-                "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
-            ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
-                vm.update { setAlertRemindBefore(v) }
-            }
-            SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
-                vm.update { setAlertStreamable(v) }
-            }
-            SwitchRow(
-                "Download new episodes in the background",
-                a.autoDownload,
-                hint = "On Wi-Fi, once a stream meets the limits below, so they play at once and offline. " +
-                    "Also keeps played files; the torrent cache limit under Storage applies.",
-            ) { v -> vm.setAutoDownload(v) }
-            if (a.autoDownload) {
-                SwitchRow("Only while charging", a.downloadWhileChargingOnly) { v -> vm.update { setDownloadWhileChargingOnly(v) } }
-            }
-            if (a.checksStreams) {
-                ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
-                    if (q == Quality.UNKNOWN) "Any" else q.label
-                }) { q -> vm.update { setAlertMinQuality(q) } }
+            } }
+            item(key = "Artwork") { Column {
+                Section("Artwork")
+                Text(
+                    "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
+                        "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
+
+            } }
+            item(key = "AniList") { Column {
+                Section("AniList")
+                val account = state.account
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onOpenAniList).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                account == null -> "Connect AniList"
+                                account.needsReauth -> "Log in to AniList again"
+                                else -> "Logged in as ${account.name}"
+                            },
+                        )
+                        Text(
+                            when {
+                                account == null -> "Log in, or import a public list by user name"
+                                account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
+                                state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
+                                else -> "Sync, download your list, import another"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (account?.needsReauth == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
+
+            } }
+            item(key = "Stream sources") { Column {
+                Section("Stream sources")
+                Text(
+                    "${state.addonCount} addon(s) installed",
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAddons).padding(16.dp),
+                )
+
+            } }
+            item(key = "Streams") { Column {
+                Section("Streams")
+                ChoiceRow("Preferred maximum quality", Quality.entries.filter { it != Quality.UNKNOWN && it != Quality.P360 && it != Quality.P576 }, s.stream.maxQuality, { it.label }) { q ->
+                    vm.update { setMaxQuality(q) }
+                }
+                SwitchRow("Prefer dual audio releases", s.stream.preferDualAudio) { v -> vm.update { setPreferDualAudio(v) } }
+                SwitchRow("Avoid HEVC (for older devices)", s.stream.avoidHevc) { v -> vm.update { setAvoidHevc(v) } }
+                TextSetting("Preferred release groups", s.stream.preferredGroups.joinToString(", "), hint = "Comma separated, best first") { v ->
+                    vm.update { setPreferredGroups(v.split(',').map { it.trim() }.filter { it.isNotEmpty() }) }
+                }
+
+            } }
+            item(key = "Playback") { Column {
+                Section("Playback")
+                SwitchRow(
+                    "Start the best stream right away",
+                    s.autoPickStream,
+                    hint = "Tap an episode to play; hold it (or the sources button) to choose",
+                ) { v -> vm.update { setAutoPickStream(v) } }
+                SwitchRow("Suggest another source when a stream is slow", s.slowStreamPrompt) { v -> vm.update { setSlowStreamPrompt(v) } }
+                SwitchRow("Play next episode automatically", s.autoPlayNext) { v -> vm.update { setAutoPlayNext(v) } }
+                SwitchRow(
+                    "Fill black bars",
+                    s.ambientFill,
+                    hint = "Shows a blurred copy of the picture where it doesn't fill the screen",
+                ) { v -> vm.update { setAmbientFill(v) } }
+                SliderRow(
+                    "Count as watched after ${(s.completionThreshold * 100).roundToInt()}%",
+                    s.completionThreshold, 0.5f..1f, steps = 9,
+                ) { v -> vm.update { setCompletionThreshold(v) } }
+                TextSetting("Preferred audio language", s.preferredAudioLanguage, hint = "ISO code, e.g. ja") { v -> vm.update { setPreferredAudioLanguage(v) } }
+                TextSetting("Preferred subtitle language", s.preferredSubtitleLanguage, hint = "ISO code, e.g. en") { v -> vm.update { setPreferredSubtitleLanguage(v) } }
+                ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
+                    vm.update { setSubtitleRenderMode(m) }
+                }
+
+            } }
+            item(key = "Leaving the player") { Column {
+                Section("Leaving the player")
+                ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
+                    vm.update { setBackgroundPlay(v) }
+                }
+                Text(
+                    when (s.backgroundPlay) {
+                        BackgroundPlay.PIP -> "Home or another app: the video goes on in a small window. Screen off: pauses."
+                        BackgroundPlay.AUDIO -> "Home, another app or the screen off: the sound goes on, with controls in the notification."
+                        BackgroundPlay.PAUSE -> "Pauses; the player is where you left it when you come back."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SwitchRow("Back goes to picture-in-picture", s.pipOnBack, hint = "While playing; otherwise Back closes the player") { v ->
+                    vm.update { setPipOnBack(v) }
+                }
+                SwitchRow("Seek buttons in picture-in-picture", s.pipSeekButtons, hint = "Otherwise only play and pause") { v ->
+                    vm.update { setPipSeekButtons(v) }
+                }
+                ChoiceRow("Seek buttons jump", SEEK_STEP_PRESETS_S, s.seekStepSeconds, { "$it seconds" }) { v -> vm.update { setSeekStepSeconds(v) } }
+
+            } }
+            item(key = "Player notification") { Column {
+                Section("Player notification")
+                val n = s.notification
+                SwitchRow(
+                    "Media notification",
+                    n.enabled,
+                    hint = if (s.backgroundPlay == BackgroundPlay.AUDIO) "Shown anyway while the sound plays in the background: Android needs it"
+                    else "Controls in the notification and on the lock screen while the player is open",
+                ) { v -> vm.update { setPlayerNotification(n.copy(enabled = v)) } }
+                SwitchRow("Seek buttons", n.seekButtons) { v -> vm.update { setPlayerNotification(n.copy(seekButtons = v)) } }
+                SwitchRow("Next episode button", n.nextButton) { v -> vm.update { setPlayerNotification(n.copy(nextButton = v)) } }
+                SwitchRow("Close button", n.stopButton, hint = "Closes the player") { v -> vm.update { setPlayerNotification(n.copy(stopButton = v)) } }
+                SwitchRow("Show artwork", n.artwork, hint = "The show's banner, also on the lock screen") { v -> vm.update { setPlayerNotification(n.copy(artwork = v)) } }
+
+            } }
+            item(key = "Torrents") { Column {
+                Section("Torrents")
+                SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onOpenNetworks).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Networks & speed")
+                        Text(
+                            "Measured speed per network, how streams will play on it, and its own limits",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
+                SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
+                    vm.update { setMaxConnections(v.roundToInt()) }
+                }
+                SwitchRow(
+                    "Announce to public trackers too",
+                    s.torrent.publicTrackers,
+                    hint = "Finds more peers in the first seconds; turn off for private-tracker setups",
+                ) { v -> vm.update { setPublicTrackers(v) } }
+                SwitchRow(
+                    "Preload the next episode",
+                    s.torrent.preload,
+                    hint = "Fetches the first few MB of the episode you'll likely play next (on a show page, and near the end of " +
+                        "an episode), so it starts at once. Only on unmetered networks.",
+                ) { v -> vm.update { setPreload(v) } }
+                SwitchRow(
+                    "Fast disk engine",
+                    s.torrent.threadedDiskIo,
+                    hint = if (s.fastDiskFallbackAt > 0) {
+                        "Turned off after Nagare crashed in it (${LocalFormats.current.day(java.time.Instant.ofEpochMilli(s.fastDiskFallbackAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}); the plain engine is " +
+                            "used instead. Turn it on to try again. Applies after restarting Nagare."
+                    } else {
+                        "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. Should Nagare " +
+                            "crash in it, the plain engine takes over. Applies after restarting Nagare."
+                    },
+                ) { v -> vm.update { setThreadedDiskIo(v) } }
+                SliderRow(
+                    "Upload limit: " + (if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s") +
+                        " (a network's own limit comes first)",
+                    s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
+                ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
+                SwitchRow("Keep downloaded episodes", s.torrent.keepFiles, hint = "Watched episodes stay until the cache limit is reached") { v ->
+                    vm.update { setKeepFiles(v) }
+                }
+
+            } }
+            item(key = "Storage") { Column {
+                Section("Storage")
+                val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
                 PresetRow(
-                    "Fewest seeders",
-                    listOf(1, 5, 10, 25, 50, 100),
-                    a.minSeeders,
-                    format = { "$it" },
-                    customUnit = "seeders",
+                    "Episode cache limit",
+                    TORRENT_CACHE_PRESETS_MB,
+                    torrentLimitMb,
+                    format = { if (it == 0) "No limit" else formatBytes(it.toLong() shl 20) },
+                    customUnit = "GB",
+                    toCustom = { if (it == 0) "" else "%.1f".format(it / 1024.0) },
+                    fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
+                    hint = if (s.torrent.keepFiles) "Oldest episodes are deleted past this" else "Applies when \"Keep downloaded episodes\" is on",
+                ) { v -> vm.update { setCacheLimitMb(v) } }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Episodes on disk: ${formatBytes(cacheSize)}", modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
+                }
+                PresetRow(
+                    "Artwork cache limit",
+                    IMAGE_CACHE_PRESETS_MB,
+                    s.imageCacheMb,
+                    format = { formatBytes(it.toLong() shl 20) },
+                    customUnit = "MB",
                     toCustom = { it.toString() },
                     fromCustom = { it.trim().toIntOrNull() },
-                    hint = "Cached debrid and direct links always count",
-                ) { v -> vm.update { setAlertMinSeeders(v) } }
-                SwitchRow("Only my preferred release groups", a.preferredGroupsOnly, hint = "Set under Streams") { v ->
-                    vm.update { setAlertGroupsOnly(v) }
-                }
-            }
-            MultiChoiceRow("Shows to watch", alertStatuses, a.statuses, { it.label }) { v ->
-                vm.update { setAlertStatuses(v) }
-            }
-            ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
-                if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
-            }) { v -> vm.update { setAlertInterval(v) } }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
-                OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
-            }
-
-            Section("Data")
-            BackupRows(vm)
-            var confirm by remember { mutableStateOf(false) }
-            TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
-            if (confirm) {
-                AlertDialog(
-                    onDismissRequest = { confirm = false },
-                    title = { Text("Clear watch history?") },
-                    text = { Text("Removes resume positions and watched marks on this device. Your list and AniList stay as they are.") },
-                    confirmButton = { TextButton(onClick = { confirm = false; vm.clearHistory() }) { Text("Clear") } },
-                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-                )
-            }
-
-            Section("Debug")
-            SwitchRow(
-                "Debug mode",
-                s.debugMode,
-                hint = "Records what the player and torrent engine do, including the names of what you play, so a problem can be " +
-                    "shared and fixed. Uses more battery and storage: turn it off when done.",
-            ) { v -> vm.update { setDebugMode(v) } }
-            if (s.debugMode) {
-                val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
-                val shareScope = rememberCoroutineScope()
+                    hint = "Applies after restarting the app",
+                ) { v -> vm.update { setImageCacheMb(v) } }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Debug log: ${formatBytes(debugLogSize)}", modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { vm.clearDebugLog() }) { Text("Clear") }
+                    Text("Artwork on disk: ${formatBytes(imageCacheSize)}", modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { vm.clearImageCache() }) { Text("Clear") }
                 }
-                Button(
-                    onClick = { shareScope.launch { shareDebugFile(context, vm.exportDebugLog()) } },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                ) { Text("Share debug log") }
-            }
 
-            Section("About")
-            Text(
-                "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
-                    "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
-                    "make sure you're allowed to access what you stream where you live.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
+            } }
+            item(key = "Notifications") { Column {
+                Section("Notifications")
+                val a = s.alerts
+                Text(
+                    "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
+                ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
+                    vm.update { setAlertRemindBefore(v) }
+                }
+                SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
+                    vm.update { setAlertStreamable(v) }
+                }
+                SwitchRow(
+                    "Download new episodes in the background",
+                    a.autoDownload,
+                    hint = "On Wi-Fi, once a stream meets the limits below, so they play at once and offline. " +
+                        "Also keeps played files; the torrent cache limit under Storage applies.",
+                ) { v -> vm.setAutoDownload(v) }
+                if (a.autoDownload) {
+                    SwitchRow("Only while charging", a.downloadWhileChargingOnly) { v -> vm.update { setDownloadWhileChargingOnly(v) } }
+                }
+                if (a.checksStreams) {
+                    ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
+                        if (q == Quality.UNKNOWN) "Any" else q.label
+                    }) { q -> vm.update { setAlertMinQuality(q) } }
+                    PresetRow(
+                        "Fewest seeders",
+                        listOf(1, 5, 10, 25, 50, 100),
+                        a.minSeeders,
+                        format = { "$it" },
+                        customUnit = "seeders",
+                        toCustom = { it.toString() },
+                        fromCustom = { it.trim().toIntOrNull() },
+                        hint = "Cached debrid and direct links always count",
+                    ) { v -> vm.update { setAlertMinSeeders(v) } }
+                    SwitchRow("Only my preferred release groups", a.preferredGroupsOnly, hint = "Set under Streams") { v ->
+                        vm.update { setAlertGroupsOnly(v) }
+                    }
+                }
+                MultiChoiceRow("Shows to watch", alertStatuses, a.statuses, { it.label }) { v ->
+                    vm.update { setAlertStatuses(v) }
+                }
+                ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
+                    if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
+                }) { v -> vm.update { setAlertInterval(v) } }
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
+                    OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
+                }
+
+            } }
+            item(key = "Data") { Column {
+                Section("Data")
+                BackupRows(vm)
+                var confirm by remember { mutableStateOf(false) }
+                TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
+                if (confirm) {
+                    AlertDialog(
+                        onDismissRequest = { confirm = false },
+                        title = { Text("Clear watch history?") },
+                        text = { Text("Removes resume positions and watched marks on this device. Your list and AniList stay as they are.") },
+                        confirmButton = { TextButton(onClick = { confirm = false; vm.clearHistory() }) { Text("Clear") } },
+                        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                    )
+                }
+
+            } }
+            item(key = "Debug") { Column {
+                Section("Debug")
+                SwitchRow(
+                    "Debug mode",
+                    s.debugMode,
+                    hint = "Records what the player and torrent engine do, including the names of what you play, so a problem can be " +
+                        "shared and fixed. Uses more battery and storage: turn it off when done.",
+                ) { v -> vm.update { setDebugMode(v) } }
+                if (s.debugMode) {
+                    val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
+                    val shareScope = rememberCoroutineScope()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Debug log: ${formatBytes(debugLogSize)}", modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = { vm.clearDebugLog() }) { Text("Clear") }
+                    }
+                    Button(
+                        onClick = { shareScope.launch { shareDebugFile(context, vm.exportDebugLog()) } },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) { Text("Share debug log") }
+                }
+
+            } }
+            item(key = "About") { Column {
+                Section("About")
+                Text(
+                    "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
+                        "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
+                        "make sure you're allowed to access what you stream where you live.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } }
         }
     }
 }
 
-/** Where each section's title is on the page, for the top bar's "Go to section". */
-private val LocalSectionPositions = staticCompositionLocalOf<MutableMap<String, Int>?> { null }
+/** The page's sections, in order: one list item each (the "Go to section" menu). */
+private val SECTIONS = listOf("Appearance", "Region", "Artwork", "AniList", "Stream sources", "Streams", "Playback", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
 
 /** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -590,12 +618,7 @@ private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {
 
 @Composable
 internal fun Section(title: String) {
-    val positions = LocalSectionPositions.current
-    HorizontalDivider(
-        Modifier.padding(top = 8.dp).then(
-            if (positions != null) Modifier.onGloballyPositioned { positions[title] = it.positionInParent().y.toInt() } else Modifier,
-        ),
-    )
+    HorizontalDivider(Modifier.padding(top = 8.dp))
     Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
 }
 

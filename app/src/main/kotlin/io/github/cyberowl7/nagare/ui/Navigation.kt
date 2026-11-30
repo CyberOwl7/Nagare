@@ -55,9 +55,9 @@ private fun NavHostController.go(route: Any, builder: NavOptionsBuilder.() -> Un
     if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) navigate(route, builder)
 }
 
-private fun NavHostController.back() {
-    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) popBackStack()
-}
+/** True if it went back (false while a transition is still running). */
+private fun NavHostController.back(): Boolean =
+    currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED && popBackStack()
 
 /**
  * The app's screens. The start screen holds the tabs ([HomeScreen]); everything else comes in as a card over it
@@ -91,6 +91,9 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         exitTransition = motion.exit,
         popEnterTransition = motion.popEnter,
         popExitTransition = motion.popExit,
+        // The back gesture has its own pair (by default a shrink and fade into the centre): the same slides.
+        predictivePopEnterTransition = motion.predictivePopEnter,
+        predictivePopExitTransition = motion.predictivePopExit,
     ) {
         composable<HomeRoute> { CardFrame { HomeScreen(settings, continueShow, home) } }
         composable<BrowseRoute> { CardFrame { BrowseScreen(onOpen = openDetails, onBack = { nav.back() }) } }
@@ -98,6 +101,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         composable<SettingsRoute> {
             CardFrame {
                 SettingsScreen(
+                    initial = settings,
                     onBack = { nav.back() },
                     onOpenAddons = { nav.go(AddonsRoute()) },
                     onOpenSchedule = { nav.go(ScheduleRoute) },

@@ -53,17 +53,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +70,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -105,6 +103,7 @@ import io.github.cyberowl7.nagare.ui.components.PosterRail
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -140,8 +139,10 @@ fun DetailsScreen(
     val anime = state.anime
     val staged by vm.staged.collectAsStateWithLifecycle()
     var actionsOpen by remember { mutableStateOf(false) }
-    // A selection of marks to save: Back first drops it.
-    androidx.activity.compose.BackHandler(enabled = staged.isNotEmpty()) { vm.discardStaged() }
+    // A selection of marks to save: Back first drops it (its card slides down with the gesture; swiping it down too).
+    val marksDrag = io.github.cyberowl7.nagare.ui.components.rememberDismissDrag { vm.discardStaged(); true }
+    LaunchedEffect(staged.isNotEmpty()) { if (staged.isNotEmpty()) marksDrag.reset() }
+    io.github.cyberowl7.nagare.ui.components.DismissBack(marksDrag, enabled = staged.isNotEmpty())
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
             anime == null && state.loadError != null -> MessageBox(state.loadError!!)
@@ -155,25 +156,28 @@ fun DetailsScreen(
             enter = androidx.compose.animation.slideInVertically { it },
             exit = androidx.compose.animation.slideOutVertically { it },
         ) {
-            SaveMarksCard(staged, onSave = vm::saveStaged, onCancel = vm::discardStaged)
+            Box(
+                Modifier.graphicsLayer { translationY = marksDrag.offset }.dismissDrag(marksDrag),
+            ) {
+                SaveMarksCard(staged, onSave = vm::saveStaged, onCancel = vm::discardStaged)
+            }
         }
     }
-    if (actionsOpen && anime != null) {
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { actionsOpen = false }) {
-            io.github.cyberowl7.nagare.ui.select.ShowActionCard(
-                listOf(anime),
-                onDone = { actionsOpen = false },
-                title = anime.title.preferred(state.titleLanguage),
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
-            )
-        }
+    io.github.cyberowl7.nagare.ui.components.SlideSheet(actionsOpen && anime != null, onDismiss = { actionsOpen = false }) {
+        val shown = io.github.cyberowl7.nagare.ui.components.rememberLast(anime) ?: return@SlideSheet
+        io.github.cyberowl7.nagare.ui.select.ShowActionCard(
+            listOf(shown),
+            onDone = { actionsOpen = false },
+            title = shown.title.preferred(state.titleLanguage),
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
+        )
     }
-    state.sheet?.let { sheet ->
+    run {
         val network by vm.networkOutlook.collectAsStateWithLifecycle()
-        StreamsSheet(sheet, network, state.anime?.durationMinutes?.times(60), onDismiss = vm::closeStreams, onPlay = { vm.play(it, external = false) }, onExternal = { vm.play(it, external = true) }, onAddSources = {
+        StreamsSheet(state.sheet, network, state.anime?.durationMinutes?.times(60), onDismiss = vm::closeStreams, onPlay = { vm.play(it, external = false) }, onExternal = { vm.play(it, external = true) }, onAddSources = {
             vm.closeStreams()
             onAddSources()
-        }, onRetry = { vm.openStreams(sheet.episode) })
+        }, onRetry = { state.sheet?.let { vm.openStreams(it.episode) } })
     }
 }
 
@@ -596,7 +600,8 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StreamsSheet(
-    sheet: StreamSheet,
+    /** Null when closed (it then slides away showing the last list). */
+    current: StreamSheet?,
     network: NetworkOutlook,
     /** The episode's length, which turns a file's size into the bitrate it needs. */
     durationSec: Int?,
@@ -606,7 +611,8 @@ private fun StreamsSheet(
     onAddSources: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberBottomSheetState(SheetValue.Hidden)) {
+    io.github.cyberowl7.nagare.ui.components.SlideSheet(current != null, onDismiss = onDismiss) {
+        val sheet = io.github.cyberowl7.nagare.ui.components.rememberLast(current) ?: return@SlideSheet
         Column(Modifier.fillMaxWidth().height(560.dp)) {
             Text("Episode ${sheet.episode}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
             when {

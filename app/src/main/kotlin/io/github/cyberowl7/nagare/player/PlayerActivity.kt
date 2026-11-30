@@ -827,7 +827,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             // Behind the video: a blurred copy of the picture in the black bars (fit mode only; not in PiP).
             if (settings.ambientFill && settings.videoFit == VideoFit.FIT && !c.inPip) {
-                AmbientBackdrop({ playerView.videoSurfaceView as? SurfaceView }, playing = c.isPlaying)
+                AmbientBackdrop({ playerView.videoSurfaceView as? SurfaceView }, playing = c.isPlaying, frameRate = { player?.videoFormat?.frameRate ?: -1f })
             }
             AndroidView(factory = { playerView }, modifier = Modifier.fillMaxSize())
             // Until the first picture: the show's art and logo instead of black (also between episodes).

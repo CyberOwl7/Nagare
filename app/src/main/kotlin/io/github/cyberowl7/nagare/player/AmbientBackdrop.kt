@@ -1,77 +1,169 @@
 package io.github.cyberowl7.nagare.player
 
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 /**
- * Fills the player's black bars with a blurred copy of the picture. About once a second while [playing], the frame
- * is copied from [surface] into a tiny bitmap (PixelCopy scales it on the GPU) and drawn stretched over the screen,
- * blurred and dimmed. The video's own surface covers it where the picture is, so it only shows in the bars. Nothing
- * runs while paused, and the cost is one 96 × 54 copy a second.
+ * Fills the player's black bars with a blurred copy of the picture, kept in step with the video: once per video frame
+ * while [playing] (at most [MAX_FPS]), the frame shown is copied from [surface] into a small bitmap (PixelCopy scales
+ * it on the GPU), blurred and lightly smoothed over time on the CPU ([AmbientBlur]), and drawn stretched over the
+ * screen and dimmed. No cross-fades (they dimmed the picture between updates, so it pulsed) and no full-screen GPU blur.
+ * The video's surface covers it where the picture is, so it only shows in the bars. Paused, it copies once and stops.
  */
 @Composable
-fun AmbientBackdrop(surface: () -> SurfaceView?, playing: Boolean, modifier: Modifier = Modifier) {
-    var frame by remember { mutableStateOf<Bitmap?>(null) }
+fun AmbientBackdrop(surface: () -> SurfaceView?, playing: Boolean, frameRate: () -> Float, modifier: Modifier = Modifier) {
+    val frames = remember { AmbientFrames() }
+    DisposableEffect(Unit) { onDispose { frames.release() } }
     LaunchedEffect(playing) {
-        while (playing) {
+        while (true) {
             val view = surface()
-            if (view != null && view.holder.surface?.isValid == true && view.width > 0) {
-                copyFrame(view)?.let { frame = it }
-            }
-            delay(FRAME_INTERVAL_MS)
+            if (view != null && view.holder.surface?.isValid == true && view.width > 0) frames.capture(view)
+            if (!playing) break
+            delay(frameIntervalMs(frameRate()))
         }
     }
-    Box(modifier.fillMaxSize()) {
-        Crossfade(frame, animationSpec = tween(600), label = "ambient") { bitmap ->
-            if (bitmap != null) {
-                Image(
-                    bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    // Android 12+ blurs on the GPU; before, the tiny bitmap stretched is soft enough.
-                    modifier = Modifier.fillMaxSize().then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(48.dp) else Modifier),
-                )
-            }
+    Canvas(modifier.fillMaxSize()) {
+        val bitmap = frames.front // a state: each new frame redraws (only this layer)
+        if (bitmap != null) {
+            drawImage(
+                bitmap.asImageBitmap(),
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                filterQuality = FilterQuality.Low, // bilinear: smooth over an already blurred picture
+            )
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        drawRect(Color.Black.copy(alpha = DIM))
     }
 }
 
-private suspend fun copyFrame(view: SurfaceView): Bitmap? {
-    val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
-    val result = suspendCancellableCoroutine { cont ->
-        runCatching {
-            PixelCopy.request(view, bitmap, { cont.resume(it) }, Handler(Looper.getMainLooper()))
-        }.onFailure { cont.resume(PixelCopy.ERROR_UNKNOWN) }
-    }
-    return bitmap.takeIf { result == PixelCopy.SUCCESS }
+/** Time between copies: one per video frame, between [MIN_FPS] and [MAX_FPS] (30 when the rate isn't known). */
+internal fun frameIntervalMs(fps: Float): Long {
+    val rate = if (fps.isNaN() || fps <= 0f) DEFAULT_FPS else fps.coerceIn(MIN_FPS, MAX_FPS)
+    return (1000f / rate).roundToInt().toLong()
 }
 
-private const val WIDTH = 96
-private const val HEIGHT = 54
-private const val FRAME_INTERVAL_MS = 1_000L
+/** Two bitmaps: one drawn ([front]) while the next frame is copied into the other, so a copy never shows half done. */
+private class AmbientFrames {
+    private val buffers = Array(2) { Bitmap.createBitmap(AmbientBlur.WIDTH, AmbientBlur.HEIGHT, Bitmap.Config.ARGB_8888) }
+    private val blur = AmbientBlur(AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
+    private val pixels = IntArray(AmbientBlur.WIDTH * AmbientBlur.HEIGHT)
+    private val previous = IntArray(pixels.size)
+    private var hasPrevious = false
+    private var back = 0
+    var front: Bitmap? by mutableStateOf(null, neverEqualPolicy())
+        private set
+
+    suspend fun capture(view: SurfaceView): Boolean {
+        val target = buffers[back]
+        val result = suspendCancellableCoroutine { cont ->
+            runCatching {
+                PixelCopy.request(view, target, { cont.resume(it) }, Handler(Looper.getMainLooper()))
+            }.onFailure { cont.resume(PixelCopy.ERROR_UNKNOWN) }
+        }
+        if (result != PixelCopy.SUCCESS) return false
+        target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
+        blur.blur(pixels, AmbientBlur.RADIUS)
+        if (hasPrevious) AmbientBlur.smooth(pixels, previous)
+        pixels.copyInto(previous)
+        hasPrevious = true
+        target.setPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
+        front = target
+        back = 1 - back
+        return true
+    }
+
+    fun release() {
+        front = null
+        buffers.forEach { it.recycle() }
+    }
+}
+
+/**
+ * The CPU side of the fill, on a small [w] × [h] ARGB picture (plain arrays, so it's testable off the device; the
+ * scratch arrays are reused, so a frame allocates nothing).
+ */
+internal class AmbientBlur(private val w: Int, private val h: Int) {
+    private val r = IntArray(w * h)
+    private val g = IntArray(w * h)
+    private val b = IntArray(w * h)
+    private val channels = arrayOf(r, g, b)
+    private val tmp = IntArray(maxOf(w, h))
+
+    /** Three box-blur passes each way (close to a Gaussian), edges clamped; opaque result. */
+    fun blur(argb: IntArray, radius: Int) {
+        for (i in argb.indices) {
+            val c = argb[i]
+            r[i] = c shr 16 and 0xFF
+            g[i] = c shr 8 and 0xFF
+            b[i] = c and 0xFF
+        }
+        repeat(3) {
+            for (ch in channels) {
+                for (y in 0 until h) boxLine(ch, y * w, 1, w, radius, tmp)
+                for (x in 0 until w) boxLine(ch, x, w, h, radius, tmp)
+            }
+        }
+        for (i in argb.indices) argb[i] = (0xFF shl 24) or (r[i] shl 16) or (g[i] shl 8) or b[i]
+    }
+
+    /** A running-sum box blur along one line of [n] values starting at [start], [step] apart. */
+    private fun boxLine(ch: IntArray, start: Int, step: Int, n: Int, radius: Int, tmp: IntArray) {
+        for (i in 0 until n) tmp[i] = ch[start + i * step]
+        val width = 2 * radius + 1
+        var sum = 0
+        for (k in -radius..radius) sum += tmp[k.coerceIn(0, n - 1)]
+        for (i in 0 until n) {
+            ch[start + i * step] = sum / width
+            sum += tmp[(i + radius + 1).coerceAtMost(n - 1)] - tmp[(i - radius).coerceAtLeast(0)]
+        }
+    }
+
+    companion object {
+        const val WIDTH = 96
+        const val HEIGHT = 54
+        const val RADIUS = 4
+        /** Share of the new frame when smoothing: enough of the old one to calm the shimmer of a tiny copy, little lag. */
+        const val NEW_WEIGHT = 0.7f
+
+        /** Moves [current] only part way from [previous] (per channel). */
+        fun smooth(current: IntArray, previous: IntArray) {
+            val k = (NEW_WEIGHT * 256).toInt()
+            for (i in current.indices) {
+                val c = current[i]
+                val p = previous[i]
+                val r = (p shr 16 and 0xFF) + (((c shr 16 and 0xFF) - (p shr 16 and 0xFF)) * k shr 8)
+                val g = (p shr 8 and 0xFF) + (((c shr 8 and 0xFF) - (p shr 8 and 0xFF)) * k shr 8)
+                val b = (p and 0xFF) + (((c and 0xFF) - (p and 0xFF)) * k shr 8)
+                current[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+}
+
+private const val DIM = 0.45f
+private const val DEFAULT_FPS = 30f
+private const val MIN_FPS = 10f
+private const val MAX_FPS = 60f
