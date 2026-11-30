@@ -8,6 +8,7 @@ Slide-only sheets and panels that always leave the way they came; ambient fill i
   back gesture and vanished at once when closed from code. `DismissDrag` + `DismissBack` (swipe / back gesture
   follows the finger, then the caller's exit slide continues from there) also used by the player panels and the
   floating cards (multi-select actions, unsaved marks). Sheets stay composed while sliding away (`rememberLast`).
+- Owner: every page comes up from the bottom (`Page` in Navigation.kt: CardFrame + PullToDismiss); nothing sideways.
 - The back-gesture zoom on pages: Navigation 2.10's NavHost has separate `predictivePopEnter/ExitTransition`
   whose defaults are scaleOut + fade; now set to NavMotion's pop slides. Any new NavHost must set them too.
 - Settings jank: it composed the whole page in the slide's first frame and recomposed everything when its Room-backed
@@ -28,4 +29,4 @@ Slide-only sheets and panels that always leave the way they came; ambient fill i
   tick on posters scales. Not changed: say if they should slide (or appear without animation) too.
 - Leaving the player by back gesture on Android 14 still gets the system's cross-activity animation
   (overrideActivityTransition only applies to predictive back from Android 15).
-- Two notifications while a torrent plays (streaming + media); could merge. Hidden shows still in "See all" grids.
+- Two notifications while a torrent plays; could merge. Hidden shows still in "See all" grids.

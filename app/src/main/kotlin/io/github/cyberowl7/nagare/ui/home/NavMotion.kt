@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 /**
  * How screens come and go (after Ultraviolet's NavMotion): card slides, and nothing fades, so a screen is always
  * whole, moving or still (a fading screen going back showed half-drawn).
- * - Ordinary screens slide in as a card from the right over the one they cover, which drifts a quarter of the way
+ * - (Unused while every page is a card from the bottom) Ordinary screens slide in as a card from the right over the one they cover, which drifts a quarter of the way
  *   left under the card's shadow; back reverses it exactly.
  * - A show page ([fromBottom]) comes up from the bottom as a card over the screen it was opened from, which stays put;
  *   back (or pulling the page down, [pullToDismiss]) slides it down again.
