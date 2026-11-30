@@ -55,9 +55,9 @@ private fun NavHostController.go(route: Any, builder: NavOptionsBuilder.() -> Un
     if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) navigate(route, builder)
 }
 
-private fun NavHostController.back() {
-    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) popBackStack()
-}
+/** True if it went back (false while a transition is still running). */
+private fun NavHostController.back(): Boolean =
+    currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED && popBackStack()
 
 /**
  * The app's screens. The start screen holds the tabs ([HomeScreen]); everything else comes in as a card over it

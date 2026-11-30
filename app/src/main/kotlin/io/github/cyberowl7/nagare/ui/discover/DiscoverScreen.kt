@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
+import io.github.cyberowl7.nagare.ui.components.SlideSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -269,7 +269,7 @@ fun DiscoverScreen(
     vm: DiscoverViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed, onEditDone, state.rowScroll, vm::setRowScroll)
+    FeedEditor(editing, state.feed, state.rows.genres, vm::editFeed, vm::resetFeed, onEditDone, state.rowScroll, vm::setRowScroll)
     val scroll = state.rowScroll
     Column(Modifier.fillMaxSize()) {
         val showSearch = searchOpen || vm.query.isNotBlank()
@@ -371,6 +371,7 @@ private val FeedSection.browseKind: BrowseKind
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FeedEditor(
+    visible: Boolean,
     feed: FeedLayout,
     genres: List<String>,
     onChange: ((FeedLayout) -> FeedLayout) -> Unit,
@@ -379,7 +380,7 @@ private fun FeedEditor(
     rowScroll: Boolean,
     onRowScroll: (Boolean) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    SlideSheet(visible, onDismiss = onDismiss) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

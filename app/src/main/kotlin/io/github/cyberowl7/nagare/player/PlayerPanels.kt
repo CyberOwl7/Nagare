@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,11 +54,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +74,11 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.ui.components.DismissBack
+import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
+import io.github.cyberowl7.nagare.ui.home.Motion
 import kotlin.math.roundToInt
 
 /**
@@ -86,9 +93,14 @@ fun SidePanel(
     onBack: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    BackHandler(enabled = visible) { onBack?.invoke() ?: onDismiss() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val side = maxWidth > maxHeight && maxWidth >= 480.dp
+        // Swiped towards its edge, or a back gesture, moves the panel with the finger; it then leaves the way it came.
+        val drag = rememberDismissDrag(if (side) Orientation.Horizontal else Orientation.Vertical) { onDismiss(); true }
+        LaunchedEffect(visible) { if (visible) drag.reset() }
+        // On a sub-page Back goes up a level instead.
+        BackHandler(enabled = visible && onBack != null) { onBack?.invoke() }
+        DismissBack(drag, enabled = visible && onBack == null)
         AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))
@@ -99,14 +111,18 @@ fun SidePanel(
         AnimatedVisibility(
             visible,
             modifier = Modifier.align(if (side) Alignment.CenterEnd else Alignment.BottomCenter),
-            enter = if (side) slideInHorizontally { it } + fadeIn() else slideInVertically { it } + fadeIn(),
-            exit = if (side) slideOutHorizontally { it } + fadeOut() else slideOutVertically { it } + fadeOut(),
+            // Slides only, no fading: the panel is whole until it's gone.
+            enter = if (side) slideInHorizontally(Motion.slide()) { it } else slideInVertically(Motion.slide()) { it },
+            exit = if (side) slideOutHorizontally(Motion.slide()) { it } else slideOutVertically(Motion.slide()) { it },
         ) {
             Surface(
                 color = Color(0xF21B1B1F),
                 contentColor = Color.White,
                 shape = if (side) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                modifier = Modifier.width(panelWidth)
+                modifier = Modifier
+                    .graphicsLayer { if (side) translationX = drag.offset else translationY = drag.offset }
+                    .dismissDrag(drag)
+                    .width(panelWidth)
                     .then(if (side) Modifier.fillMaxHeight() else Modifier.heightIn(max = maxHeight * 0.8f))
                     // Swallow taps so they don't reach the scrim.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},

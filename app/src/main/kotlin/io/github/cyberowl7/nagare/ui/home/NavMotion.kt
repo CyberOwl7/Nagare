@@ -102,10 +102,10 @@ fun AnimatedVisibilityScope.CardFrame(fromBottom: Boolean = false, content: @Com
 /**
  * Pulling [content] down from the top of its list moves the whole page down with the finger; let go far enough (or
  * fast enough) and [onDismiss] runs (the page then slides the rest of the way off, from where the finger left it),
- * otherwise it springs back.
+ * otherwise it springs back (also when [onDismiss] returns false: nothing went back).
  */
 @Composable
-fun PullToDismiss(onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun PullToDismiss(onDismiss: () -> Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val offset = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val height = remember { floatArrayOf(0f) }
@@ -136,7 +136,11 @@ fun PullToDismiss(onDismiss: () -> Unit, modifier: Modifier = Modifier, content:
                 if (offset.value <= 0f) return Velocity.Zero
                 if (!dismissed[0] && (offset.value > height[0] * DISMISS_FRACTION || available.y > flingVelocity)) {
                     dismissed[0] = true
-                    onDismiss()
+                    // Not gone (a transition was still running): spring back instead of staying half pulled down.
+                    if (!onDismiss()) {
+                        dismissed[0] = false
+                        offset.animateTo(0f, Motion.move())
+                    }
                 } else if (!dismissed[0]) {
                     offset.animateTo(0f, Motion.move())
                 }

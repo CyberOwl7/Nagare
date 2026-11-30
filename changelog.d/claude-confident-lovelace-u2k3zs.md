@@ -82,3 +82,9 @@
   memory. It now takes a quarter of it, about a minute of 1080p video; the rest of a torrent waits on disk.
 - Torrent streams start sooner: the episode's first piece and its end, which the player reads first, come before
   the rest of its start, and the place a resumed episode continues from is found more reliably.
+- Cards that slide up (a show's ⋮ actions, the stream list, Customize Discover, the player's Settings and other
+  panels, the multi-select actions, unsaved episode marks) always slide back down: on Back, where a back gesture now
+  moves them with the finger instead of shrinking them, on a swipe down, and when closed by a button. A show page
+  pulled down during its opening slide no longer stays half pulled down.
+- The player's blurred fill in the black bars follows the video frame by frame instead of pulsing in brightness
+  once a second.
