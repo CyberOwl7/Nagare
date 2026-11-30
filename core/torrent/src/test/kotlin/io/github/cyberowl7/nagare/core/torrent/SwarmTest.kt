@@ -15,11 +15,13 @@ class SwarmTest {
     @Test
     fun `a resumed episode also fetches the pieces around its guessed resume point`() {
         val mib = 1 shl 20
-        // The owner's log: 919 MB in 2 MiB pieces, resumed 38.5 s into 24 minutes; the player read piece 12.
-        assertThat(Swarm.resumePieces(0, 919_154_799, 2 * mib, 38.49 / 1440)).containsExactly(10, 11, 12).inOrder()
+        // The owner's logs: 919 MB in 2 MiB pieces resumed 38.5 s into 24 minutes, the player read piece 12; 1.8 GB in
+        // 1 MiB pieces (fonts attached before the video) resumed at 10 s, it read piece 16.
+        assertThat(Swarm.resumePieces(0, 919_154_799, 2 * mib, 38.49 / 1440)).containsExactly(10, 11, 12, 13, 14).inOrder()
+        assertThat(Swarm.resumePieces(0, 1_799_844_604, mib, 10.0 / 1420)).contains(16)
         // A file starting at piece 10: the guess falls in it, and never outside it.
-        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.5)).containsExactly(59, 60).inOrder()
-        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.999)).containsExactly(108, 109).inOrder()
+        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.5)).containsExactlyElementsIn(58..65).inOrder()
+        assertThat(Swarm.resumePieces(10L * mib, 100L * mib, mib, 0.999)).containsExactly(107, 108, 109).inOrder()
         // From the start, or nothing known.
         for (fraction in listOf(null, 0.0, 1.0, Double.NaN)) assertThat(Swarm.resumePieces(0, 100L * mib, mib, fraction)).isEmpty()
     }
@@ -53,6 +55,10 @@ class SwarmTest {
         assertThat(Swarm.urgentPieces(16 shl 20)).isEqualTo(2) // never fewer than the next two pieces
         assertThat(Swarm.urgentPieces(16 shl 10)).isEqualTo(16) // tiny pieces: not hundreds of deadlines
         assertThat(Swarm.urgentPieces(0)).isEqualTo(2)
+        // About 2 s of the download rate: while a stream starts, the first pieces don't share the swarm with 8 MB.
+        assertThat(Swarm.urgentPieces(1 shl 20, downloadRateBytesPerSec = 0)).isEqualTo(2)
+        assertThat(Swarm.urgentPieces(1 shl 20, downloadRateBytesPerSec = 2L shl 20)).isEqualTo(4)
+        assertThat(Swarm.urgentPieces(1 shl 20, downloadRateBytesPerSec = 50L shl 20)).isEqualTo(8)
     }
 
     @Test

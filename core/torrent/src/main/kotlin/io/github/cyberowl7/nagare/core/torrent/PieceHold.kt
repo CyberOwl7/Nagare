@@ -30,19 +30,23 @@ internal class PieceHold(
 
     val isHolding: Boolean @Synchronized get() = held.isNotEmpty()
 
-    /** Adds [pieces] (those not in yet) to the hold, starting one if there's none. */
+    /**
+     * Adds [pieces] (those not in yet) to the hold, starting one if there's none. Held pieces keep a priority they
+     * have (a deadline's top priority) or get the normal one: sequential download fetches top priority pieces first,
+     * then the rest in file order.
+     */
     @Synchronized
     fun hold(pieces: Collection<Int>, reason: String) {
-        val add = pieces.filter { it in filePieces && it !in held && !have(it) }
+        val add = pieces.filter { it in filePieces && it !in held && !have(it) }.toSet()
         if (add.isEmpty() || !handle.isValid) return
+        val priorities = handle.piecePriorities()
         if (held.isEmpty()) {
-            val priorities = handle.piecePriorities()
-            for (p in filePieces) priorities[p] = Priority.IGNORE
-            for (p in add) priorities[p] = Priority.TOP_PRIORITY
+            for (p in add) if (priorities[p] == Priority.IGNORE) priorities[p] = Priority.DEFAULT
+            for (p in filePieces) if (p !in add) priorities[p] = Priority.IGNORE
             handle.prioritizePieces(priorities)
             since = System.nanoTime()
         } else {
-            for (p in add) handle.piecePriority(p, Priority.TOP_PRIORITY)
+            for (p in add) if (priorities[p] == Priority.IGNORE) handle.piecePriority(p, Priority.DEFAULT)
         }
         held += add
         DebugLog.log("torrent") { "hold: only pieces ${held.sorted()} ($reason)" }

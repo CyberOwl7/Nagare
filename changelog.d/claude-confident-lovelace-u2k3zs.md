@@ -43,3 +43,7 @@
   is put on that part alone, as Stremio's engine does, so it no longer hangs on a few slow peers or competes with
   the rest of the episode. A resumed episode fetches where it resumes along with the file's start.
 - The screen could turn off while an episode played.
+- Nagare ran out of memory a few minutes into a fast torrent stream: the player's buffer could fill all of Nagare's
+  memory. It now takes a quarter of it, about a minute of 1080p video; the rest of a torrent waits on disk.
+- Torrent streams start sooner: the episode's first piece and its end, which the player reads first, come before
+  the rest of its start, and the place a resumed episode continues from is found more reliably.

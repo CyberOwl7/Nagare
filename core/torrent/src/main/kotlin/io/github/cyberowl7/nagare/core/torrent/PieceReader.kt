@@ -68,8 +68,8 @@ class PieceReader(
     override val fileName: String = file.name,
     /** How far ahead of the read position to request pieces; asked again as the read position moves. */
     private val readAhead: () -> Long = { Swarm.MIN_READ_AHEAD_BYTES },
-    /** How many pieces from the read position on are requested with deadlines. */
-    private val urgentPieces: Int = Swarm.urgentPieces(pieceLength),
+    /** How many pieces from the read position on are requested with deadlines; asked again as the position moves. */
+    private val urgentPieces: () -> Int = { Swarm.urgentPieces(pieceLength) },
     /** The pieces a player reads before the first frame ([Swarm.startupPieces]); a jump never drops them. */
     startupPieces: List<Int> = emptyList(),
     private val readTimeoutMs: Long = 120_000,
@@ -231,7 +231,7 @@ class PieceReader(
     private fun missing(pieces: Iterable<Int>): List<Int> = pieces.filterNot(access::havePiece)
 
     /** The last piece of the window after [piece] that is requested with deadlines. */
-    private fun urgentEnd(piece: Int) = minOf(lastPieceOfFile, piece + maxOf(1, urgentPieces) - 1)
+    private fun urgentEnd(piece: Int) = minOf(lastPieceOfFile, piece + maxOf(1, urgentPieces()) - 1)
 
     private fun firstMissingPiece(): Int {
         var p = maxOf(completeUpTo, firstPiece)

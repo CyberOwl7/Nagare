@@ -261,9 +261,9 @@ class TorrentEngineIntegrationTest {
         seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
         val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
         val e = engine(metadata = metadata)
-        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, resumeAt = 0.75)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, resumeAt = 0.9)
         val r = stream.reader
-        assertThat(stream.handle.piecePriority(r.pieceAt((stream.file.size * 0.75).toLong()))).isEqualTo(Priority.TOP_PRIORITY)
+        assertThat(stream.handle.piecePriority(r.pieceAt((stream.file.size * 0.9).toLong()))).isEqualTo(Priority.DEFAULT)
         assertThat(stream.handle.piecePriority(r.pieceAt(5_000_000))).isEqualTo(Priority.IGNORE) // past the start, before it
         e.close(stream)
     }
@@ -412,7 +412,11 @@ class TorrentEngineIntegrationTest {
         val info = stream.handle.torrentFile()!!
         val startup = Swarm.startupPieces(info.files().fileOffset(stream.file.index), stream.file.size, info.pieceLength())
         assertThat(startup).isNotEmpty()
-        assertThat(startup.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        // The first piece and the end (what the player reads first) top priority, the rest of the start after them.
+        val r = stream.reader
+        val firstReads = startup.filter { it == r.firstPiece || it >= r.lastPieceOfFile - 1 }
+        assertThat(firstReads.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        assertThat((startup - firstReads.toSet()).map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.DEFAULT)
         e.close(stream)
     }
 

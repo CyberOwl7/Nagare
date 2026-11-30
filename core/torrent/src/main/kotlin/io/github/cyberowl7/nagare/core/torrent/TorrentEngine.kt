@@ -526,6 +526,7 @@ class TorrentEngine(
             access = access,
             fileName = file.name,
             readAhead = { Swarm.readAheadBytes(currentRate) },
+            urgentPieces = { Swarm.urgentPieces(info.pieceLength(), currentRate) },
             startupPieces = startup,
         )
         // Keyed by the hash alerts carry, so every finished piece reaches the reader at once. Registered before the
@@ -538,7 +539,11 @@ class TorrentEngine(
         val hold = PieceHold(handle, reader.firstPiece..reader.lastPieceOfFile, access::havePiece)
         hold.hold(missingStartup, "start-up")
         access.hold = hold
-        missingStartup.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
+        // Deadlines (top priority) only on what the player reads first, the file's first piece and its end: the
+        // rest of the hold follows in file order. With all of them top priority, the first piece shared the swarm
+        // with a dozen others and took 5.6 s (owner's log).
+        val firstReads = setOf(reader.firstPiece, reader.lastPieceOfFile, reader.lastPieceOfFile - 1)
+        missingStartup.filter { it in firstReads }.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
         val url = server.register(reader)
         DebugLog.log("torrent") {
             "open $hash: file ${file.index} \"${file.name}\", ${file.size} bytes at offset ${storage.fileOffset(file.index)}; " +

@@ -218,11 +218,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val dataSources = DataSource.Factory { if (useCache) cached.createDataSource() else upstream.createDataSource() }
-        // Bigger buffers than the defaults (50 s): the torrent fills them as fast as the swarm allows, which rides
-        // out slow patches. Playback starts after 1.5 s of data instead of 2.5 s.
+        // Up to 150 s ahead (the default is 50 s), which rides out slow patches of an online stream; playback starts
+        // after 1.5 s of data instead of 2.5 s. The buffer lives in the Java heap, so its size is a share of the heap:
+        // a fast torrent filled a 256 MB buffer within a minute, the whole heap of a Pixel 10 Pro, and Nagare ran out
+        // of memory (owner's debug log). A torrent needs little of it: its pieces are on disk, read ahead.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 150_000, 1_500, 3_000)
-            .setTargetBufferBytes(256 shl 20)
+            .setTargetBufferBytes(playerBufferBytes(Runtime.getRuntime().maxMemory()))
             .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(30_000, true)
             .build()
@@ -952,3 +954,6 @@ private fun StreamStats.swarm(): String {
 
 private fun StreamStats.short(): String =
     "${swarm()} · ↓ ${formatRate(downloadRate)} ↑ ${formatRate(uploadRate)} · ${(fileProgress * 100).toInt()}%"
+
+/** The player's buffer for a Java heap of [maxHeapBytes]: a quarter of it, between 32 and 128 MB. */
+internal fun playerBufferBytes(maxHeapBytes: Long): Int = (maxHeapBytes / 4).coerceIn(32L shl 20, 128L shl 20).toInt()

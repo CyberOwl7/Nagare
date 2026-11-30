@@ -39,7 +39,7 @@ class PieceReaderTest {
         val f = tmp.newFile("ep.mkv").apply { writeBytes(bytes) }
         return PieceReader(
             f, fileOffset = 250, length = 1000, pieceLength = 100, numPieces = 20, access = access,
-            readAhead = readAhead, urgentPieces = 2, startupPieces = startupPieces, readTimeoutMs = timeoutMs,
+            readAhead = readAhead, urgentPieces = { 2 }, startupPieces = startupPieces, readTimeoutMs = timeoutMs,
         ) to bytes
     }
 
