@@ -7,10 +7,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.MenuItem
 import io.github.cyberowl7.nagare.core.data.BackgroundPlay
+import io.github.cyberowl7.nagare.core.data.HOLD_SPEEDS
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.player.GestureLabels
 import io.github.cyberowl7.nagare.core.data.SideDoubleTap
 import io.github.cyberowl7.nagare.core.data.SideSwipe
 import io.github.cyberowl7.nagare.core.data.UpDownSwipe
@@ -23,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -120,9 +122,9 @@ fun SettingsScreen(
                 // A long page: jump straight to a section.
                 Box {
                     IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") }
-                    DropdownMenu(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
+                    MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
                         SECTIONS.forEachIndexed { i, title ->
-                            DropdownMenuItem(text = { Text(title) }, onClick = {
+                            MenuItem(text = { Text(title) }, onClick = {
                                 jumpOpen = false
                                 jumpScope.launch { list.animateScrollToItem(i) }
                             })
@@ -293,13 +295,14 @@ fun SettingsScreen(
                     vm.update { setPlayerGestures(v) }
                 }
                 if (s.playerGestures) {
-                    ChoiceRow("Swipe sideways", SideSwipe.entries, g.sideSwipe, ::sideSwipeLabel) { set(g.copy(sideSwipe = it)) }
-                    ChoiceRow("Swipe up or down, left half", UpDownSwipe.entries, g.leftSwipe, ::upDownSwipeLabel) { set(g.copy(leftSwipe = it)) }
-                    ChoiceRow("Swipe up or down, right half", UpDownSwipe.entries, g.rightSwipe, ::upDownSwipeLabel) { set(g.copy(rightSwipe = it)) }
+                    ChoiceRow("Swipe sideways", SideSwipe.entries, g.sideSwipe, GestureLabels::side) { set(g.copy(sideSwipe = it)) }
+                    ChoiceRow("Swipe up or down, left half", UpDownSwipe.entries, g.leftSwipe, GestureLabels::upDown) { set(g.copy(leftSwipe = it)) }
+                    ChoiceRow("Swipe up or down, right half", UpDownSwipe.entries, g.rightSwipe, GestureLabels::upDown) { set(g.copy(rightSwipe = it)) }
                 }
-                ChoiceRow("Double tap left or right", SideDoubleTap.entries, g.sideDoubleTap, ::sideDoubleTapLabel) { set(g.copy(sideDoubleTap = it)) }
+                ChoiceRow("Double tap left or right", SideDoubleTap.entries, g.sideDoubleTap, GestureLabels::doubleTap) { set(g.copy(sideDoubleTap = it)) }
                 SwitchRow("Double tap the middle to play or pause", g.middleDoubleTapPlays) { v -> set(g.copy(middleDoubleTapPlays = v)) }
                 SwitchRow("Pinch to zoom", g.pinchZoom) { v -> set(g.copy(pinchZoom = v)) }
+                ChoiceRow("Touch and hold", HOLD_SPEEDS, g.holdSpeed, GestureLabels::hold) { set(g.copy(holdSpeed = it)) }
             } }
             item(key = "Leaving the player") { Column {
                 Section("Leaving the player")
@@ -486,7 +489,7 @@ fun SettingsScreen(
                 var confirm by remember { mutableStateOf(false) }
                 TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
                 if (confirm) {
-                    AlertDialog(
+                    SlideAlertDialog(
                         onDismissRequest = { confirm = false },
                         title = { Text("Clear watch history?") },
                         text = { Text("Removes resume positions and watched marks on this device. Your list and AniList stay as they are.") },
@@ -563,7 +566,7 @@ private fun BackupRows(vm: SettingsViewModel) {
         }
     }
     confirmRestore?.let { uri ->
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { confirmRestore = null },
             title = { Text("Restore this backup?") },
             text = { Text("It replaces the library, history, addons and settings here. What's here now is kept until the next restore, so this can be undone.") },
@@ -572,7 +575,7 @@ private fun BackupRows(vm: SettingsViewModel) {
         )
     }
     if (confirmUndo) {
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { confirmUndo = false },
             title = { Text("Undo the last restore?") },
             text = { Text("Brings back the data from before it. What's here now is kept in its place, so this can be undone too.") },
@@ -581,7 +584,7 @@ private fun BackupRows(vm: SettingsViewModel) {
         )
     }
     ready?.let { text ->
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = {},
             title = { Text("Ready to restore") },
             text = { Text(text) },
@@ -685,7 +688,7 @@ internal fun PresetRow(
     if (custom) {
         var text by remember { mutableStateOf(toCustom(value)) }
         val parsed = fromCustom(text)
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { custom = false },
             title = { Text(label) },
             text = {
@@ -733,25 +736,6 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
     }
 }
 
-private fun sideSwipeLabel(v: SideSwipe) = when (v) {
-    SideSwipe.OFF -> "Off"
-    SideSwipe.SEEK -> "Seek"
-    SideSwipe.EPISODES -> "Change episode (right: next, left: previous)"
-}
-
-private fun upDownSwipeLabel(v: UpDownSwipe) = when (v) {
-    UpDownSwipe.OFF -> "Off"
-    UpDownSwipe.BRIGHTNESS -> "Brightness"
-    UpDownSwipe.VOLUME -> "Volume"
-    UpDownSwipe.CLOSE -> "Swipe down to close the player"
-}
-
-private fun sideDoubleTapLabel(v: SideDoubleTap) = when (v) {
-    SideDoubleTap.OFF -> "Off"
-    SideDoubleTap.SEEK -> "Back or forward 10 s"
-    SideDoubleTap.EPISODES -> "Previous or next episode"
-}
-
 @Composable
 private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -760,7 +744,7 @@ private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T
         Text(name(selected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) {
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { open = false },
             title = { Text(label) },
             text = {

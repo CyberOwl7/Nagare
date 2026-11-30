@@ -21,8 +21,8 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -101,9 +101,9 @@ fun LibraryActions(sort: LibrarySort, onSort: (LibrarySort) -> Unit, onOpenAniLi
     var sortMenu by remember { mutableStateOf(false) }
     Box {
         button(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
-        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+        MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
             LibrarySort.entries.forEach { option ->
-                DropdownMenuItem(
+                MenuItem(
                     text = { Text(option.label) },
                     onClick = { onSort(option); sortMenu = false },
                     trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },

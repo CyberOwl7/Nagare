@@ -8,6 +8,12 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- Dialog windows (SlideAlertDialog): up from the bottom and back down, like every card; no zoom or fade. -->
+    <style name="NagareDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/player_enter</item>
+        <item name="android:windowExitAnimation">@anim/player_exit</item>
+    </style>
+
     <style name="Theme.Nagare.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/nagare_bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>

@@ -13,7 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -163,7 +163,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
     }
 
     if (confirmTest) {
-        AlertDialog(
+        SlideAlertDialog(
             onDismissRequest = { confirmTest = false },
             title = { Text("Test on a metered network?") },
             text = { Text("The test moves about ${(SpeedTestClient.DOWNLOAD_BUDGET + SpeedTestClient.UPLOAD_BUDGET) / 1_000_000} MB, which counts towards your data plan.") },
@@ -223,7 +223,7 @@ private fun SpeedTest(state: SpeedTestState, streaming: Boolean, onRun: () -> Un
 @Composable
 private fun EditNetwork(profile: NetworkProfile, onDismiss: () -> Unit, onRename: (String) -> Unit, onForget: () -> Unit) {
     var name by remember(profile.id) { mutableStateOf(profile.name) }
-    AlertDialog(
+    SlideAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(kindLabel(profile.kind)) },
         text = {

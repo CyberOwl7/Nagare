@@ -25,7 +25,8 @@
 - Settings → Player gestures: choose what each gesture on the video does, or turn it off on its own. Swiping
   sideways seeks or changes episode (right: next, left: previous); swiping up or down on each half sets brightness
   or volume, or swiping down closes the player; double taps on the sides seek or change episode; the middle double
-  tap and pinch to zoom can be turned off. Closing and changing episodes by gesture are off until chosen.
+  tap and pinch to zoom can be turned off; touch and hold can play at 1.5×, 2× or 3× while held. Closing, changing
+  episodes and holding are off until chosen. The same choices are in the player: Playback → Gestures.
 
 - Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
   no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
@@ -93,6 +94,9 @@
 - Every page (Settings, a show page, See all, the schedule, sources, AniList, networks) comes up from the bottom as
   a card and goes back down on Back, following a back gesture with the finger instead of shrinking and fading into
   the centre, or when pulled down from its top. Settings slides in without stuttering, and a sliding card no longer
-  lets the page underneath (its thumbnails) show through.
+  lets the page underneath (its thumbnails) show through. Dialogs slide up and back down instead of zooming, and
+  menus (Library's sort, a show's list status, Settings' sections, the player's extra actions) come up from the
+  bottom instead of zooming out of their button.
+- Hidden shows no longer appear in "See all" grids.
 - The player's blurred fill in the black bars follows the video frame by frame instead of pulsing in brightness
   once a second.

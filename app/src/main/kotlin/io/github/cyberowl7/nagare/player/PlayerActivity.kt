@@ -186,6 +186,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     /** How far an episode or close swipe has gone (px), and the share of the screen it needs to act on release. */
     private var gestureTravel = 0f
     private var gestureReach = 0f
+    /** The speed to go back to when a touch-and-hold ends; null while not holding. */
+    private var speedBeforeHold: Float? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -653,6 +655,22 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         clearGestureSoon()
     }
 
+    override fun holdStart() {
+        val target = settings.gestures.holdSpeed
+        if (target <= 0f || player?.isPlaying != true || speedBeforeHold != null) return
+        speedBeforeHold = chrome.speed
+        setSpeed(target)
+        gestureJob?.cancel()
+        chrome.gesture = GestureFeedback.Action("${speedLabel(target)} while held", armed = true)
+    }
+
+    override fun holdEnd() {
+        val before = speedBeforeHold ?: return
+        speedBeforeHold = null
+        setSpeed(before)
+        clearGestureSoon()
+    }
+
     override fun pinch(zoomChange: Float) {
         setZoom(chrome.zoom * zoomChange)
         chrome.gesture = GestureFeedback.Zoom(chrome.zoom)
@@ -941,12 +959,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.TRACKS -> "Audio & subtitles"
                 Panel.SUBTITLE_STYLE -> "Subtitle style"
                 Panel.PLAYBACK -> "Playback"
+                Panel.GESTURES -> "Gestures"
                 Panel.CHAPTERS -> "Chapters"
                 Panel.SOURCES -> "Sources"
                 Panel.NONE -> ""
             },
             onDismiss = close,
-            onBack = if (shown == Panel.SUBTITLE_STYLE) ({ c.panel = Panel.TRACKS }) else null,
+            onBack = when (shown) {
+                Panel.SUBTITLE_STYLE -> ({ c.panel = Panel.TRACKS })
+                Panel.GESTURES -> ({ c.panel = Panel.PLAYBACK })
+                else -> null
+            },
         ) {
             when (shown) {
                 Panel.TRACKS -> tracksPanel(
@@ -967,8 +990,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     onZoom = ::setZoom,
                     onSkipMode = { m -> save { setSkipMode(m) } },
                     onGestures = { g -> save { setPlayerGestures(g) } },
+                    onGesturePage = { c.panel = Panel.GESTURES },
                     onSources = { c.panel = Panel.SOURCES },
                 )
+                Panel.GESTURES -> gesturesPanel(settings.gestures, settings.playerGestures) { g -> save { setPlayerGestures(g) } }
                 Panel.CHAPTERS -> chaptersPanel(state.chapters, c.positionMs) { ms ->
                     seekTo(ms)
                     close()

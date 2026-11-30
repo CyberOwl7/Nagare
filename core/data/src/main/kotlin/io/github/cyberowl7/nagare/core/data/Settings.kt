@@ -96,7 +96,12 @@ data class PlayerGestures(
     /** Double tap in the middle third: play or pause. */
     val middleDoubleTapPlays: Boolean = true,
     val pinchZoom: Boolean = true,
+    /** Touch and hold the video to play at this speed until let go; 0 = off. */
+    val holdSpeed: Float = 0f,
 )
+
+/** Speeds offered for touch-and-hold ([PlayerGestures.holdSpeed]); 0 is off. */
+val HOLD_SPEEDS = listOf(0f, 1.5f, 2f, 3f)
 
 /** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
 val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
@@ -284,6 +289,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val gestureSideDoubleTap = stringPreferencesKey("gesture_side_double_tap")
         val gestureMiddleDoubleTap = booleanPreferencesKey("gesture_middle_double_tap")
         val gesturePinchZoom = booleanPreferencesKey("gesture_pinch_zoom")
+        val gestureHoldSpeed = floatPreferencesKey("gesture_hold_speed")
         val debugMode = booleanPreferencesKey("debug_mode")
         // A new key: the old one ("mapped_disk_io_test") was debug mode's crash test, off unless turned on.
         val fastDiskEngine = booleanPreferencesKey("fast_disk_engine")
@@ -391,6 +397,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 sideDoubleTap = enumOr(p[K.gestureSideDoubleTap], d.gestures.sideDoubleTap),
                 middleDoubleTapPlays = p[K.gestureMiddleDoubleTap] ?: d.gestures.middleDoubleTapPlays,
                 pinchZoom = p[K.gesturePinchZoom] ?: d.gestures.pinchZoom,
+                holdSpeed = p[K.gestureHoldSpeed] ?: d.gestures.holdSpeed,
             ),
             debugMode = p[K.debugMode] ?: d.debugMode,
         )
@@ -512,6 +519,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         it[K.gestureSideDoubleTap] = v.sideDoubleTap.name
         it[K.gestureMiddleDoubleTap] = v.middleDoubleTapPlays
         it[K.gesturePinchZoom] = v.pinchZoom
+        it[K.gestureHoldSpeed] = v.holdSpeed
     }
 
     suspend fun setPlayerNotification(v: PlayerNotification) = store.edit {

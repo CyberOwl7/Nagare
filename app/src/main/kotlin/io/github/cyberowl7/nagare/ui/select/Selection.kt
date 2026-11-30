@@ -1,8 +1,5 @@
 package io.github.cyberowl7.nagare.ui.select
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -89,7 +86,8 @@ val LocalAnimeSelection = compositionLocalOf<AnimeSelection?> { null }
 /** The tick on a selected poster; an empty ring on the others while a selection is open. */
 @Composable
 fun SelectedMark(selected: Boolean, selecting: Boolean, modifier: Modifier = Modifier) {
-    AnimatedVisibility(selecting, modifier.padding(6.dp), enter = scaleIn(), exit = scaleOut()) {
+    // Appears and goes at once: no zoom.
+    if (selecting) Box(modifier.padding(6.dp)) {
         Box(
             Modifier.size(24.dp)
                 .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)

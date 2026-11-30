@@ -47,8 +47,8 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -431,9 +431,9 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                     Spacer(Modifier.width(6.dp))
                     Text(state.entry?.status?.label ?: "Add to library")
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                MenuSheet(expanded = menu, onDismissRequest = { menu = false }) {
                     ListStatus.entries.forEach { status ->
-                        DropdownMenuItem(
+                        MenuItem(
                             text = { Text(status.label) },
                             onClick = {
                                 menu = false
@@ -444,7 +444,7 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                     }
                     if (state.entry != null) {
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Remove from library") }, onClick = {
+                        MenuItem(text = { Text("Remove from library") }, onClick = {
                             menu = false
                             vm.removeFromList()
                         })

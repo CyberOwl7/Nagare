@@ -78,7 +78,11 @@ class BrowseViewModel @Inject constructor(
         page,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
         settings.settings.map { it.titleLanguage },
-    ) { p, ids, lang -> p.copy(inLibrary = ids, titleLanguage = lang) }
+        settings.showFlags.map { it.hidden },
+    ) { p, ids, lang, hidden ->
+        // Hidden shows stay out of "See all" too, as on Discover.
+        p.copy(items = p.items.filter { it.id !in hidden }, inLibrary = ids, titleLanguage = lang)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)
 
     init {

@@ -54,8 +54,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,7 +104,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The side panels the player opens. */
-enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, CHAPTERS, SOURCES }
+enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES }
 
 /** A short message at the bottom ("Frame saved"), optionally with one action. */
 data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val id: Long = System.nanoTime())
@@ -169,6 +169,9 @@ interface PlayerActions {
     fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float)
     fun gestureEnd(kind: GestureKind)
     fun pinch(zoomChange: Float)
+    /** Touch and hold began (the faster speed starts); [holdEnd] comes on every release, held or not. */
+    fun holdStart()
+    fun holdEnd()
 }
 
 /** What a swipe on the video controls: continuously (seek, brightness, volume) or once on release (episode, close). */
@@ -217,12 +220,21 @@ val ControlsEdge = 16.dp
 /**
  * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [swipes]). A tap shows or hides
  * the controls; a double tap on the left or right third seeks 10 s or changes episode, in the middle it plays or
- * pauses. Swipes: sideways, and up and down on each half ([swipeKind]); two fingers zoom.
+ * pauses; touch and hold plays faster while held. Swipes: sideways, and up and down on each half ([swipeKind]); two
+ * fingers zoom.
  */
 fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean, g: PlayerGestures): Modifier = this
-    .pointerInput(g.sideDoubleTap, g.middleDoubleTapPlays) {
+    .pointerInput(g.sideDoubleTap, g.middleDoubleTapPlays, g.holdSpeed) {
         val sides = g.sideDoubleTap != SideDoubleTap.OFF
+        val hold = g.holdSpeed > 0f
         detectTapGestures(
+            onPress = {
+                if (hold) {
+                    tryAwaitRelease()
+                    actions.holdEnd()
+                }
+            },
+            onLongPress = if (hold) { _ -> actions.holdStart() } else null,
             onTap = { actions.toggleControls() },
             // With no double taps at all, a single tap answers at once instead of waiting to see if a second comes.
             onDoubleTap = if (!sides && !g.middleDoubleTapPlays) null else { at ->
@@ -319,9 +331,9 @@ fun TopBar(
                 var open by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { open = true; actions.touched() }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    MenuSheet(expanded = open, onDismissRequest = { open = false }) {
                         overflow.forEach { a ->
-                            DropdownMenuItem(
+                            MenuItem(
                                 text = { Text(a.label) },
                                 leadingIcon = { Icon(a.icon, null) },
                                 onClick = { open = false; a.run() },
