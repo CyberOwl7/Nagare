@@ -60,7 +60,12 @@ data class BrowseState(
     val error: String? = null,
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    /** Shows fetched so far, hidden ones included: what paging counts (a page of only hidden shows still moves on). */
+    val fetched: Int = 0,
 )
+
+/** Hidden shows stay out of "See all" too, as on Discover. */
+internal fun BrowseState.withoutHidden(hidden: Set<Int>) = copy(items = items.filter { it.id !in hidden }, fetched = items.size)
 
 @HiltViewModel
 class BrowseViewModel @Inject constructor(
@@ -81,10 +86,7 @@ class BrowseViewModel @Inject constructor(
         settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
         // Only a change to the hidden set re-filters the list (the flags flow emits on every settings write).
         settings.showFlags.map { it.hidden }.distinctUntilChanged(),
-    ) { p, ids, lang, hidden ->
-        // Hidden shows stay out of "See all" too, as on Discover.
-        p.copy(items = p.items.filter { it.id !in hidden }, inLibrary = ids, titleLanguage = lang)
-    }
+    ) { p, ids, lang, hidden -> p.withoutHidden(hidden).copy(inLibrary = ids, titleLanguage = lang) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)
 
     init {
@@ -117,7 +119,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
         derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - 6 } ?: false }
     }
     // Also when a page arrived and the end is still in view (a short page, a tall screen).
-    LaunchedEffect(nearEnd, state.items.size) { if (nearEnd && state.error == null) vm.loadMore() }
+    LaunchedEffect(nearEnd, state.fetched) { if (nearEnd && state.error == null) vm.loadMore() }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(state.title) },

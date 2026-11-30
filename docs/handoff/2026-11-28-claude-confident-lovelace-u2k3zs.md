@@ -22,7 +22,8 @@ Cards, pages, menus and dialogs only slide (from the bottom); frame-synced ambie
 
 ## Untested and open
 - Nothing here ran on a phone. Most doubtful: setting a dialog window's animation from its content (taken before
-  the first frame?), MenuSheet/SlideSheet inside the immersive player (system bars may show), hold vs swipes.
+  the first frame?). The player never opens window-based sheets (its ⋮ is the in-tree More panel: windows bring
+  the system bars back and show in PiP); hold pauses swipes until released.
 - App unit tests not run (Maven Central 429 on Robolectric's jar); they compile.
 - Android 14: leaving the player by back gesture gets the system animation (override works from 15).
 - AniList login (a WebView) can't be pulled down to close; Back or its button closes it.

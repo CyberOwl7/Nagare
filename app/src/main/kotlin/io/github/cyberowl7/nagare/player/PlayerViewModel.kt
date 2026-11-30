@@ -434,18 +434,21 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Finds the next episode's stream, preferring the same release (binge group, e.g. the same batch torrent). */
-    fun playNext() = playEpisode(request.episode + 1)
-
-    /** The episode before this one (same preference as [playNext]); false when there's none. */
-    fun playPrevious(): Boolean {
-        if (anime?.isMovie != false || request.episode <= 1) return false
-        playEpisode(request.episode - 1)
-        return true
+    fun playNext() {
+        playEpisode(request.episode + 1)
     }
 
-    private fun playEpisode(next: Int) {
-        val a = anime ?: return
-        if (_state.value.loadingNext) return
+    /** The episode before this one (same preference as [playNext]): null if it's starting, else why not. */
+    fun playPrevious(): String? {
+        val a = anime ?: return "Still loading the show"
+        if (a.isMovie || request.episode <= 1) return "No previous episode"
+        return if (playEpisode(request.episode - 1)) null else "Already loading an episode"
+    }
+
+    /** False if it didn't start: the show isn't loaded yet, or another episode is already loading. */
+    private fun playEpisode(next: Int): Boolean {
+        val a = anime ?: return false
+        if (_state.value.loadingNext) return false
         _state.update { it.copy(loadingNext = true) }
         nextJob = viewModelScope.launch {
             try {
@@ -466,6 +469,7 @@ class PlayerViewModel @Inject constructor(
                 _state.update { it.copy(loadingNext = false, error = e.message ?: "Couldn't load the next episode") }
             }
         }
+        return true
     }
 
     override fun onCleared() {

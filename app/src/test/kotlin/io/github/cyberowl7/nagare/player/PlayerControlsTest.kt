@@ -54,7 +54,8 @@ class PlayerControlsTest {
         override fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float) = Unit
         override fun gestureEnd(kind: GestureKind) = Unit
         override fun pinch(zoomChange: Float) = Unit
-        override fun holdStart() = Unit
+        override fun holdStart() = false
+        override val holding = false
         override fun holdEnd() = Unit
     }
 

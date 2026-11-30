@@ -95,7 +95,8 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         predictivePopEnterTransition = motion.predictivePopEnter,
         predictivePopExitTransition = motion.predictivePopExit,
     ) {
-        composable<HomeRoute> { CardFrame { HomeScreen(settings, continueShow, home) } }
+        // Not a card: it never moves (pages come up over it), so it shouldn't round or shadow while covered.
+        composable<HomeRoute> { HomeScreen(settings, continueShow, home) }
         composable<BrowseRoute> { Page({ nav.back() }) { BrowseScreen(onOpen = openDetails, onBack = { nav.back() }) } }
         composable<ScheduleRoute> { Page({ nav.back() }) { ScheduleScreen(onOpen = openDetails, onBack = { nav.back() }) } }
         composable<SettingsRoute> {

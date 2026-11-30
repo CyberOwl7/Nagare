@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -762,7 +763,8 @@ private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T
 
 @Composable
 internal fun TextSetting(label: String, value: String, hint: String? = null, onSave: (String) -> Unit) {
-    var text by remember(value) { mutableStateOf(value) }
+    // Saveable: kept while its section is scrolled out of the lazy list, so unsaved text isn't lost.
+    var text by rememberSaveable(value) { mutableStateOf(value) }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },

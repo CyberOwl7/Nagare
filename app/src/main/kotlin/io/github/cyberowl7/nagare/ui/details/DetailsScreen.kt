@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
@@ -431,6 +432,9 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                     Spacer(Modifier.width(6.dp))
                     Text(state.entry?.status?.label ?: "Add to library")
                 }
+                // What the menu shows is frozen while it's open, so it doesn't change as it slides away after a choice.
+                val menuEntry = remember { arrayOfNulls<LibraryEntry>(1) }
+                if (menu) menuEntry[0] = state.entry
                 MenuSheet(expanded = menu, onDismissRequest = { menu = false }) {
                     ListStatus.entries.forEach { status ->
                         MenuItem(
@@ -439,10 +443,10 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                                 menu = false
                                 vm.setStatus(status)
                             },
-                            trailingIcon = { if (state.entry?.status == status) Icon(Icons.Filled.Check, null) },
+                            trailingIcon = { if (menuEntry[0]?.status == status) Icon(Icons.Filled.Check, null) },
                         )
                     }
-                    if (state.entry != null) {
+                    if (menuEntry[0] != null) {
                         HorizontalDivider()
                         MenuItem(text = { Text("Remove from library") }, onClick = {
                             menu = false

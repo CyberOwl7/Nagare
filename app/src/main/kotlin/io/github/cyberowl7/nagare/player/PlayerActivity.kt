@@ -562,7 +562,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     override fun playPrevious() {
-        if (!vm.playPrevious()) showMessage("No previous episode")
+        vm.playPrevious()?.let(::showMessage)
     }
 
     override fun skip(segment: SkipSegment) {
@@ -655,13 +655,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         clearGestureSoon()
     }
 
-    override fun holdStart() {
+    override val holding get() = speedBeforeHold != null
+
+    override fun holdStart(): Boolean {
         val target = settings.gestures.holdSpeed
-        if (target <= 0f || player?.isPlaying != true || speedBeforeHold != null) return
+        if (target <= 0f || player?.isPlaying != true || speedBeforeHold != null) return false
         speedBeforeHold = chrome.speed
         setSpeed(target)
         gestureJob?.cancel()
         chrome.gesture = GestureFeedback.Action("${speedLabel(target)} while held", armed = true)
+        return true
     }
 
     override fun holdEnd() {
@@ -960,6 +963,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.SUBTITLE_STYLE -> "Subtitle style"
                 Panel.PLAYBACK -> "Playback"
                 Panel.GESTURES -> "Gestures"
+                Panel.MORE -> "More"
                 Panel.CHAPTERS -> "Chapters"
                 Panel.SOURCES -> "Sources"
                 Panel.NONE -> ""
@@ -1000,6 +1004,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     close()
                     if (stream.key != state.currentKey) vm.switchTo(stream)
                 }
+                // Each opens its own panel or acts; picture in picture closes this first (panels aren't drawn in PiP).
+                Panel.MORE -> morePanel(playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, this@PlayerActivity).map { a ->
+                    a.copy(run = { close(); a.run() })
+                })
                 Panel.NONE -> Unit
             }
         }

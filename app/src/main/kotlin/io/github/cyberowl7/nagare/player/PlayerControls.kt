@@ -54,8 +54,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.CircularProgressIndicator
-import io.github.cyberowl7.nagare.ui.components.MenuSheet
-import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,7 +102,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The side panels the player opens. */
-enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES }
+enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, MORE }
 
 /** A short message at the bottom ("Frame saved"), optionally with one action. */
 data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val id: Long = System.nanoTime())
@@ -169,9 +167,11 @@ interface PlayerActions {
     fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float)
     fun gestureEnd(kind: GestureKind)
     fun pinch(zoomChange: Float)
-    /** Touch and hold began (the faster speed starts); [holdEnd] comes on every release, held or not. */
-    fun holdStart()
+    /** Touch and hold began: true if the faster speed started; [holdEnd] comes on every release, held or not. */
+    fun holdStart(): Boolean
     fun holdEnd()
+    /** A touch and hold is playing faster now (swipes wait until it ends). */
+    val holding: Boolean
 }
 
 /** What a swipe on the video controls: continuously (seek, brightness, volume) or once on release (episode, close). */
@@ -234,7 +234,8 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
                     actions.holdEnd()
                 }
             },
-            onLongPress = if (hold) { _ -> actions.holdStart() } else null,
+            // When hold can't act (paused), the long press does what a tap would.
+            onLongPress = if (hold) { _ -> if (!actions.holdStart()) actions.toggleControls() } else null,
             onTap = { actions.toggleControls() },
             // With no double taps at all, a single tap answers at once instead of waiting to see if a second comes.
             onDoubleTap = if (!sides && !g.middleDoubleTapPlays) null else { at ->
@@ -276,7 +277,7 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
                     }
                     continue
                 }
-                if (pinching || !g.swipes) continue
+                if (pinching || !g.swipes || actions.holding) continue
                 val change = pressed.first()
                 val delta = change.positionChange()
                 total += delta
@@ -294,7 +295,20 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
         }
     }
 
-/** Back, title, and the player's actions; those that don't fit go into a menu. */
+/** One of the player's actions in the top bar or its More panel. */
+data class PlayerMenuAction(val label: String, val icon: ImageVector, val run: () -> Unit)
+
+/** The player's actions, in top-bar order. */
+fun playerMenu(hasChapters: Boolean, hasSources: Boolean, actions: PlayerActions) = listOfNotNull(
+    PlayerMenuAction("Audio & subtitles", Icons.Filled.Subtitles) { actions.open(Panel.TRACKS) },
+    PlayerMenuAction("Chapters", Icons.AutoMirrored.Filled.List) { actions.open(Panel.CHAPTERS) }.takeIf { hasChapters },
+    PlayerMenuAction("Save frame", Icons.Filled.PhotoCamera) { actions.screenshot() },
+    PlayerMenuAction("Sources", Icons.Filled.Layers) { actions.open(Panel.SOURCES) }.takeIf { hasSources },
+    PlayerMenuAction("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
+    PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
+)
+
+/** Back, title, and the player's actions; those that don't fit go into the More panel. */
 @Composable
 fun TopBar(
     title: String,
@@ -304,15 +318,7 @@ fun TopBar(
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    data class Action(val label: String, val icon: ImageVector, val run: () -> Unit)
-    val all = listOfNotNull(
-        Action("Audio & subtitles", Icons.Filled.Subtitles) { actions.open(Panel.TRACKS) },
-        Action("Chapters", Icons.AutoMirrored.Filled.List) { actions.open(Panel.CHAPTERS) }.takeIf { hasChapters },
-        Action("Save frame", Icons.Filled.PhotoCamera) { actions.screenshot() },
-        Action("Sources", Icons.Filled.Layers) { actions.open(Panel.SOURCES) }.takeIf { hasSources },
-        Action("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
-        Action("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
-    )
+    val all = playerMenu(hasChapters, hasSources, actions)
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
@@ -327,20 +333,9 @@ fun TopBar(
                 }
             }
             shown.forEach { a -> IconButton(onClick = a.run) { Icon(a.icon, a.label, tint = OnVideo) } }
+            // The rest in a panel over the video (not a separate window: that would bring the system bars back).
             if (overflow.isNotEmpty()) {
-                var open by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(onClick = { open = true; actions.touched() }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) }
-                    MenuSheet(expanded = open, onDismissRequest = { open = false }) {
-                        overflow.forEach { a ->
-                            MenuItem(
-                                text = { Text(a.label) },
-                                leadingIcon = { Icon(a.icon, null) },
-                                onClick = { open = false; a.run() },
-                            )
-                        }
-                    }
-                }
+                IconButton(onClick = { actions.open(Panel.MORE) }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) }
             }
         }
     }

@@ -187,6 +187,16 @@ private fun NavRow(title: String, detail: String?, onClick: () -> Unit) {
     }
 }
 
+/** Every player action, for those the top bar has no room for. */
+fun LazyListScope.morePanel(menu: List<PlayerMenuAction>) {
+    items(menu, key = { it.label }) { a ->
+        Row(Modifier.fillMaxWidth().clickable(onClick = a.run).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(a.icon, null)
+            Text(a.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 20.dp))
+        }
+    }
+}
+
 /** Audio, subtitle (and, when there are several, video) tracks. */
 fun LazyListScope.tracksPanel(chrome: PlayerChrome, onSelect: (TrackOption) -> Unit, onSubtitlesOff: () -> Unit, onStyle: () -> Unit) {
     header("Audio")
