@@ -87,15 +87,14 @@ val LocalAnimeSelection = compositionLocalOf<AnimeSelection?> { null }
 @Composable
 fun SelectedMark(selected: Boolean, selecting: Boolean, modifier: Modifier = Modifier) {
     // Appears and goes at once: no zoom.
-    if (selecting) Box(modifier.padding(6.dp)) {
-        Box(
-            Modifier.size(24.dp)
-                .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)
-                .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-        }
+    if (!selecting) return
+    Box(
+        modifier.padding(6.dp).size(24.dp)
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)
+            .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
     }
 }
 

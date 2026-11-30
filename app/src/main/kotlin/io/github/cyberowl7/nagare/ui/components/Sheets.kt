@@ -32,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,12 +50,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import io.github.cyberowl7.nagare.ui.home.Motion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -224,13 +221,10 @@ fun SlideSheet(visible: Boolean, onDismiss: () -> Unit, content: @Composable Col
         ),
     ) {
         // The window itself neither animates nor dims: the card slides and the veil below follows it.
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            window?.run {
-                setWindowAnimations(0)
-                clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            }
+        DialogWindowEffect {
+            setWindowAnimations(0)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         }
         DismissBack(drag, enabled = visible)
         val scrim = MaterialTheme.colorScheme.scrim

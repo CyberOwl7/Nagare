@@ -7,14 +7,15 @@ Cards, pages, menus and dialogs only slide (from the bottom); frame-synced ambie
   closed from code): a Dialog with window animation and dim off, own veil and slide. `DismissDrag` + `DismissBack`
   (swipe / back gesture follows the finger) also drive player panels and floating cards. `MenuSheet`/`MenuItem`
   replace every DropdownMenu (same parameters). `SlideAlertDialog` (ui/components/Dialogs.kt) wraps AlertDialog and
-  sets its window to `NagareDialogAnimation` (the player's slide anims) from inside the content: use it for new dialogs.
+  sets its window to `NagareDialogAnimation` from inside its content (`DialogWindowEffect`): use it for new dialogs.
+  Not done: a theme-wide `windowAnimationStyle` (would also touch activity transitions; needs a device check).
 - Owner: every page comes up from the bottom (`Page` in Navigation.kt); nothing sideways. CardFrame paints the
   background in its clip (screens without one let the page below show through).
 - Navigation 2.10's NavHost has separate `predictivePopEnter/ExitTransition`, default scaleOut + fade: set them.
 - Settings: a LazyColumn, one item per section (`SECTIONS` must match the `item(key = …)` blocks), seeded with the
-  app's AppSettings until `SettingsState.loaded` (it recomposed everything mid-slide before).
-- Player gestures: `PlayerGestures` (Settings.kt), `swipeKind`/`playerGestures` (PlayerControls.kt), labels in
-  `GestureLabels`. Defaults = old behaviour; close/episodes/hold opt-in. Episode/close swipes act on release past
+  app's AppSettings until `SettingsState.loaded`. Deeper fix not done: an app-scoped settings StateFlow to seed every VM.
+- Player gestures: `PlayerGestures` (Settings.kt; `swipes` is the old `player_gestures` key), `swipeKind` (PlayerControls.kt),
+  `GestureLabels.choices` = the list both pages show. Defaults = old behaviour; close/episodes/hold opt-in. Episode/close swipes act on release past
   20 % of the screen. Hold uses onLongPress (only when on; otherwise a long press still counts as a tap).
 - Ambient fill: PixelCopy 96×54 per video frame, CPU blur + 70/30 blend, no Crossfade (it caused the pulse).
   Cost estimated only: one small GPU copy, <0.3 ms CPU and one light window redraw per frame.

@@ -183,9 +183,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var gestureTarget = 0L
     private var brightness = 0.5f
     private var volume = 0f
-    /** How far an episode or close swipe has gone (px), and the share of the screen it needs to act on release. */
+    /** How far an episode or close swipe has gone (px), and whether it has gone far enough to act on release. */
     private var gestureTravel = 0f
-    private var gestureReach = 0f
+    private var gestureArmed = false
     /** The speed to go back to when a touch-and-hold ends; null while not holding. */
     private var speedBeforeHold: Float? = null
 
@@ -558,11 +558,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     override fun playNext() {
-        if (vm.state.value.hasNextEpisode) vm.playNext() else showChapterPopup("No next episode")
+        if (vm.state.value.hasNextEpisode) vm.playNext() else showMessage("No next episode")
     }
 
     override fun playPrevious() {
-        if (!vm.playPrevious()) showChapterPopup("No previous episode")
+        if (!vm.playPrevious()) showMessage("No previous episode")
     }
 
     override fun skip(segment: SkipSegment) {
@@ -598,7 +598,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
             GestureKind.EPISODE, GestureKind.CLOSE -> {
                 gestureTravel = 0f
-                gestureReach = Float.MAX_VALUE
+                gestureArmed = false
             }
         }
         gestureJob?.cancel()
@@ -627,14 +627,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
             GestureKind.EPISODE -> {
                 gestureTravel += dx
-                gestureReach = width * ACTION_SWIPE_SHARE
+                gestureArmed = abs(gestureTravel) >= width * ACTION_SWIPE_SHARE
                 val label = if (gestureTravel >= 0) "Next episode" else "Previous episode"
-                chrome.gesture = GestureFeedback.Action(label, armed = abs(gestureTravel) >= gestureReach)
+                chrome.gesture = GestureFeedback.Action(label, gestureArmed)
             }
             GestureKind.CLOSE -> {
                 gestureTravel = (gestureTravel + dy).coerceAtLeast(0f)
-                gestureReach = height * ACTION_SWIPE_SHARE
-                chrome.gesture = GestureFeedback.Action("Close the player", armed = gestureTravel >= gestureReach)
+                gestureArmed = gestureTravel >= height * ACTION_SWIPE_SHARE
+                chrome.gesture = GestureFeedback.Action("Close the player", gestureArmed)
             }
         }
     }
@@ -643,10 +643,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         when (kind) {
             GestureKind.SEEK -> if (gestureTarget != gestureFrom) seekTo(gestureTarget)
             // Let go short of the mark: nothing happens.
-            GestureKind.EPISODE -> if (abs(gestureTravel) >= gestureReach) {
+            GestureKind.EPISODE -> if (gestureArmed) {
                 if (gestureTravel > 0) playNext() else playPrevious()
             }
-            GestureKind.CLOSE -> if (gestureTravel >= gestureReach) {
+            GestureKind.CLOSE -> if (gestureArmed) {
                 finish()
                 return
             }
@@ -890,7 +890,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
 
-            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures, settings.gestures))
+            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.gestures))
             DoubleTapBadge(
                 c.doubleTapMs,
                 Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
@@ -983,17 +983,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     c,
                     fit = settings.videoFit,
                     skipMode = settings.skipMode,
-                    gestures = settings.playerGestures,
                     hasSources = state.candidates.size > 1,
                     onSpeed = ::setSpeed,
                     onFit = { f -> save { setVideoFit(f) } },
                     onZoom = ::setZoom,
                     onSkipMode = { m -> save { setSkipMode(m) } },
-                    onGestures = { g -> save { setPlayerGestures(g) } },
                     onGesturePage = { c.panel = Panel.GESTURES },
                     onSources = { c.panel = Panel.SOURCES },
                 )
-                Panel.GESTURES -> gesturesPanel(settings.gestures, settings.playerGestures) { g -> save { setPlayerGestures(g) } }
+                Panel.GESTURES -> gesturesPanel(settings.gestures) { g -> save { setPlayerGestures(g) } }
                 Panel.CHAPTERS -> chaptersPanel(state.chapters, c.positionMs) { ms ->
                     seekTo(ms)
                     close()

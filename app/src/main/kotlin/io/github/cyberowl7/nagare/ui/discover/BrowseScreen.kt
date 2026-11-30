@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -77,8 +78,9 @@ class BrowseViewModel @Inject constructor(
     val state: StateFlow<BrowseState> = combine(
         page,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
-        settings.settings.map { it.titleLanguage },
-        settings.showFlags.map { it.hidden },
+        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
+        // Only a change to the hidden set re-filters the list (the flags flow emits on every settings write).
+        settings.showFlags.map { it.hidden }.distinctUntilChanged(),
     ) { p, ids, lang, hidden ->
         // Hidden shows stay out of "See all" too, as on Discover.
         p.copy(items = p.items.filter { it.id !in hidden }, inLibrary = ids, titleLanguage = lang)

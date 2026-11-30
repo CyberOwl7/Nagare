@@ -8,7 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
-import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
@@ -66,7 +65,7 @@ private fun NavHostController.back(): Boolean =
  */
 @Composable
 fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: UnfinishedShow? = null) {
-    val motion = remember { NavMotion(fromBottom = { !it.hasRoute(HomeRoute::class) }) }
+    val motion = NavMotion
     val play: (Int, Int) -> Unit = { id, episode -> nav.go(DetailsRoute(id, episode)) }
     val openDetails: (Int) -> Unit = { nav.go(DetailsRoute(it)) }
     val openSettings = { nav.go(SettingsRoute) }
@@ -136,5 +135,5 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
 /** A page as a card from the bottom over the screen it was opened from; pulled down from its top, it goes back. */
 @Composable
 private fun AnimatedVisibilityScope.Page(onDismiss: () -> Boolean, content: @Composable () -> Unit) {
-    CardFrame(fromBottom = true) { PullToDismiss(onDismiss = onDismiss) { content() } }
+    CardFrame { PullToDismiss(onDismiss = onDismiss) { content() } }
 }

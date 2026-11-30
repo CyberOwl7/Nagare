@@ -10,12 +10,9 @@ import androidx.compose.material.icons.automirrored.filled.List
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.MenuItem
 import io.github.cyberowl7.nagare.core.data.BackgroundPlay
-import io.github.cyberowl7.nagare.core.data.HOLD_SPEEDS
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.player.GestureChoice
 import io.github.cyberowl7.nagare.player.GestureLabels
-import io.github.cyberowl7.nagare.core.data.SideDoubleTap
-import io.github.cyberowl7.nagare.core.data.SideSwipe
-import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -291,18 +288,12 @@ fun SettingsScreen(
                 Section("Player gestures")
                 val g = s.gestures
                 fun set(v: PlayerGestures) = vm.update { setPlayerGestures(v) }
-                SwitchRow("Swipe gestures", s.playerGestures, hint = "Off: no swipe does anything (taps and pinch below still work)") { v ->
-                    vm.update { setPlayerGestures(v) }
+                SwitchRow(GestureLabels.SWIPES, g.swipes, hint = "Off: no swipe does anything (taps, hold and pinch still work)") { v ->
+                    set(g.copy(swipes = v))
                 }
-                if (s.playerGestures) {
-                    ChoiceRow("Swipe sideways", SideSwipe.entries, g.sideSwipe, GestureLabels::side) { set(g.copy(sideSwipe = it)) }
-                    ChoiceRow("Swipe up or down, left half", UpDownSwipe.entries, g.leftSwipe, GestureLabels::upDown) { set(g.copy(leftSwipe = it)) }
-                    ChoiceRow("Swipe up or down, right half", UpDownSwipe.entries, g.rightSwipe, GestureLabels::upDown) { set(g.copy(rightSwipe = it)) }
-                }
-                ChoiceRow("Double tap left or right", SideDoubleTap.entries, g.sideDoubleTap, GestureLabels::doubleTap) { set(g.copy(sideDoubleTap = it)) }
-                SwitchRow("Double tap the middle to play or pause", g.middleDoubleTapPlays) { v -> set(g.copy(middleDoubleTapPlays = v)) }
-                SwitchRow("Pinch to zoom", g.pinchZoom) { v -> set(g.copy(pinchZoom = v)) }
-                ChoiceRow("Touch and hold", HOLD_SPEEDS, g.holdSpeed, GestureLabels::hold) { set(g.copy(holdSpeed = it)) }
+                GestureLabels.choices(g).forEach { it.Row(g, ::set) }
+                SwitchRow(GestureLabels.MIDDLE_DOUBLE_TAP, g.middleDoubleTapPlays) { v -> set(g.copy(middleDoubleTapPlays = v)) }
+                SwitchRow(GestureLabels.PINCH, g.pinchZoom) { v -> set(g.copy(pinchZoom = v)) }
             } }
             item(key = "Leaving the player") { Column {
                 Section("Leaving the player")
@@ -735,6 +726,10 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
         Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
     }
 }
+
+@Composable
+private fun <T> GestureChoice<T>.Row(g: PlayerGestures, onChange: (PlayerGestures) -> Unit) =
+    ChoiceRow(title, options, get(g), name) { onChange(set(g, it)) }
 
 @Composable
 private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit) {

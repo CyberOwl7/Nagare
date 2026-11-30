@@ -218,12 +218,12 @@ private val OnVideoDim = Color.White.copy(alpha = 0.72f)
 val ControlsEdge = 16.dp
 
 /**
- * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [swipes]). A tap shows or hides
+ * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [PlayerGestures.swipes]). A tap shows or hides
  * the controls; a double tap on the left or right third seeks 10 s or changes episode, in the middle it plays or
  * pauses; touch and hold plays faster while held. Swipes: sideways, and up and down on each half ([swipeKind]); two
  * fingers zoom.
  */
-fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean, g: PlayerGestures): Modifier = this
+fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier = this
     .pointerInput(g.sideDoubleTap, g.middleDoubleTapPlays, g.holdSpeed) {
         val sides = g.sideDoubleTap != SideDoubleTap.OFF
         val hold = g.holdSpeed > 0f
@@ -252,7 +252,7 @@ fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean, g: PlayerGe
             },
         )
     }
-    .pointerInput(swipes, g) {
+    .pointerInput(g.swipes, g.sideSwipe, g.leftSwipe, g.rightSwipe, g.pinchZoom) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             var kind: GestureKind? = null
@@ -276,7 +276,7 @@ fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean, g: PlayerGe
                     }
                     continue
                 }
-                if (pinching || !swipes) continue
+                if (pinching || !g.swipes) continue
                 val change = pressed.first()
                 val delta = change.positionChange()
                 total += delta

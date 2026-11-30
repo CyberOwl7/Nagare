@@ -89,6 +89,8 @@ enum class SideDoubleTap {
  * closing and changing episodes by gesture are opt-in.
  */
 data class PlayerGestures(
+    /** Swipes at all (each one's action below); off leaves taps, hold and pinch. */
+    val swipes: Boolean = true,
     val sideSwipe: SideSwipe = SideSwipe.SEEK,
     val leftSwipe: UpDownSwipe = UpDownSwipe.BRIGHTNESS,
     val rightSwipe: UpDownSwipe = UpDownSwipe.VOLUME,
@@ -198,8 +200,6 @@ data class AppSettings(
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val skipMode: SkipMode = SkipMode.ASK,
     val videoFit: VideoFit = VideoFit.FIT,
-    /** Swipes on the video at all (each one's action is in [gestures]). */
-    val playerGestures: Boolean = true,
     val gestures: PlayerGestures = PlayerGestures(),
     /** Settings → Debug: records what the player and torrent engine do, to share when something goes wrong. */
     val debugMode: Boolean = false,
@@ -389,8 +389,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             ),
             skipMode = enumOr(p[K.skipMode], d.skipMode),
             videoFit = enumOr(p[K.videoFit], d.videoFit),
-            playerGestures = p[K.playerGestures] ?: d.playerGestures,
             gestures = PlayerGestures(
+                swipes = p[K.playerGestures] ?: d.gestures.swipes,
                 sideSwipe = enumOr(p[K.gestureSideSwipe], d.gestures.sideSwipe),
                 leftSwipe = enumOr(p[K.gestureLeftSwipe], d.gestures.leftSwipe),
                 rightSwipe = enumOr(p[K.gestureRightSwipe], d.gestures.rightSwipe),
@@ -490,7 +490,6 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     }
     suspend fun setSkipMode(v: SkipMode) = store.edit { it[K.skipMode] = v.name }
     suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
-    suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
     suspend fun setDebugMode(v: Boolean) = store.edit { it[K.debugMode] = v }
     /** Turning the fast disk engine on also ends a fallback after a crash. */
     suspend fun setThreadedDiskIo(v: Boolean) = store.edit {
@@ -513,6 +512,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setPipSeekButtons(v: Boolean) = store.edit { it[K.pipSeekButtons] = v }
     suspend fun setSeekStepSeconds(v: Int) = store.edit { it[K.seekStep] = v.coerceIn(1, 120) }
     suspend fun setPlayerGestures(v: PlayerGestures) = store.edit {
+        it[K.playerGestures] = v.swipes
         it[K.gestureSideSwipe] = v.sideSwipe.name
         it[K.gestureLeftSwipe] = v.leftSwipe.name
         it[K.gestureRightSwipe] = v.rightSwipe.name

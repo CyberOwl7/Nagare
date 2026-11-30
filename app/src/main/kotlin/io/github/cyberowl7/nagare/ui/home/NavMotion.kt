@@ -7,9 +7,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -31,57 +29,36 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDestination
 import kotlinx.coroutines.launch
 
 /**
- * How screens come and go (after Ultraviolet's NavMotion): card slides, and nothing fades, so a screen is always
- * whole, moving or still (a fading screen going back showed half-drawn).
- * - (Unused while every page is a card from the bottom) Ordinary screens slide in as a card from the right over the one they cover, which drifts a quarter of the way
- *   left under the card's shadow; back reverses it exactly.
- * - A show page ([fromBottom]) comes up from the bottom as a card over the screen it was opened from, which stays put;
- *   back (or pulling the page down, [pullToDismiss]) slides it down again.
- * Both ways use the same duration and curve, so a predictive back gesture moves the card as far as the finger.
+ * How screens come and go (after Ultraviolet's NavMotion): every page comes up from the bottom as a card over the
+ * screen it was opened from, which stays put; back (or pulling the page down, [PullToDismiss]) slides it down again.
+ * Nothing fades, so a screen is always whole, moving or still. Both ways use the same duration and curve, so a
+ * predictive back gesture moves the card as far as the finger.
  */
-class NavMotion(private val fromBottom: (NavDestination) -> Boolean) {
-    private val AnimatedContentTransitionScope<NavBackStackEntry>.toSheet get() = fromBottom(targetState.destination)
-    private val AnimatedContentTransitionScope<NavBackStackEntry>.fromSheet get() = fromBottom(initialState.destination)
+object NavMotion {
+    val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = { slideInVertically(Motion.slide()) { it } }
 
-    val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        if (toSheet) slideInVertically(Motion.slide()) { it } else slideInHorizontally(Motion.slide()) { it }
-    }
+    /** Under a page coming up, the screen stays where it is until the page covers it. */
+    val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = { ExitTransition.KeepUntilTransitionsFinished }
 
-    val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-        // Under a show page coming up, the screen stays where it is until the page covers it.
-        if (toSheet) ExitTransition.KeepUntilTransitionsFinished
-        else slideOutHorizontally(Motion.slide()) { -(it * UNDER_SHIFT).toInt() }
-    }
+    val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = { EnterTransition.None }
 
-    val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        if (fromSheet) EnterTransition.None else slideInHorizontally(Motion.slide()) { -(it * UNDER_SHIFT).toInt() }
-    }
-
-    val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-        if (fromSheet) slideOutVertically(Motion.slide()) { it } else slideOutHorizontally(Motion.slide()) { it }
-    }
+    val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = { slideOutVertically(Motion.slide()) { it } }
 
     /** For a predictive back gesture (Navigation's own default shrinks the page into the centre): the same slides. */
     val predictivePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> EnterTransition = { popEnter(this) }
     val predictivePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> ExitTransition = { popExit(this) }
-
-    private companion object {
-        /** How far a covered screen drifts: parallax, so the card reads as on top. */
-        const val UNDER_SHIFT = 0.25f
-    }
 }
 
 /**
- * A screen as a card while it moves: rounded corners and a shadow, and a dark veil over what it uncovers (to its
- * left, or above it for a card from the bottom), lifting as the card leaves. In place it's a plain full-screen page.
+ * A screen as a card while it moves: rounded corners and a shadow, and a dark veil over what it uncovers above it,
+ * lifting as the card leaves. In place it's a plain full-screen page.
  * Read from the screen's own enter/exit transition, so it follows a predictive back gesture too.
  */
 @Composable
-fun AnimatedVisibilityScope.CardFrame(fromBottom: Boolean = false, content: @Composable () -> Unit) {
+fun AnimatedVisibilityScope.CardFrame(content: @Composable () -> Unit) {
     val shown = transition.animateFloat(transitionSpec = { Motion.slide() }, label = "card") { if (it == EnterExitState.Visible) 1f else 0f }
     val scrim = MaterialTheme.colorScheme.scrim
     val background = MaterialTheme.colorScheme.background
@@ -92,8 +69,7 @@ fun AnimatedVisibilityScope.CardFrame(fromBottom: Boolean = false, content: @Com
             .drawBehind {
                 val a = shown.value * SCRIM_ALPHA
                 if (a <= 0f) return@drawBehind
-                if (fromBottom) drawRect(scrim.copy(alpha = a), Offset(0f, -size.height), size)
-                else drawRect(scrim.copy(alpha = a), Offset(-size.width, 0f), size)
+                drawRect(scrim.copy(alpha = a), Offset(0f, -size.height), size)
             }
             .graphicsLayer {
                 val moving = 1f - shown.value

@@ -1,8 +1,9 @@
 package io.github.cyberowl7.nagare.ui.components
 
+import android.view.Window
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -34,12 +35,19 @@ fun SlideAlertDialog(
     )
 }
 
+/** Sets the window of the dialog this is composed in to slide. */
+@Composable
+private fun SlideDialogWindow() = DialogWindowEffect { setWindowAnimations(R.style.NagareDialogAnimation) }
+
 /**
- * Sets the window of the dialog this is composed in to slide; composed before the window's first frame, so the
- * opening uses it too.
+ * Runs [setUp] once on the window of the dialog this is composed in. Composition comes before the window's first
+ * frame, so window animations set here apply to its opening too.
  */
 @Composable
-fun SlideDialogWindow() {
+internal fun DialogWindowEffect(setUp: Window.() -> Unit) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-    SideEffect { window?.setWindowAnimations(R.style.NagareDialogAnimation) }
+    DisposableEffect(window) {
+        window?.setUp()
+        onDispose {}
+    }
 }
