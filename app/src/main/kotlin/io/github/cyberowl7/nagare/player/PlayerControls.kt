@@ -91,6 +91,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.core.data.SideDoubleTap
+import io.github.cyberowl7.nagare.core.data.SideSwipe
+import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
@@ -111,6 +115,8 @@ sealed interface GestureFeedback {
     data class Brightness(val level: Float) : GestureFeedback
     data class Volume(val level: Float) : GestureFeedback
     data class Zoom(val level: Float) : GestureFeedback
+    /** A swipe that acts on release: what it will do, and whether it has gone far enough to ([armed]). */
+    data class Action(val label: String, val armed: Boolean) : GestureFeedback
 }
 
 /** The player's on-screen state that isn't the view model's: what the player reports and what the UI shows. */
@@ -155,6 +161,7 @@ interface PlayerActions {
     fun screenshot()
     fun enterPip()
     fun playNext()
+    fun playPrevious()
     fun skip(segment: SkipSegment)
     fun toggleControls()
     fun touched()
@@ -164,7 +171,29 @@ interface PlayerActions {
     fun pinch(zoomChange: Float)
 }
 
-enum class GestureKind { SEEK, BRIGHTNESS, VOLUME }
+/** What a swipe on the video controls: continuously (seek, brightness, volume) or once on release (episode, close). */
+enum class GestureKind { SEEK, BRIGHTNESS, VOLUME, EPISODE, CLOSE }
+
+/**
+ * The swipe a drag that has just passed the touch slop is, by its direction and where it started; null when that
+ * swipe is off (the drag is then left alone).
+ */
+fun swipeKind(g: PlayerGestures, dx: Float, dy: Float, startX: Float, width: Float): GestureKind? =
+    if (abs(dx) > abs(dy)) {
+        when (g.sideSwipe) {
+            SideSwipe.OFF -> null
+            SideSwipe.SEEK -> GestureKind.SEEK
+            SideSwipe.EPISODES -> GestureKind.EPISODE
+        }
+    } else {
+        when (if (startX < width / 2f) g.leftSwipe else g.rightSwipe) {
+            UpDownSwipe.OFF -> null
+            UpDownSwipe.BRIGHTNESS -> GestureKind.BRIGHTNESS
+            UpDownSwipe.VOLUME -> GestureKind.VOLUME
+            // Only downwards: an upward swipe on that half does nothing.
+            UpDownSwipe.CLOSE -> GestureKind.CLOSE.takeIf { dy > 0f }
+        }
+    }
 
 /** "1:02:03", "12:34". */
 fun formatClock(ms: Long): String {
@@ -186,28 +215,36 @@ private val OnVideoDim = Color.White.copy(alpha = 0.72f)
 val ControlsEdge = 16.dp
 
 /**
- * Taps, double taps and swipes on the video. A tap shows or hides the controls; a double tap on the left or right
- * third seeks back or forward 10 s (taps add up), in the middle it plays or pauses. Swiping sideways seeks,
- * up and down sets brightness (left half) or volume (right half), and two fingers zoom.
+ * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [swipes]). A tap shows or hides
+ * the controls; a double tap on the left or right third seeks 10 s or changes episode, in the middle it plays or
+ * pauses. Swipes: sideways, and up and down on each half ([swipeKind]); two fingers zoom.
  */
-fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean): Modifier = this
-    .pointerInput(Unit) {
+fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean, g: PlayerGestures): Modifier = this
+    .pointerInput(g.sideDoubleTap, g.middleDoubleTapPlays) {
+        val sides = g.sideDoubleTap != SideDoubleTap.OFF
         detectTapGestures(
             onTap = { actions.toggleControls() },
-            onDoubleTap = { at ->
+            // With no double taps at all, a single tap answers at once instead of waiting to see if a second comes.
+            onDoubleTap = if (!sides && !g.middleDoubleTapPlays) null else { at ->
                 val third = size.width / 3f
+                val side = when {
+                    at.x < third -> -1
+                    at.x > 2 * third -> 1
+                    else -> 0
+                }
                 when {
-                    at.x < third -> actions.doubleTapSeek(-10_000)
-                    at.x > 2 * third -> actions.doubleTapSeek(10_000)
-                    else -> actions.togglePlay()
+                    side == 0 -> if (g.middleDoubleTapPlays) actions.togglePlay()
+                    g.sideDoubleTap == SideDoubleTap.SEEK -> actions.doubleTapSeek(side * 10_000L)
+                    g.sideDoubleTap == SideDoubleTap.EPISODES -> if (side > 0) actions.playNext() else actions.playPrevious()
                 }
             },
         )
     }
-    .pointerInput(swipes) {
+    .pointerInput(swipes, g) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             var kind: GestureKind? = null
+            var decided = false
             var pinching = false
             var total = Offset.Zero
             while (true) {
@@ -220,22 +257,21 @@ fun Modifier.playerGestures(actions: PlayerActions, swipes: Boolean): Modifier =
                         kind = null
                     }
                     pinching = true
-                    val zoom = event.calculateZoom()
-                    if (zoom != 1f) actions.pinch(zoom)
-                    event.changes.forEach { it.consume() }
+                    if (g.pinchZoom) {
+                        val zoom = event.calculateZoom()
+                        if (zoom != 1f) actions.pinch(zoom)
+                        event.changes.forEach { it.consume() }
+                    }
                     continue
                 }
                 if (pinching || !swipes) continue
                 val change = pressed.first()
                 val delta = change.positionChange()
                 total += delta
-                if (kind == null && total.getDistance() > viewConfiguration.touchSlop * 1.5f) {
-                    kind = when {
-                        abs(total.x) > abs(total.y) -> GestureKind.SEEK
-                        down.position.x < size.width / 2f -> GestureKind.BRIGHTNESS
-                        else -> GestureKind.VOLUME
-                    }
-                    actions.gestureStart(kind)
+                if (!decided && total.getDistance() > viewConfiguration.touchSlop * 1.5f) {
+                    decided = true
+                    kind = swipeKind(g, total.x, total.y, down.position.x, size.width.toFloat())
+                    kind?.let(actions::gestureStart)
                 }
                 if (kind != null) {
                     actions.gestureDrag(kind, delta.x, delta.y, size.width.toFloat(), size.height.toFloat())
@@ -582,6 +618,12 @@ fun GestureIndicator(feedback: GestureFeedback?, modifier: Modifier = Modifier) 
                     Icon(Icons.Filled.ZoomIn, null)
                     Text("${(f.level * 100).roundToInt()}%", style = MaterialTheme.typography.titleMedium)
                 }
+                is GestureFeedback.Action -> Text(
+                    f.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (f.armed) OnVideo else OnVideoDim,
+                    fontWeight = if (f.armed) FontWeight.SemiBold else null,
+                )
             }
         }
     }

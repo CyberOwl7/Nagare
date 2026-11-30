@@ -46,6 +46,7 @@ class PlayerControlsTest {
         override fun screenshot() = Unit
         override fun enterPip() = Unit
         override fun playNext() = Unit
+        override fun playPrevious() = Unit
         override fun skip(segment: SkipSegment) = Unit
         override fun toggleControls() = Unit
         override fun touched() = Unit

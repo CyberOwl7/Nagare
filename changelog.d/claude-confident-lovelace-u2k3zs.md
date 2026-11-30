@@ -22,6 +22,10 @@
 - Discover can show its rows without sideways scrolling: each shows what fits and "See all" opens the rest (the
   tune button on Discover, or Settings → Appearance).
 - Settings: a button in the top bar to go straight to a section.
+- Settings → Player gestures: choose what each gesture on the video does, or turn it off on its own. Swiping
+  sideways seeks or changes episode (right: next, left: previous); swiping up or down on each half sets brightness
+  or volume, or swiping down closes the player; double taps on the sides seek or change episode; the middle double
+  tap and pinch to zoom can be turned off. Closing and changing episodes by gesture are off until chosen.
 
 - Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
   no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
@@ -88,6 +92,7 @@
   pulled down during its opening slide no longer stays half pulled down.
 - Every page (Settings, a show page, See all, the schedule, sources, AniList, networks) comes up from the bottom as
   a card and goes back down on Back, following a back gesture with the finger instead of shrinking and fading into
-  the centre, or when pulled down from its top. Settings slides in without stuttering.
+  the centre, or when pulled down from its top. Settings slides in without stuttering, and a sliding card no longer
+  lets the page underneath (its thumbnails) show through.
 - The player's blurred fill in the black bars follows the video frame by frame instead of pulsing in brightness
   once a second.

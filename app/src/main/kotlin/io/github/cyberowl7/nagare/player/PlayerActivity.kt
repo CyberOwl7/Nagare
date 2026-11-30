@@ -123,6 +123,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -182,6 +183,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var gestureTarget = 0L
     private var brightness = 0.5f
     private var volume = 0f
+    /** How far an episode or close swipe has gone (px), and the share of the screen it needs to act on release. */
+    private var gestureTravel = 0f
+    private var gestureReach = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -551,7 +555,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
     }
 
-    override fun playNext() = vm.playNext()
+    override fun playNext() {
+        if (vm.state.value.hasNextEpisode) vm.playNext() else showChapterPopup("No next episode")
+    }
+
+    override fun playPrevious() {
+        if (!vm.playPrevious()) showChapterPopup("No previous episode")
+    }
 
     override fun skip(segment: SkipSegment) {
         chrome.handledSkips = chrome.handledSkips + segment
@@ -584,6 +594,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 val audio = getSystemService(AudioManager::class.java)
                 volume = audio?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) } ?: 0f
             }
+            GestureKind.EPISODE, GestureKind.CLOSE -> {
+                gestureTravel = 0f
+                gestureReach = Float.MAX_VALUE
+            }
         }
         gestureJob?.cancel()
     }
@@ -609,11 +623,33 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (volume * max).roundToInt(), 0)
                 chrome.gesture = GestureFeedback.Volume(volume)
             }
+            GestureKind.EPISODE -> {
+                gestureTravel += dx
+                gestureReach = width * ACTION_SWIPE_SHARE
+                val label = if (gestureTravel >= 0) "Next episode" else "Previous episode"
+                chrome.gesture = GestureFeedback.Action(label, armed = abs(gestureTravel) >= gestureReach)
+            }
+            GestureKind.CLOSE -> {
+                gestureTravel = (gestureTravel + dy).coerceAtLeast(0f)
+                gestureReach = height * ACTION_SWIPE_SHARE
+                chrome.gesture = GestureFeedback.Action("Close the player", armed = gestureTravel >= gestureReach)
+            }
         }
     }
 
     override fun gestureEnd(kind: GestureKind) {
-        if (kind == GestureKind.SEEK && gestureTarget != gestureFrom) seekTo(gestureTarget)
+        when (kind) {
+            GestureKind.SEEK -> if (gestureTarget != gestureFrom) seekTo(gestureTarget)
+            // Let go short of the mark: nothing happens.
+            GestureKind.EPISODE -> if (abs(gestureTravel) >= gestureReach) {
+                if (gestureTravel > 0) playNext() else playPrevious()
+            }
+            GestureKind.CLOSE -> if (gestureTravel >= gestureReach) {
+                finish()
+                return
+            }
+            else -> {}
+        }
         clearGestureSoon()
     }
 
@@ -836,7 +872,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
 
-            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures))
+            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.playerGestures, settings.gestures))
             DoubleTapBadge(
                 c.doubleTapMs,
                 Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
@@ -977,7 +1013,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     private fun loadingStatus(state: PlayerUiState, stats: StreamStats?): String? = when {
-        state.loadingNext -> "Loading next episode…"
+        state.loadingNext -> "Loading the episode…"
         state.resolving && state.resolvingText != null && stats == null -> state.resolvingText
         state.resolving -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
         state.isTorrent -> stats.describe(resolving = false)
@@ -1025,6 +1061,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         private const val TAG = "NagarePlayer"
         private const val CONTROLS_TIMEOUT_MS = 4_000L
         private const val SWIPE_SEEK_RANGE_MS = 90_000L
+        /** An episode or close swipe acts once it has crossed this share of the screen. */
+        private const val ACTION_SWIPE_SHARE = 0.2f
         private const val MAX_ZOOM = 4f
 
         fun intent(context: Context, request: PlaybackRequest): Intent =

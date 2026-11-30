@@ -365,7 +365,7 @@ fun LazyListScope.playbackPanel(
     }
     item(key = "div") { HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.1f)) }
     item(key = "gestures") {
-        SwitchLine("Swipe gestures", gestures, hint = "Sideways to seek; up and down for brightness (left) and volume (right)", onChange = onGestures)
+        SwitchLine("Swipe gestures", gestures, hint = "What each one does, and the taps: Settings → Player gestures", onChange = onGestures)
     }
     if (hasSources) item(key = "sources") { NavRow("Sources", "Switch to another release", onSources) }
 }

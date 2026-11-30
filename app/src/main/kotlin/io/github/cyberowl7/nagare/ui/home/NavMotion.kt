@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +84,7 @@ class NavMotion(private val fromBottom: (NavDestination) -> Boolean) {
 fun AnimatedVisibilityScope.CardFrame(fromBottom: Boolean = false, content: @Composable () -> Unit) {
     val shown = transition.animateFloat(transitionSpec = { Motion.slide() }, label = "card") { if (it == EnterExitState.Visible) 1f else 0f }
     val scrim = MaterialTheme.colorScheme.scrim
+    val background = MaterialTheme.colorScheme.background
     val corner = with(LocalDensity.current) { CARD_CORNER.toPx() }
     val elevation = with(LocalDensity.current) { CARD_SHADOW.toPx() }
     Box(
@@ -99,7 +101,10 @@ fun AnimatedVisibilityScope.CardFrame(fromBottom: Boolean = false, content: @Com
                 shape = RoundedCornerShape(r)
                 clip = r > 0f
                 shadowElevation = if (moving > 0f) elevation else 0f
-            },
+            }
+            // The card's own opaque background, inside its rounded clip: screens that don't paint one (most lists only
+            // paint their rows) would otherwise let the page underneath show through while it slides.
+            .background(background),
     ) { content() }
 }
 

@@ -10,6 +10,10 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import io.github.cyberowl7.nagare.core.data.BackgroundPlay
+import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.core.data.SideDoubleTap
+import io.github.cyberowl7.nagare.core.data.SideSwipe
+import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -281,6 +285,22 @@ fun SettingsScreen(
                 }
 
             } }
+            item(key = "Player gestures") { Column {
+                Section("Player gestures")
+                val g = s.gestures
+                fun set(v: PlayerGestures) = vm.update { setPlayerGestures(v) }
+                SwitchRow("Swipe gestures", s.playerGestures, hint = "Off: no swipe does anything (taps and pinch below still work)") { v ->
+                    vm.update { setPlayerGestures(v) }
+                }
+                if (s.playerGestures) {
+                    ChoiceRow("Swipe sideways", SideSwipe.entries, g.sideSwipe, ::sideSwipeLabel) { set(g.copy(sideSwipe = it)) }
+                    ChoiceRow("Swipe up or down, left half", UpDownSwipe.entries, g.leftSwipe, ::upDownSwipeLabel) { set(g.copy(leftSwipe = it)) }
+                    ChoiceRow("Swipe up or down, right half", UpDownSwipe.entries, g.rightSwipe, ::upDownSwipeLabel) { set(g.copy(rightSwipe = it)) }
+                }
+                ChoiceRow("Double tap left or right", SideDoubleTap.entries, g.sideDoubleTap, ::sideDoubleTapLabel) { set(g.copy(sideDoubleTap = it)) }
+                SwitchRow("Double tap the middle to play or pause", g.middleDoubleTapPlays) { v -> set(g.copy(middleDoubleTapPlays = v)) }
+                SwitchRow("Pinch to zoom", g.pinchZoom) { v -> set(g.copy(pinchZoom = v)) }
+            } }
             item(key = "Leaving the player") { Column {
                 Section("Leaving the player")
                 ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
@@ -514,7 +534,7 @@ fun SettingsScreen(
 }
 
 /** The page's sections, in order: one list item each (the "Go to section" menu). */
-private val SECTIONS = listOf("Appearance", "Region", "Artwork", "AniList", "Stream sources", "Streams", "Playback", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
+private val SECTIONS = listOf("Appearance", "Region", "Artwork", "AniList", "Stream sources", "Streams", "Playback", "Player gestures", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
 
 /** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -711,6 +731,25 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
         Text(label)
         Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
     }
+}
+
+private fun sideSwipeLabel(v: SideSwipe) = when (v) {
+    SideSwipe.OFF -> "Off"
+    SideSwipe.SEEK -> "Seek"
+    SideSwipe.EPISODES -> "Change episode (right: next, left: previous)"
+}
+
+private fun upDownSwipeLabel(v: UpDownSwipe) = when (v) {
+    UpDownSwipe.OFF -> "Off"
+    UpDownSwipe.BRIGHTNESS -> "Brightness"
+    UpDownSwipe.VOLUME -> "Volume"
+    UpDownSwipe.CLOSE -> "Swipe down to close the player"
+}
+
+private fun sideDoubleTapLabel(v: SideDoubleTap) = when (v) {
+    SideDoubleTap.OFF -> "Off"
+    SideDoubleTap.SEEK -> "Back or forward 10 s"
+    SideDoubleTap.EPISODES -> "Previous or next episode"
 }
 
 @Composable
