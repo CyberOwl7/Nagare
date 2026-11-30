@@ -75,9 +75,10 @@ data class TorrentSettings(
     val preload: Boolean = true,
     /**
      * libtorrent's threaded disk back-end instead of the POSIX one (Settings → Debug; applies when the session next
-     * starts): disk writes and hash checks run on their own threads, not on the one serving the peers. It normally
-     * memory-maps the files, and Nagare died of SIGSEGV with that on a Pixel 10 Pro (Android 17); here it never maps
-     * them and uses pread/pwrite instead ([buildSettings]). An experiment until it has held up on a phone.
+     * starts): disk writes and hash checks run on their own threads, not on the one serving the peers. With
+     * upstream's libtorrent4j it crashed: its OpenSSL is built without thread support, and hashing on several threads
+     * corrupted OpenSSL's shared digests. Nagare's own build (scripts/build-libtorrent4j.sh) has thread-safe OpenSSL.
+     * An experiment until it has held up on a phone.
      */
     val threadedDiskIo: Boolean = false,
 )
@@ -345,9 +346,8 @@ class TorrentEngine(
         .setInteger(settings_pack.int_types.send_buffer_watermark.swigValue(), 2 shl 20)
         .setInteger(settings_pack.int_types.hashing_threads.swigValue(), Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
         // The threaded back-end memory-maps every file bigger than this many 16 KiB blocks; with the most there is, it
-        // maps none and reads and writes with pread/pwrite. Nagare died of SIGSEGV with mapped files on a phone, and
-        // to catch faults in mapped memory libtorrent installs its own SIGSEGV handler, which left Android no
-        // backtrace for any native crash. No effect on the POSIX back-end.
+        // maps none and reads and writes with pread/pwrite. To catch faults in mapped memory libtorrent installs its
+        // own SIGSEGV handler, and Android then records no backtrace for any native crash. No effect on POSIX.
         .setInteger(settings_pack.int_types.mmap_file_size_cutoff.swigValue(), Int.MAX_VALUE)
         .setInteger(settings_pack.int_types.disk_write_mode.swigValue(), settings_pack.mmap_write_mode_t.always_pwrite.swigValue())
         .setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 8000)

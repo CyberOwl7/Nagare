@@ -34,7 +34,8 @@
   player gets whole pieces earlier.
 - Torrent streams start sooner: until the pieces needed for the first frame are in, Nagare downloads nothing else
   of the episode.
-- Settings → Debug → Fast disk engine crashed Nagare: it no longer memory-maps torrent files and reads and writes
-  them normally, still on their own threads. Should Nagare still crash, Android now records where.
+- Settings → Debug → Fast disk engine crashed Nagare: the torrent library's OpenSSL wasn't built for use from
+  several threads, and the engine checks pieces on several at once. Nagare now ships its own build of the library
+  with thread-safe OpenSSL. The engine also no longer memory-maps files, so any crash shows where it happened.
 - A preloaded episode could play as garbage when started while its preload was still downloading: the preload
   now writes straight into the episode's file instead of libtorrent's side file, which failed to move it.

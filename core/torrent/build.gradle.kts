@@ -23,17 +23,22 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(libs.kotlinx.coroutines.android)
-    // Java bindings; the per-ABI artifacts carry libtorrent4j.so.
+    // Java bindings. The Android native libraries are Nagare's own build of the same version, with thread-safe
+    // OpenSSL (src/main/jniLibs, from scripts/build-libtorrent4j.sh); upstream's crashed the threaded disk engine.
     api(libs.libtorrent4j)
-    implementation(libs.libtorrent4j.arm64)
-    implementation(libs.libtorrent4j.arm)
-    implementation(libs.libtorrent4j.x86)
-    implementation(libs.libtorrent4j.x8664)
     implementation(libs.javax.inject)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+// The JNI glue in src/main/jniLibs comes from one libtorrent4j tag, and the Java bindings must be the same version.
+val nativeTag = rootProject.file("scripts/build-libtorrent4j.sh").readLines()
+    .first { it.startsWith("LT4J_TAG=") }.substringAfter("LT4J_TAG=v")
+check(nativeTag == libs.versions.libtorrent4j.get()) {
+    "libtorrent4j ${libs.versions.libtorrent4j.get()}, but src/main/jniLibs is built from $nativeTag: set LT4J_TAG in " +
+        "scripts/build-libtorrent4j.sh and run it (Linux), or keep the versions equal"
 }
 
 // libtorrent's desktop native library for the build machine's OS, so unit tests can run the engine against a real

@@ -364,7 +364,7 @@ fun SettingsScreen(
                     "Fast disk engine (test)",
                     s.torrent.threadedDiskIo,
                     hint = "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. " +
-                        "It no longer memory-maps files, which crashed Nagare. Applies after restarting Nagare.",
+                        "It crashed Nagare until the torrent library was rebuilt with thread-safe OpenSSL. Applies after restarting Nagare.",
                 ) { v -> vm.update { setThreadedDiskIo(v) } }
                 val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
                 val shareScope = rememberCoroutineScope()

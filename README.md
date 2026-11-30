@@ -197,6 +197,7 @@ GitHub, like the Windows build files.
 | `scripts/pick-branch.sh` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it |
 | `scripts/test.sh` | All unit tests (JVM, Robolectric UI smoke test, torrent engine against a local seeder) |
 | `scripts/check.sh` | What CI runs: tests, Android lint, debug build |
+| `scripts/build-libtorrent4j.sh [abi ...]` | Linux only, rarely needed: rebuilds libtorrent4j's Android native libraries with thread-safe OpenSSL into `core/torrent/src/main/jniLibs` (committed; upstream's crash the fast disk engine). Run it when the libtorrent4j version changes; its tag must match. About 20-30 minutes per ABI. |
 | `scripts/make-keystore.sh` | One-time: creates the release signing key and prints the GitHub secrets to set |
 | `scripts/release.sh X.Y.Z` | Bumps the version, rolls changelog fragments into `CHANGELOG.md`, tags `vX.Y.Z` and pushes. GitHub Actions then builds signed APKs and publishes the release. |
 
