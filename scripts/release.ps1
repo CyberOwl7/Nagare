@@ -34,6 +34,15 @@ if ($Local) {
     Step 'Checking Java'; Require-Java
     Step 'Checking the Android SDK'; Require-Sdk
     Step 'Checking the release key'; Resolve-ReleaseSigning
+    # The same AniList client ID check as app/build.gradle.kts: the ANILIST_CLIENT_ID variable, else the Gradle
+    # property nagare.anilistClientId. CI releases have one built in, so a local release must too.
+    $gradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.gradle' }
+    $clientId = @($env:ANILIST_CLIENT_ID, ${env:ORG_GRADLE_PROJECT_nagare.anilistClientId},
+        (Get-Property (Join-Path $gradleHome 'gradle.properties') 'nagare.anilistClientId'),
+        (Get-Property gradle.properties 'nagare.anilistClientId')) | Where-Object { "$_".Trim() } | Select-Object -First 1
+    if (-not $clientId) {
+        Die "No AniList client ID would be built in (CI releases have one). Set it once with 'setx ANILIST_CLIENT_ID <id>' and open a new window, or add the line nagare.anilistClientId=<id> to $(Join-Path $gradleHome 'gradle.properties'). Then run this again."
+    }
 }
 
 $code = [int](Get-Property gradle.properties 'nagare.versionCode')
@@ -52,21 +61,31 @@ if (-not $Local) {
 # The marker line tells .github\workflows\release.yml not to build or publish this tag.
 Invoke-Native git tag -a $tag -m "Nagare $Version" -m '[local-build]'
 
-Step 'Building signed release APKs on this PC'
-Remove-Item "dist\nagare-$Version-*-release.apk" -Force -ErrorAction SilentlyContinue
-# A separate PowerShell, so a failed build comes back here to be undone. It reuses the key checked above.
-$env:NAGARE_PULLED = '1'
-$ErrorActionPreference = 'Continue'
-& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\build-release.ps1" -NoInstall
-$buildExit = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-Remove-Item Env:NAGARE_PULLED -ErrorAction SilentlyContinue
-$apks = @(Get-ChildItem "dist\nagare-$Version-*-release.apk" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-if ($buildExit -ne 0 -or -not ($apks -match '-universal-release\.apk$')) {
+# Runs a script in a separate PowerShell, so a failure comes back here to be undone; its exit code goes to
+# $ChildExit. Called as a statement, not captured, so its output and prompts reach the console. The child inherits
+# the Java, SDK and release-key settings checked above.
+function Invoke-Child([string]$file, [string[]]$fileArgs = @()) {
+    $env:NAGARE_PULLED = '1'
+    $ErrorActionPreference = 'Continue'
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $file) @fileArgs
+    $script:ChildExit = $LASTEXITCODE
+    Remove-Item Env:NAGARE_PULLED -ErrorAction SilentlyContinue
+}
+function Undo-Release([string]$what) {
     Invoke-Native git tag -d $tag | Out-Null
     Invoke-Native git reset -q --keep HEAD~1
-    Die "The build failed (or made no universal APK), so the release commit and tag $tag were undone. Nothing was pushed."
+    Die "$what, so the release commit and tag $tag were undone. Nothing was pushed."
 }
+
+# The unit tests first, as the release workflow runs them.
+Step 'Running the tests'
+Invoke-Child 'test.ps1'
+if ($ChildExit -ne 0) { Undo-Release 'The tests failed' }
+Step 'Building signed release APKs on this PC'
+Remove-Item "dist\nagare-$Version-*-release.apk" -Force -ErrorAction SilentlyContinue
+Invoke-Child 'build-release.ps1' @('-NoInstall')
+$apks = @(Get-ChildItem "dist\nagare-$Version-*-release.apk" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+if ($ChildExit -ne 0 -or -not ($apks -match '-universal-release\.apk$')) { Undo-Release 'The build failed (or made no universal APK)' }
 
 Step 'Pushing main and the tag'
 $ErrorActionPreference = 'Continue'

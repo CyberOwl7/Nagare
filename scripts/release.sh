@@ -32,6 +32,12 @@ if [ -n "$local_build" ]; then
     [ -n "${!v:-}" ] || die "$v is not set (the release key; see scripts/build-release.sh)"
   done
   [ -f "$NAGARE_KEYSTORE" ] || die "Release key not found: $NAGARE_KEYSTORE"
+  # The same AniList client ID lookup as app/build.gradle.kts: the ANILIST_CLIENT_ID variable, else the Gradle
+  # property nagare.anilistClientId. CI releases have one built in, so a local release must too.
+  gradle_props="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+  client_id=${ANILIST_CLIENT_ID:-$(printenv ORG_GRADLE_PROJECT_nagare.anilistClientId || true)}
+  [ -n "${client_id// /}" ] || client_id=$(grep -hs '^[[:space:]]*nagare\.anilistClientId[[:space:]]*[=:]' "$gradle_props" gradle.properties | head -1 | cut -d= -f2- | tr -d '[:space:]' || true)
+  [ -n "$client_id" ] || die "no AniList client ID would be built in (CI releases have one). Export ANILIST_CLIENT_ID=<id>, or add the line nagare.anilistClientId=<id> to $gradle_props, then run this again."
 fi
 
 code=$(grep '^nagare.versionCode=' gradle.properties | cut -d= -f2)
@@ -49,17 +55,21 @@ fi
 
 # The marker line tells .github/workflows/release.yml not to build or publish this tag.
 git tag -a "$tag" -m "Nagare $version" -m "[local-build]"
+undo() {
+  git tag -d "$tag" >/dev/null
+  git reset -q --keep HEAD~1
+  die "$1, so the release commit and tag $tag were undone. Nothing was pushed."
+}
+# The unit tests first, as the release workflow runs them.
+echo "==> Running the tests"
+bash scripts/test.sh || undo "the tests failed"
 echo "==> Building signed release APKs here"
 rm -f dist/nagare-"$version"-*-release.apk
 build_ok=1
 NAGARE_PULLED=1 bash scripts/build-release.sh || build_ok=""
 shopt -s nullglob
 apks=(dist/nagare-"$version"-*-release.apk)
-if [ -z "$build_ok" ] || [ ! -f "dist/nagare-$version-universal-release.apk" ]; then
-  git tag -d "$tag" >/dev/null
-  git reset -q --keep HEAD~1
-  die "the build failed (or made no universal APK), so the release commit and tag $tag were undone. Nothing was pushed."
-fi
+[ -n "$build_ok" ] && [ -f "dist/nagare-$version-universal-release.apk" ] || undo "the build failed (or made no universal APK)"
 
 files=$(printf '"%s" ' "${apks[@]}")
 echo "==> Pushing main and the tag"
