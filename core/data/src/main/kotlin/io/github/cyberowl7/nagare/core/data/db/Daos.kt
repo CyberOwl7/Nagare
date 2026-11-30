@@ -166,3 +166,25 @@ interface AddonDao {
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM addons")
     suspend fun nextPosition(): Int
 }
+
+data class WatchEventRow(
+    @androidx.room.Embedded val event: WatchEventEntity,
+    @androidx.room.Relation(parentColumn = "anilistId", entityColumn = "id") val anime: AnimeEntity?,
+)
+
+@Dao
+interface WatchEventDao {
+    @androidx.room.Insert
+    suspend fun insert(event: WatchEventEntity): Long
+
+    @Transaction
+    @Query("SELECT * FROM watch_events ORDER BY at DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<WatchEventRow>>
+
+    /** The latest event of [type] for an episode, to record an episode's start once per playback. */
+    @Query("SELECT * FROM watch_events WHERE anilistId = :anilistId AND episode = :episode AND type = :type ORDER BY at DESC LIMIT 1")
+    suspend fun latest(anilistId: Int, episode: Int, type: String): WatchEventEntity?
+
+    @Query("DELETE FROM watch_events")
+    suspend fun deleteAll()
+}

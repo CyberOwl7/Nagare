@@ -164,6 +164,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             useController = false
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+            // Transparent around the picture, so the blurred fill (AmbientBackdrop) shows in the bars.
+            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
 
         setContent {
@@ -723,6 +726,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
         }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
+            // Behind the video: a blurred copy of the picture in the black bars (fit mode only; not in PiP).
+            if (settings.ambientFill && settings.videoFit == VideoFit.FIT && !c.inPip) {
+                AmbientBackdrop({ playerView.videoSurfaceView as? SurfaceView }, playing = c.isPlaying)
+            }
             AndroidView(factory = { playerView }, modifier = Modifier.fillMaxSize())
             if (c.inPip) return@Box
 

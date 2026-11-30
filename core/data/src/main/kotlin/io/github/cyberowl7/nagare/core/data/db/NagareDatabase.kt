@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.data.db
 
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
 
@@ -11,9 +12,12 @@ import androidx.room.RoomDatabase
         EpisodeProgressEntity::class,
         PendingSyncEntity::class,
         AddonEntity::class,
+        WatchEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // 2: watch_events (Activity › History).
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 abstract class NagareDatabase : RoomDatabase() {
     abstract fun animeDao(): AnimeDao
@@ -22,4 +26,5 @@ abstract class NagareDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
     abstract fun syncDao(): SyncDao
     abstract fun addonDao(): AddonDao
+    abstract fun watchEventDao(): WatchEventDao
 }

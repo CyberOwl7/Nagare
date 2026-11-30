@@ -12,6 +12,7 @@ import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
@@ -110,7 +111,7 @@ class SyncRepositoryTest {
         val settings = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("settings.preferences_pb").also { it.delete() } })
         val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
         val catalog = CatalogRepository(aniList, db.animeDao())
-        library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog) { syncRequests++ }
+        library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
         sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
         accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog)

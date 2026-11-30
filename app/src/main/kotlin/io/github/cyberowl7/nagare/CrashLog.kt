@@ -44,6 +44,20 @@ object CrashLog {
         return listOfNotNull(own, system).joinToString("\n\n").ifEmpty { null }
     }
 
+    /**
+     * When the app last died of a native crash in libtorrent after [sinceMs] (epoch ms), or null. The crash's
+     * tombstone names the library; one Android kept without a trace counts too. Off the main thread.
+     */
+    fun torrentNativeCrashAfter(context: Context, sinceMs: Long): Long? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        return exits(context)
+            .filter { it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && it.timestamp > sinceMs }
+            .firstOrNull { exit ->
+                val trace = runCatching { exit.traceInputStream?.use { it.readBytes() } }.getOrNull()
+                trace == null || String(trace, Charsets.ISO_8859_1).contains("libtorrent4j")
+            }?.timestamp
+    }
+
     /** The report was seen: show it no more. Off the main thread. */
     fun dismiss(context: Context) {
         file(context).delete()

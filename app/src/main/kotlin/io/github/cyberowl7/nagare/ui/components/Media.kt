@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,11 +101,22 @@ fun PosterCard(
     badge: String? = null,
     progress: Float? = null,
 ) {
-    Column(modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick)) {
+    // Inside a screen with a selection (LocalAnimeSelection): a long press selects, and while anything is selected a
+    // tap selects or unselects instead of opening the show.
+    val selection = io.github.cyberowl7.nagare.ui.select.LocalAnimeSelection.current
+    val selected = selection?.contains(anime.id) == true
+    Column(
+        modifier.clip(MaterialTheme.shapes.medium).combinedClickable(
+            onClick = { if (selection?.active == true) selection.toggle(anime) else onClick() },
+            onLongClick = selection?.let { { it.toggle(anime) } },
+            onLongClickLabel = if (selection != null) "Select" else null,
+        ),
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium)) {
             Artwork(anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh))
             if (badge != null) Pill(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
             if (progress != null && progress > 0f) WatchProgress(progress, Modifier.align(Alignment.BottomCenter))
+            io.github.cyberowl7.nagare.ui.select.SelectedMark(selected, selection?.active == true, Modifier.align(Alignment.TopEnd))
         }
         Text(
             anime.title.preferred(titleLanguage),

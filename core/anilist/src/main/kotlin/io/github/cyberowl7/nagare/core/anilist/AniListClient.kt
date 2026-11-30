@@ -10,6 +10,7 @@ import io.github.cyberowl7.nagare.core.model.AnimeTitle
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.Recommendation
+import io.github.cyberowl7.nagare.core.model.RemoteActivity
 import io.github.cyberowl7.nagare.core.model.RelationType
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -257,6 +258,28 @@ class AniListClient(
         return lists.flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
             .mapNotNull { parseListEntry(it.jsonObject) }
             .distinctBy { it.remoteId }
+    }
+
+    /** [userId]'s latest anime list activities, newest first (what AniList's own history shows). */
+    suspend fun listActivities(userId: Int, page: Int = 1): List<RemoteActivity> {
+        val data = query(
+            "query (\$userId: Int, \$page: Int) { Page(page: \$page, perPage: 50) { activities(userId: \$userId, type: ANIME_LIST, sort: ID_DESC) { " +
+                "... on ListActivity { id status progress createdAt media { ...media } } } } } $MEDIA_FRAGMENT",
+            vars { put("userId", userId); put("page", page) },
+            auth = true,
+        )
+        val items = data.obj("Page")?.get("activities") as? JsonArray ?: return emptyList()
+        return items.mapNotNull { item ->
+            val o = item.jsonObject
+            val media = o.obj("media") ?: return@mapNotNull null
+            RemoteActivity(
+                id = o.int("id")?.toLong() ?: return@mapNotNull null,
+                anime = parseMedia(media),
+                status = o.string("status") ?: "",
+                progress = o.string("progress")?.takeIf { it.isNotBlank() },
+                createdAt = o.int("createdAt")?.toLong() ?: 0L,
+            )
+        }
     }
 
     /** Creates or updates the list entry for [entry]'s anime. */

@@ -1,0 +1,251 @@
+package io.github.cyberowl7.nagare.ui.select
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WatchLater
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.ShowFlag
+import io.github.cyberowl7.nagare.core.data.ShowFlags
+import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** Shows picked by long presses (Discover, Activity, Library, a show page's rails), for the action card. */
+class AnimeSelection {
+    private val items = mutableStateMapOf<Int, Anime>()
+    val active: Boolean get() = items.isNotEmpty()
+    val size: Int get() = items.size
+    val shows: List<Anime> get() = items.values.toList()
+    fun contains(id: Int) = id in items
+    fun toggle(anime: Anime) {
+        if (anime.id in items) items.remove(anime.id) else items[anime.id] = anime
+    }
+    fun clear() = items.clear()
+}
+
+/** The selection of the screen a poster or row is on; null where nothing can be selected. */
+val LocalAnimeSelection = compositionLocalOf<AnimeSelection?> { null }
+
+/** The tick on a selected poster; an empty ring on the others while a selection is open. */
+@Composable
+fun SelectedMark(selected: Boolean, selecting: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(selecting, modifier.padding(6.dp), enter = scaleIn(), exit = scaleOut()) {
+        Box(
+            Modifier.size(24.dp)
+                .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f), CircleShape)
+                .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/** What the action card can do to shows. */
+enum class ShowAction(val label: String, val icon: ImageVector) {
+    WATCHING("Watching", Icons.Filled.PlayCircle),
+    WATCH_LATER("Watch later", Icons.Filled.WatchLater),
+    MARK_WATCHED("Mark watched", Icons.Filled.CheckCircle),
+    REMOVE("Remove from library", Icons.Filled.Delete),
+    REMIND("Remind me", Icons.Filled.NotificationsActive),
+    NO_REMINDERS("No reminders", Icons.Filled.NotificationsOff),
+    IGNORE("Ignore", Icons.Filled.DoNotDisturbOn),
+    UNIGNORE("Stop ignoring", Icons.Filled.DoNotDisturbOn),
+    HIDE("Hide", Icons.Filled.VisibilityOff),
+    UNHIDE("Show again", Icons.Filled.Visibility),
+}
+
+data class ShowActionsState(
+    val flags: ShowFlags = ShowFlags(),
+    val statuses: Map<Int, ListStatus> = emptyMap(),
+    /** AniList is linked and syncing: the card offers to keep a change local. */
+    val linked: Boolean = false,
+)
+
+/**
+ * Applies the action card's actions. List changes go to AniList too unless the card's switch says otherwise;
+ * hide, ignore and reminders are Nagare's own.
+ */
+@HiltViewModel
+class ShowActionsViewModel @Inject constructor(
+    private val library: LibraryRepository,
+    private val settings: SettingsRepository,
+    accounts: AccountRepository,
+) : ViewModel() {
+    val state: StateFlow<ShowActionsState> = combine(
+        settings.showFlags,
+        library.library.map { items -> items.associate { it.entry.anilistId to it.entry.status } },
+        combine(accounts.account, settings.settings) { a, s -> a != null && !a.needsReauth && s.syncEnabled },
+    ) { flags, statuses, linked -> ShowActionsState(flags, statuses, linked) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShowActionsState())
+
+    /** The actions that make sense for [shows] as they are now. */
+    fun available(shows: List<Anime>, s: ShowActionsState = state.value): List<ShowAction> {
+        val ids = shows.map { it.id }
+        fun all(set: Set<Int>) = ids.isNotEmpty() && ids.all { it in set }
+        val statuses = ids.mapNotNull { s.statuses[it] }
+        return buildList {
+            if (statuses.size < ids.size || statuses.any { it != ListStatus.CURRENT }) add(ShowAction.WATCHING)
+            if (statuses.size < ids.size || statuses.any { it != ListStatus.PLANNING }) add(ShowAction.WATCH_LATER)
+            if (statuses.size < ids.size || statuses.any { it != ListStatus.COMPLETED }) add(ShowAction.MARK_WATCHED)
+            if (statuses.isNotEmpty()) add(ShowAction.REMOVE)
+            add(if (all(s.flags.remind)) ShowAction.NO_REMINDERS else ShowAction.REMIND)
+            add(if (all(s.flags.ignored)) ShowAction.UNIGNORE else ShowAction.IGNORE)
+            add(if (all(s.flags.hidden)) ShowAction.UNHIDE else ShowAction.HIDE)
+        }
+    }
+
+    fun apply(action: ShowAction, shows: List<Anime>, sync: Boolean) {
+        val ids = shows.map { it.id }
+        val toAniList = sync && state.value.linked
+        viewModelScope.launch {
+            when (action) {
+                ShowAction.WATCHING -> shows.forEach { library.setStatus(it, ListStatus.CURRENT, toAniList) }
+                ShowAction.WATCH_LATER -> shows.forEach { library.setStatus(it, ListStatus.PLANNING, toAniList) }
+                ShowAction.MARK_WATCHED -> shows.forEach { library.setStatus(it, ListStatus.COMPLETED, toAniList) }
+                ShowAction.REMOVE -> ids.forEach { library.remove(it, toAniList) }
+                ShowAction.REMIND -> settings.setShowFlag(ShowFlag.REMIND, ids, true)
+                ShowAction.NO_REMINDERS -> settings.setShowFlag(ShowFlag.REMIND, ids, false)
+                ShowAction.IGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, true)
+                ShowAction.UNIGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, false)
+                ShowAction.HIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, true)
+                ShowAction.UNHIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, false)
+            }
+        }
+    }
+}
+
+/**
+ * The floating card for [shows]: how many are picked, the actions that apply, and (with AniList linked) whether list
+ * changes go to AniList too (on by default). [onDone] runs after an action, and from the close button.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ShowActionCard(
+    shows: List<Anime>,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = if (shows.size == 1) "1 show selected" else "${shows.size} shows selected",
+    vm: ShowActionsViewModel = hiltViewModel(),
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var sync by rememberSaveable { mutableStateOf(true) }
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Clear selection") }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) {
+                vm.available(shows, state).forEach { action ->
+                    AssistChip(
+                        onClick = { vm.apply(action, shows, sync); onDone() },
+                        label = { Text(action.label) },
+                        leadingIcon = { Icon(action.icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
+                    )
+                }
+            }
+            if (state.linked) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { sync = !sync }.padding(top = 4.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Also update AniList", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (sync) "List changes sync to your AniList" else "List changes stay in Nagare",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = sync, onCheckedChange = { sync = it })
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A row for [anime]: tapping opens it ([onOpen]), a long press selects it, and while a selection is open a tap
+ * selects or unselects it. Selected rows are tinted.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.selectableShow(anime: Anime?, onOpen: () -> Unit): Modifier {
+    val selection = LocalAnimeSelection.current
+    val selected = anime != null && selection?.contains(anime.id) == true
+    val tint = MaterialTheme.colorScheme.secondaryContainer
+    return this
+        .then(if (selected) Modifier.background(tint) else Modifier)
+        .combinedClickable(
+            onClick = { if (anime != null && selection?.active == true) selection.toggle(anime) else onOpen() },
+            onLongClick = if (anime != null && selection != null) ({ selection.toggle(anime) }) else null,
+            onLongClickLabel = if (selection != null) "Select" else null,
+        )
+}

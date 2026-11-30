@@ -9,7 +9,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
@@ -124,7 +127,14 @@ class AppSmokeTest {
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun tab(label: String) = compose.onAllNodes(hasText(label)).onFirst().performClick()
+    // The tab bar shows icons only: its tabs are found by name (content description).
+    private fun tab(label: String) = compose.onAllNodes(hasContentDescription(label)).onFirst().performClick()
+
+    /** A header pill entry: its label shows when there's room, else its icon carries the name. */
+    private fun pill(label: String) = (hasText(label, substring = true) or hasContentDescription(label, substring = true)) and
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+
+    private fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
 
     @Test
     fun `main screens render and navigate`() {
@@ -161,14 +171,14 @@ class AppSmokeTest {
         tab("Library")
         waitForText("3 new")
         screenshot("03-library")
-        // A side swipe moves to the next list, and its chip follows.
-        compose.onRoot().performTouchInput { swipeLeft() }
+        // A side swipe in the top half (away from the tab bar) moves to the next list, and the header's pill follows.
+        compose.onRoot().performTouchInput { swipe(Offset(width * 0.9f, height * 0.3f), Offset(width * 0.1f, height * 0.3f), 300) }
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("Planning", substring = true) and isSelected()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(pill("Planning") and isSelected()).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onAllNodes(hasText("Watching", substring = true)).onFirst().performClick()
+        compose.onAllNodes(pill("Watching")).onFirst().performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("Watching", substring = true) and isSelected()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(pill("Watching") and isSelected()).fetchSemanticsNodes().isNotEmpty()
         }
 
         // The show page: hero, seasons from the relation chain, episodes with metadata, recommendations.
@@ -179,9 +189,15 @@ class AppSmokeTest {
         scrollTo("6. Chapter 6") // ani.zip titles and thumbnails, further down the page
         scrollTo("Quiet Orbit") // "More like this", at the bottom
         screenshot("05-show-more")
-        compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
+        // No back arrow on a show page: Back (or pulling it down) closes it.
+        back()
 
         tab("Activity")
+        // Activity's second page: History, Nagare's own record (AniList's needs an account).
+        compose.onAllNodes(pill("History")).onFirst().performClick()
+        waitForText("Log in to AniList to compare", substring = true)
+        screenshot("10-history")
+        compose.onAllNodes(pill("Now")).onFirst().performClick()
         compose.onAllNodes(hasContentDescription("Settings")).onFirst().performClick()
         waitForText("Appearance")
         waitForText("Dark")

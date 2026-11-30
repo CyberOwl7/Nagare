@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -242,6 +243,45 @@ class DetailsViewModel @Inject constructor(
     fun removeFromList() = withAnime { library.remove(it.id) }
 
     /** Marks [episode] watched, or unwatched when it shows as watched (by its mark, or by the list's progress). */
+    private val _staged = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+
+    /**
+     * Episode marks waiting for Save (episode → watched): tapping an episode's mark, or swiping it, stages the change
+     * instead of making it at once.
+     */
+    val staged: StateFlow<Map<Int, Boolean>> = _staged.asStateFlow()
+
+    /** Flips [episode]'s mark, as it will be after Save; flipping it back drops the change. */
+    fun stage(episode: Int) {
+        val actual = state.value.isWatched(episode)
+        _staged.update { m ->
+            val target = !(m[episode] ?: actual)
+            if (target == actual) m - episode else m + (episode to target)
+        }
+    }
+
+    /** Stages every episode up to [episode] as watched (a long press on its mark). */
+    fun stageUpTo(episode: Int) {
+        val s = state.value
+        _staged.update { m -> m + episodeList(s).map { it.number }.filter { it <= episode && !s.isWatched(it) }.associateWith { true } }
+    }
+
+    fun discardStaged() = _staged.update { emptyMap() }
+
+    /** Applies the staged marks; [sync] false keeps them off AniList. */
+    fun saveStaged(sync: Boolean) {
+        val changes = _staged.value
+        _staged.update { emptyMap() }
+        withAnime { anime ->
+            for ((ep, _) in changes.filterValues { it }.toSortedMap()) library.markWatched(anime, ep, sync)
+            for (ep in changes.filterValues { !it }.keys.sortedDescending()) {
+                library.markUnwatched(anime, ep, sync)
+                // Counted by the list's progress too: move it back, or the episode would stay watched.
+                if ((state.value.entry?.progress ?: 0) >= ep) library.setProgress(anime, ep - 1, sync)
+            }
+        }
+    }
+
     fun toggleWatched(episode: Int) = withAnime { anime ->
         val s = state.value
         if (!s.isWatched(episode)) return@withAnime library.markWatched(anime, episode)

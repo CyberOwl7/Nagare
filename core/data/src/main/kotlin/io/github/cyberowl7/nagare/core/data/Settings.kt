@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.cyberowl7.nagare.core.model.FeedLayout
@@ -17,6 +18,7 @@ import io.github.cyberowl7.nagare.core.model.StreamPreferences
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.torrent.TorrentSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -28,7 +30,11 @@ enum class SubtitleRenderMode { OVERLAY_OPEN_GL, OVERLAY_CANVAS, EFFECTS_OPEN_GL
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
 /** Where the Activity / Discover / Library tabs sit: docked at the bottom, floating above content, or at the top. */
-enum class TabBarPosition { BOTTOM, FLOATING, TOP }
+/** Where the floating tab bar sits (the old docked and floating bottom bars both read as BOTTOM). */
+enum class TabBarPosition { BOTTOM, TOP }
+
+/** The tab the app opens on. */
+enum class HomeTab { ACTIVITY, DISCOVER, LIBRARY }
 
 /** 12- or 24-hour times; SYSTEM follows the phone's own setting (not just the language's habit). */
 enum class ClockFormat { SYSTEM, H12, H24 }
@@ -73,7 +79,10 @@ data class AppSettings(
     /** ISO 639 codes, e.g. "ja" and "en". Empty = player default. */
     val preferredAudioLanguage: String = "ja",
     val preferredSubtitleLanguage: String = "en",
-    val torrent: TorrentSettings = TorrentSettings(),
+    /** The fast (threaded) disk engine is the default; [fastDiskFallbackAt] turns it off after it crashed. */
+    val torrent: TorrentSettings = TorrentSettings(threadedDiskIo = true),
+    /** When the fast disk engine was turned off because Nagare crashed in it (epoch ms); 0 = it's in use. */
+    val fastDiskFallbackAt: Long = 0,
     val wifiOnly: Boolean = false,
     /** Overrides the AniList client id baked into the build. */
     val aniListClientId: String = "",
@@ -83,6 +92,14 @@ data class AppSettings(
     /** Android 12+ wallpaper colours instead of Nagare's own palette. */
     val dynamicColor: Boolean = false,
     val tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
+    val defaultTab: HomeTab = HomeTab.ACTIVITY,
+    /**
+     * Sideways swipes on the start screen are split by where they start: the half on the tab bar's side changes
+     * tabs, the other the tab's pages. True turns that around.
+     */
+    val swipeZonesInverted: Boolean = false,
+    /** Fill the player's black bars with a blurred copy of the picture. */
+    val ambientFill: Boolean = true,
     /** Optional TMDB API key (v3) or read access token (v4) for higher-resolution backdrops. */
     val tmdbApiKey: String = "",
     /** Start the best stream right away when an episode is tapped; a long press still shows the list. */
@@ -105,6 +122,20 @@ data class AppSettings(
     val playerGestures: Boolean = true,
     /** Settings → Debug: records what the player and torrent engine do, to share when something goes wrong. */
     val debugMode: Boolean = false,
+)
+
+enum class ShowFlag { HIDDEN, IGNORED, REMIND }
+
+/**
+ * Per-show marks: [hidden] shows are left out of Discover (rows, search, grids); [ignored] ones out of Activity's
+ * continue watching and upcoming episodes, and out of release alerts; [remind] ones get release alerts even when not
+ * in a list status that has them; [muted] ones get none.
+ */
+data class ShowFlags(
+    val hidden: Set<Int> = emptySet(),
+    val ignored: Set<Int> = emptySet(),
+    val remind: Set<Int> = emptySet(),
+    val muted: Set<Int> = emptySet(),
 )
 
 /** Presets offered for the torrent cache, in MiB; 0 = no limit. */
@@ -157,6 +188,9 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val alertStatuses = stringPreferencesKey("alert_statuses")
         val alertInterval = intPreferencesKey("alert_interval_min")
         val mutedAlerts = stringSetPreferencesKey("muted_alerts")
+        val hiddenShows = stringSetPreferencesKey("hidden_shows")
+        val ignoredShows = stringSetPreferencesKey("ignored_shows")
+        val remindShows = stringSetPreferencesKey("remind_shows")
         val alertAutoDownload = booleanPreferencesKey("alert_auto_download")
         val alertDownloadCharging = booleanPreferencesKey("alert_download_charging")
         val subScale = floatPreferencesKey("sub_scale")
@@ -169,7 +203,13 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val videoFit = stringPreferencesKey("video_fit")
         val playerGestures = booleanPreferencesKey("player_gestures")
         val debugMode = booleanPreferencesKey("debug_mode")
-        val threadedDiskIo = booleanPreferencesKey("mapped_disk_io_test") // the key it had as the memory-mapped engine
+        // A new key: the old one ("mapped_disk_io_test") was debug mode's crash test, off unless turned on.
+        val fastDiskEngine = booleanPreferencesKey("fast_disk_engine")
+        val fastDiskFallbackAt = longPreferencesKey("fast_disk_fallback_at")
+        val fastDiskCheckedAt = longPreferencesKey("fast_disk_checked_at")
+        val defaultTab = stringPreferencesKey("default_tab")
+        val swipeZonesInverted = booleanPreferencesKey("swipe_zones_inverted")
+        val ambientFill = booleanPreferencesKey("ambient_fill")
     }
 
     val settings: Flow<AppSettings> = store.data.map { p ->
@@ -195,9 +235,13 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
                 cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
                 preload = p[K.preload] ?: d.torrent.preload,
-                // An experiment of debug mode's: turning debug mode off goes back to the safe default.
-                threadedDiskIo = (p[K.threadedDiskIo] ?: d.torrent.threadedDiskIo) && (p[K.debugMode] ?: d.debugMode),
+                // After a crash in it, the plain engine until turned on again.
+                threadedDiskIo = (p[K.fastDiskEngine] ?: d.torrent.threadedDiskIo) && (p[K.fastDiskFallbackAt] ?: 0L) == 0L,
             ),
+            fastDiskFallbackAt = p[K.fastDiskFallbackAt] ?: d.fastDiskFallbackAt,
+            defaultTab = enumOr(p[K.defaultTab], d.defaultTab),
+            swipeZonesInverted = p[K.swipeZonesInverted] ?: d.swipeZonesInverted,
+            ambientFill = p[K.ambientFill] ?: d.ambientFill,
             wifiOnly = p[K.wifiOnly] ?: d.wifiOnly,
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
             syncEnabled = p[K.syncEnabled] ?: d.syncEnabled,
@@ -242,6 +286,25 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
 
     /** Shows whose release notifications the user turned off on their page. */
     val mutedAlerts: Flow<Set<Int>> = store.data.map { p -> p[K.mutedAlerts].orEmpty().mapNotNull { it.toIntOrNull() }.toSet() }
+
+    /** Shows the user marked (the action card): hidden from Discover, ignored by Activity and alerts, reminded of. */
+    val showFlags: Flow<ShowFlags> = store.data.map { p ->
+        fun ids(k: Preferences.Key<Set<String>>) = p[k].orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+        ShowFlags(hidden = ids(K.hiddenShows), ignored = ids(K.ignoredShows), remind = ids(K.remindShows), muted = ids(K.mutedAlerts))
+    }.distinctUntilChanged()
+
+    /** Sets [flag] on or off for [ids]. Reminding unmutes a show's alerts; muting ends a reminder. */
+    suspend fun setShowFlag(flag: ShowFlag, ids: Collection<Int>, on: Boolean) = store.edit { p ->
+        val key = when (flag) {
+            ShowFlag.HIDDEN -> K.hiddenShows
+            ShowFlag.IGNORED -> K.ignoredShows
+            ShowFlag.REMIND -> K.remindShows
+        }
+        val add = ids.map { it.toString() }.toSet()
+        p[key] = if (on) p[key].orEmpty() + add else p[key].orEmpty() - add
+        if (flag == ShowFlag.REMIND && on) p[K.mutedAlerts] = p[K.mutedAlerts].orEmpty() - add
+        if (flag == ShowFlag.REMIND && !on) p[K.mutedAlerts] = p[K.mutedAlerts].orEmpty() + add
+    }
 
     suspend fun current(): AppSettings = settings.first()
 
@@ -310,7 +373,21 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setVideoFit(v: VideoFit) = store.edit { it[K.videoFit] = v.name }
     suspend fun setPlayerGestures(v: Boolean) = store.edit { it[K.playerGestures] = v }
     suspend fun setDebugMode(v: Boolean) = store.edit { it[K.debugMode] = v }
-    suspend fun setThreadedDiskIo(v: Boolean) = store.edit { it[K.threadedDiskIo] = v }
+    /** Turning the fast disk engine on also ends a fallback after a crash. */
+    suspend fun setThreadedDiskIo(v: Boolean) = store.edit {
+        it[K.fastDiskEngine] = v
+        if (v) it.remove(K.fastDiskFallbackAt)
+    }
+
+    /** Nagare crashed in the fast disk engine at [atMs]: the plain one is used until it's turned on again. */
+    suspend fun fallBackFromFastDisk(atMs: Long) = store.edit { it[K.fastDiskFallbackAt] = atMs }
+
+    /** Up to when Android's exit records were checked for crashes in the fast disk engine. */
+    suspend fun fastDiskCheckedAt(): Long = store.data.first()[K.fastDiskCheckedAt] ?: 0L
+    suspend fun setFastDiskCheckedAt(atMs: Long) = store.edit { it[K.fastDiskCheckedAt] = atMs }
+    suspend fun setDefaultTab(v: HomeTab) = store.edit { it[K.defaultTab] = v.name }
+    suspend fun setSwipeZonesInverted(v: Boolean) = store.edit { it[K.swipeZonesInverted] = v }
+    suspend fun setAmbientFill(v: Boolean) = store.edit { it[K.ambientFill] = v }
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
         val current = it[K.mutedAlerts].orEmpty()
         it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()

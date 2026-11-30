@@ -80,6 +80,7 @@ class PlayerViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val chapterReader: ChapterReader,
     private val aniSkip: AniSkipClient,
+    private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -227,6 +228,8 @@ class PlayerViewModel @Inject constructor(
         if (generation != playing || markersFor == generation || media.generation != generation || durationMs <= 0) return
         markersFor = generation
         val a = anime
+        // History: the episode started (once per sitting).
+        if (a != null) appScope.launch { runCatching { history.recordStart(a, r.episode) } }
         var fromChapters = emptyList<SkipSegment>()
         var fromAniSkip = emptyList<SkipSegment>()
         fun publish(chapters: List<Chapter>? = null) {
@@ -351,6 +354,8 @@ class PlayerViewModel @Inject constructor(
     fun onEnded(generation: Int, durationMs: Long) {
         if (generation != published?.first) return
         onProgress(generation, durationMs, durationMs, force = true)
+        val (_, r) = published ?: return
+        anime?.let { a -> appScope.launch { runCatching { history.record(a, io.github.cyberowl7.nagare.core.model.WatchEventType.ENDED, r.episode) } } }
         viewModelScope.launch {
             if (settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
         }

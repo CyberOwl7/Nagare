@@ -68,7 +68,6 @@ import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
-import io.github.cyberowl7.nagare.ui.TabHeader
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -133,6 +132,8 @@ data class DiscoverState(
     val inLibrary: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val feed: FeedLayout = FeedLayout(),
+    /** Shows marked "Hide" (the action card): left out of rows and search. */
+    val hidden: Set<Int> = emptySet(),
 )
 
 @OptIn(FlowPreview::class)
@@ -157,8 +158,8 @@ class DiscoverViewModel @Inject constructor(
         rows,
         search,
         library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
-        settings.settings.map { it.titleLanguage to it.discoverFeed },
-    ) { r, s, ids, (lang, feed) -> DiscoverState(r, s, ids, lang, feed) }
+        combine(settings.settings, settings.showFlags) { st, flags -> Triple(st.titleLanguage, st.discoverFeed, flags.hidden) },
+    ) { r, s, ids, (lang, feed, hidden) -> DiscoverState(r, s, ids, lang, feed, hidden) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
     init {
@@ -248,26 +249,32 @@ class DiscoverViewModel @Inject constructor(
 fun DiscoverScreen(
     onOpen: (Int) -> Unit,
     onBrowse: (BrowseKind, String?) -> Unit,
-    onOpenSettings: () -> Unit,
+    /** The search box shows after the header's search button (or while it holds text). */
+    searchOpen: Boolean = true,
+    /** The header's "Customize feed" button opens the editor; [onEditDone] closes it. */
+    editing: Boolean = false,
+    onEditDone: () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(bottom = 24.dp),
     vm: DiscoverViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var editing by rememberSaveable { mutableStateOf(false) }
-    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed) { editing = false }
+    if (editing) FeedEditor(state.feed, state.rows.genres, vm::editFeed, vm::resetFeed, onEditDone)
     Column(Modifier.fillMaxSize()) {
-        TabHeader("Discover", onOpenSettings) {
-            IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Tune, contentDescription = "Customize feed") }
+        val showSearch = searchOpen || vm.query.isNotBlank()
+        if (showSearch) {
+            Box(Modifier.padding(top = contentPadding.calculateTopPadding())) { SearchField(vm.query, vm::onQueryChange) }
         }
-        SearchField(vm.query, vm::onQueryChange)
+        val padding = if (showSearch) PaddingValues(bottom = contentPadding.calculateBottomPadding()) else contentPadding
         if (vm.query.isNotBlank()) {
-            SearchResultsGrid(state, vm.query, onOpen)
+            SearchResultsGrid(state, vm.query, onOpen, padding)
             return@Column
         }
         val r = state.rows
         val feed = state.feed
-        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them).
-        fun fresh(list: List<Anime>?) = list.orEmpty().filter { !feed.hideInLibrary || it.id !in state.inLibrary }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them), and
+        // hidden shows always.
+        fun fresh(list: List<Anime>?) = list.orEmpty().filter { (!feed.hideInLibrary || it.id !in state.inLibrary) && it.id !in state.hidden }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (r.error != null && r.rows.isEmpty()) {
                 item { MessageBox(r.error, Modifier.padding(top = 48.dp), "Retry", vm::refresh) }
             }
@@ -435,7 +442,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit) {
+private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit, padding: PaddingValues) {
     val s = state.search
     when {
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
@@ -443,11 +450,11 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
         query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
         else -> LazyVerticalGrid(
             columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            items(s.items, key = { it.id }) { anime ->
+            items(s.items.filter { it.id !in state.hidden }, key = { it.id }) { anime ->
                 PosterCard(
                     anime,
                     state.titleLanguage,

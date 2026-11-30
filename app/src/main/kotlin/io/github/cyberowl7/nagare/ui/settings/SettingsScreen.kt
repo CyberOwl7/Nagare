@@ -59,6 +59,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.input.KeyboardType
 import io.github.cyberowl7.nagare.core.data.TabBarPosition
+import io.github.cyberowl7.nagare.core.data.HomeTab
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
@@ -105,6 +107,13 @@ fun SettingsScreen(
             ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
                 vm.update { setTabBarPosition(p) }
             }
+            ChoiceRow("Open on", HomeTab.entries, s.defaultTab, ::homeTabLabel) { t -> vm.update { setDefaultTab(t) } }
+            SwitchRow(
+                "Swap swipe areas",
+                s.swipeZonesInverted,
+                hint = if (s.swipeZonesInverted) "Swiping on the tab bar's half of the screen changes a tab's pages; the other half changes tabs"
+                else "Swiping on the tab bar's half of the screen changes tabs; the other half changes a tab's pages (History, library lists)",
+            ) { v -> vm.update { setSwipeZonesInverted(v) } }
             SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
                 vm.update { setFloatingContinue(v) }
             }
@@ -206,6 +215,11 @@ fun SettingsScreen(
             ) { v -> vm.update { setAutoPickStream(v) } }
             SwitchRow("Suggest another source when a stream is slow", s.slowStreamPrompt) { v -> vm.update { setSlowStreamPrompt(v) } }
             SwitchRow("Play next episode automatically", s.autoPlayNext) { v -> vm.update { setAutoPlayNext(v) } }
+            SwitchRow(
+                "Fill black bars",
+                s.ambientFill,
+                hint = "Shows a blurred copy of the picture where it doesn't fill the screen",
+            ) { v -> vm.update { setAmbientFill(v) } }
             SliderRow(
                 "Count as watched after ${(s.completionThreshold * 100).roundToInt()}%",
                 s.completionThreshold, 0.5f..1f, steps = 9,
@@ -246,6 +260,17 @@ fun SettingsScreen(
                 hint = "Fetches the first few MB of the episode you'll likely play next (on a show page, and near the end of " +
                     "an episode), so it starts at once. Only on unmetered networks.",
             ) { v -> vm.update { setPreload(v) } }
+            SwitchRow(
+                "Fast disk engine",
+                s.torrent.threadedDiskIo,
+                hint = if (s.fastDiskFallbackAt > 0) {
+                    "Turned off after Nagare crashed in it (${LocalFormats.current.day(java.time.Instant.ofEpochMilli(s.fastDiskFallbackAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}); the plain engine is " +
+                        "used instead. Turn it on to try again. Applies after restarting Nagare."
+                } else {
+                    "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. Should Nagare " +
+                        "crash in it, the plain engine takes over. Applies after restarting Nagare."
+                },
+            ) { v -> vm.update { setThreadedDiskIo(v) } }
             SliderRow(
                 "Upload limit: " + (if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s") +
                     " (a network's own limit comes first)",
@@ -360,12 +385,6 @@ fun SettingsScreen(
                     "shared and fixed. Uses more battery and storage: turn it off when done.",
             ) { v -> vm.update { setDebugMode(v) } }
             if (s.debugMode) {
-                SwitchRow(
-                    "Fast disk engine (test)",
-                    s.torrent.threadedDiskIo,
-                    hint = "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. " +
-                        "It crashed Nagare until the torrent library was rebuilt with thread-safe OpenSSL. Applies after restarting Nagare.",
-                ) { v -> vm.update { setThreadedDiskIo(v) } }
                 val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
                 val shareScope = rememberCoroutineScope()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -399,8 +418,13 @@ private fun sizeLabel(v: UiSize) = when (v) {
 
 private fun tabBarLabel(p: TabBarPosition) = when (p) {
     TabBarPosition.BOTTOM -> "Bottom"
-    TabBarPosition.FLOATING -> "Floating"
     TabBarPosition.TOP -> "Top"
+}
+
+private fun homeTabLabel(t: HomeTab) = when (t) {
+    HomeTab.ACTIVITY -> "Activity"
+    HomeTab.DISCOVER -> "Discover"
+    HomeTab.LIBRARY -> "Library"
 }
 
 private fun leadLabel(minutes: Int) = when {

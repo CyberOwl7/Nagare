@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PlayArrow
@@ -112,6 +114,7 @@ import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(
     onBack: () -> Unit,
@@ -135,16 +138,35 @@ fun DetailsScreen(
         }
     }
     val anime = state.anime
-    Box(Modifier.fillMaxSize()) {
+    val staged by vm.staged.collectAsStateWithLifecycle()
+    var actionsOpen by remember { mutableStateOf(false) }
+    // A selection of marks to save: Back first drops it.
+    androidx.activity.compose.BackHandler(enabled = staged.isNotEmpty()) { vm.discardStaged() }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
             anime == null && state.loadError != null -> MessageBox(state.loadError!!)
             anime == null -> LoadingBox()
-            else -> DetailsContent(state, anime, vm, onOpen, onSwitchSeason)
+            else -> DetailsContent(state, anime, vm, staged, onOpen, onSwitchSeason, onMore = { actionsOpen = true })
         }
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.statusBarsPadding().padding(8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape),
-        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+        // No back arrow: pull the page down, or use Back.
+        androidx.compose.animation.AnimatedVisibility(
+            staged.isNotEmpty(),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
+            enter = androidx.compose.animation.slideInVertically { it },
+            exit = androidx.compose.animation.slideOutVertically { it },
+        ) {
+            SaveMarksCard(staged, onSave = vm::saveStaged, onCancel = vm::discardStaged)
+        }
+    }
+    if (actionsOpen && anime != null) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { actionsOpen = false }) {
+            io.github.cyberowl7.nagare.ui.select.ShowActionCard(
+                listOf(anime),
+                onDone = { actionsOpen = false },
+                title = anime.title.preferred(state.titleLanguage),
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            )
+        }
     }
     state.sheet?.let { sheet ->
         val network by vm.networkOutlook.collectAsStateWithLifecycle()
@@ -156,7 +178,15 @@ fun DetailsScreen(
 }
 
 @Composable
-private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewModel, onOpen: (Int) -> Unit, onSwitchSeason: (Int) -> Unit) {
+private fun DetailsContent(
+    state: DetailsState,
+    anime: Anime,
+    vm: DetailsViewModel,
+    staged: Map<Int, Boolean>,
+    onOpen: (Int) -> Unit,
+    onSwitchSeason: (Int) -> Unit,
+    onMore: () -> Unit,
+) {
     // Remembered: a long show has a thousand episodes, and this recomposes on every state change (the stream sheet).
     val episodes = remember(state.anime, state.episodes) { vm.episodeList(state) }
     val watchedCount = remember(episodes, state.progress, state.entry?.progress) {
@@ -164,9 +194,9 @@ private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewMod
     }
     val lang = state.titleLanguage
     val chain = state.seasons
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (staged.isEmpty()) 32.dp else 160.dp)) {
         item { Hero(anime, state) }
-        item { Actions(state, anime, vm) }
+        item { Actions(state, anime, vm, onMore) }
         if (anime.genres.isNotEmpty()) {
             item {
                 FlowRow(
@@ -225,26 +255,30 @@ private fun DetailsContent(state: DetailsState, anime: Anime, vm: DetailsViewMod
             }
         }
         items(episodes, key = { it.number }) { ep ->
-            val watched = state.isWatched(ep.number)
-            // A side swipe marks the episode watched (or unwatched) and springs back.
+            val pending = staged[ep.number]
+            val watched = pending ?: state.isWatched(ep.number)
+            // A side swipe stages the episode watched (or unwatched) and springs back; Save makes it so.
             val swipe = rememberSwipeToDismissBoxState()
             val swipeScope = rememberCoroutineScope()
             SwipeToDismissBox(
                 swipe,
                 backgroundContent = { SwipeBackground(watched) },
                 onDismiss = {
-                    vm.toggleWatched(ep.number)
+                    vm.stage(ep.number)
                     swipeScope.launch { swipe.reset() }
                 },
             ) {
                 EpisodeCard(
                     ep,
                     state.progress[ep.number],
-                    listWatched = (state.entry?.progress ?: 0) >= ep.number,
+                    watched = watched,
+                    pending = pending != null,
                     fallbackImage = anime.bannerUrl ?: anime.coverUrl,
-                    onClick = { vm.playEpisode(ep.number) },
+                    // While marks are being picked, a tap picks another one instead of playing.
+                    onClick = { if (staged.isNotEmpty()) vm.stage(ep.number) else vm.playEpisode(ep.number) },
                     onLongClick = { vm.openStreams(ep.number) },
-                    onToggleWatched = { vm.toggleWatched(ep.number) },
+                    onToggleWatched = { vm.stage(ep.number) },
+                    onMarkUpTo = { vm.stageUpTo(ep.number) },
                 )
             }
         }
@@ -350,7 +384,7 @@ private fun Hero(anime: Anime, state: DetailsState) {
 
 /** Play/resume, and the list entry: status and how many episodes are watched. */
 @Composable
-private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
+private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onMore: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.nextEpisode?.let { ep ->
@@ -429,6 +463,8 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel) {
                 Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
                 IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "One episode more") }
             }
+            // The action card of Discover and Activity, for this show: watch later, remind, ignore, hide...
+            IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "More actions") }
         }
     }
 }
@@ -460,15 +496,17 @@ private fun isNew(ep: Episode, watched: Boolean): Boolean {
 private fun EpisodeCard(
     ep: Episode,
     progress: EpisodeProgress?,
-    listWatched: Boolean,
+    /** As it will be after Save ([pending]: changed and not saved yet). */
+    watched: Boolean,
+    pending: Boolean,
     fallbackImage: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleWatched: () -> Unit,
+    onMarkUpTo: () -> Unit,
 ) {
-    val watched = progress?.watched == true || listWatched
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+        Modifier.fillMaxWidth().background(if (pending) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Choose a source")
             .padding(horizontal = 16.dp, vertical = LocalUiDims.current.rowPadding),
         verticalAlignment = Alignment.Top,
@@ -515,7 +553,16 @@ private fun EpisodeCard(
                 )
             }
         }
-        IconButton(onClick = onToggleWatched) {
+        // Tap: stage this episode; hold: every episode up to here.
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                onClick = onToggleWatched,
+                onLongClick = onMarkUpTo,
+                onClickLabel = if (watched) "Mark unwatched" else "Mark watched",
+                onLongClickLabel = "Mark watched up to here",
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 if (watched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                 contentDescription = if (watched) "Mark unwatched" else "Mark watched",
@@ -645,4 +692,45 @@ private fun OutlookBadge(outlook: StreamOutlook) {
     }
     val rate = outlook.expectedBytesPerSec?.takeIf { it > 0 }?.let { " · ~${formatRate(it)}" }.orEmpty()
     Badge(outlook.verdict.label + rate, color)
+}
+
+/** The marks waiting for Save, with the switch for AniList (when linked). */
+@Composable
+private fun SaveMarksCard(
+    staged: Map<Int, Boolean>,
+    onSave: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    actions: io.github.cyberowl7.nagare.ui.select.ShowActionsViewModel = hiltViewModel(),
+) {
+    val linked by actions.state.collectAsStateWithLifecycle()
+    var sync by remember { mutableStateOf(true) }
+    val watched = staged.count { it.value }
+    val unwatched = staged.size - watched
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(
+                listOfNotNull(
+                    watched.takeIf { it > 0 }?.let { if (it == 1) "1 episode watched" else "$it episodes watched" },
+                    unwatched.takeIf { it > 0 }?.let { if (it == 1) "1 episode unwatched" else "$it episodes unwatched" },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            if (linked.linked) {
+                Row(Modifier.fillMaxWidth().clickable { sync = !sync }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Also update AniList", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = sync, onCheckedChange = { sync = it })
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.TextButton(onClick = onCancel) { Text("Cancel") }
+                androidx.compose.material3.Button(onClick = { onSave(sync) }, modifier = Modifier.padding(start = 8.dp)) { Text("Save") }
+            }
+        }
+    }
 }

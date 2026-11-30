@@ -1,5 +1,16 @@
 ### Added
 
+- A new start screen: Activity, Discover and Library as icons in a floating tab bar (at the bottom, or on top in
+  Settings), each tab's pages in a bar at the top (Activity: Now and History; Library: its lists). Swiping on the
+  tab bar's half of the screen changes tabs, on the other half a tab's pages; the bars slide away while scrolling
+  down. Settings → Appearance: the tab Nagare opens on, and swapping the swipe halves.
+- Activity › History: what Nagare recorded (episodes started, watched to the end, counted as watched, seasons
+  finished, list changes) and what AniList knows, each alone or side by side, tagged where they differ.
+- Long-press shows in Discover, Activity and Library to select several: add them to a list, watch later, mark
+  watched, remove, hide, ignore or get reminded of new episodes, with or without updating AniList. A show page's
+  ⋮ button offers the same.
+- The player fills black bars with a blurred copy of the picture (Settings → Playback).
+
 - Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
   no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
   speed-test servers. It shows how many seeders each quality needs there and suggests download and upload limits,
@@ -18,6 +29,13 @@
 - Streams start and seek sooner: only the next few seconds are requested with deadlines, sequential download fetches
   the rest in order, and the pieces a player reads before the first frame stay first in line while it jumps between
   the file's start and end.
+
+- Screens slide in as cards and back out the same way, without half-faded frames; show pages come up from the
+  bottom and close by pulling them down (no back arrow).
+- Marking episodes watched in the episode list now waits for Save; holding an episode's mark marks every episode up
+  to it.
+- The fast disk engine is on by default. Should Nagare crash in it, the plain engine takes over until you turn it on
+  again (Settings → Torrents).
 
 ### Fixed
 
