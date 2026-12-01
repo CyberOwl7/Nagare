@@ -3,6 +3,8 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`scripts/release.sh`); don't edit this file on a branch.
 
+## 0.7.1 - 2026-12-01
+
 ## 0.7.0 - 2026-12-01
 
 ## 0.2.0 - 2026-12-01
