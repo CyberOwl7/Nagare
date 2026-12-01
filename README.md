@@ -127,8 +127,8 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 
 ## Getting started
 
-1. Install the APK for your device from the [Releases](../../releases) page. `arm64-v8a` fits nearly all phones,
-   and `universal` works everywhere.
+1. Install the APK for your device from the [Releases](../../releases) page. Only `arm64-v8a` is built, which fits nearly all
+   phones (not 32-bit or x86 devices).
 2. **Add a stream source:** the gear icon → Stream sources, then paste a Stremio addon manifest URL
    (`https://…/manifest.json`).
 3. **Optional: connect AniList** (the gear icon → AniList). The [AniList guide](docs/guides/anilist.md) walks
@@ -189,12 +189,12 @@ GitHub, like the Windows build files.
 | Script | What it does |
 |---|---|
 | `scripts/setup-sdk.sh` | Installs the Android SDK pieces (command-line tools, platform 37.2, build tools) and writes `local.properties`. Safe to run again. |
-| `scripts/build-debug.sh` | Debug APKs (one per ABI plus universal) → `dist/` |
+| `scripts/build-debug.sh` | Debug APK (arm64-v8a) → `dist/` |
 | `scripts/build-release.sh` | Signed, minified release APKs → `dist/`. Needs `NAGARE_KEYSTORE`, `NAGARE_KEYSTORE_PASSWORD`, `NAGARE_KEY_ALIAS` and `NAGARE_KEY_PASSWORD`. `ANILIST_CLIENT_ID` is optional. |
 | `scripts/rebuild.sh` | Full rebuild from scratch: deletes all build outputs and caches, then builds debug and (with the release variables set) release APKs → `dist/`. Exits with 2 if the release build was skipped. |
 | `scripts/run.sh` | Builds, installs and launches the debug app on the connected device or emulator |
 | `scripts/install-release.sh` | Installs the release APK from `dist/` on the connected device |
-| `scripts/send-apk.sh [apk]` | Sends the newest universal APK in `dist/` (or the given one) to a phone over Wi-Fi. Needs Node.js. |
+| `scripts/send-apk.sh [apk]` | Sends the newest APK in `dist/` (or the given one) to a phone over Wi-Fi. Needs Node.js. |
 | `scripts/pick-branch.sh` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it |
 | `scripts/test.sh` | All unit tests (JVM, Robolectric UI smoke test, torrent engine against a local seeder) |
 | `scripts/check.sh` | What CI runs: tests, Android lint, debug build |

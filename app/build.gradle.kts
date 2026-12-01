@@ -60,13 +60,13 @@ android {
         }
     }
 
-    // One APK per ABI (native torrent + libass + FFmpeg libraries are large) plus a universal one.
+    // arm64-v8a only (native torrent + libass + FFmpeg libraries are large; nearly every phone is arm64).
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = true
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 

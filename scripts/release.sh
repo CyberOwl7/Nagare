@@ -69,7 +69,7 @@ build_ok=1
 NAGARE_PULLED=1 bash scripts/build-release.sh || build_ok=""
 shopt -s nullglob
 apks=(dist/nagare-"$version"-*-release.apk)
-[ -n "$build_ok" ] && [ -f "dist/nagare-$version-universal-release.apk" ] || undo "the build failed (or made no universal APK)"
+[ -n "$build_ok" ] && [ -f "dist/nagare-$version-arm64-v8a-release.apk" ] || undo "the build failed (or made no arm64-v8a APK)"
 
 files=$(printf '"%s" ' "${apks[@]}")
 echo "==> Pushing main and the tag"

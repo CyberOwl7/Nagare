@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds debug APKs (per ABI + universal) into dist/.
+# Builds debug APKs (arm64-v8a) into dist/.
 source "$(dirname "$0")/lib.sh"
 pull_latest "$@"
 require_java; require_sdk
