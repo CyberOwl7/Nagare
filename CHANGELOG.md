@@ -2,3 +2,328 @@
 
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`scripts/release.sh`); don't edit this file on a branch.
+
+## 0.1.0 - 2026-12-01
+
+### Added
+- Android app: browse and search anime from AniList, with episode titles and thumbnails from ani.zip.
+- Stream sources via the Stremio addon protocol (add by manifest URL or `stremio://` link), queried in parallel
+  and ranked by cached/direct links, preferred quality, release groups and seeders.
+- Torrent streaming with libtorrent: downloads only the chosen episode (also from batch torrents), prioritizes
+  pieces around the play position, and serves it over a loopback HTTP server so seeking and external players work.
+- Player: ExoPlayer with libass rendering for ASS/SSA subtitles and an FFmpeg audio decoder, preferred
+  audio/subtitle languages, resume, next episode (same release when possible), picture-in-picture.
+- Local progress tracking: resume positions, watched marks, Continue Watching, and list status/progress.
+- AniList sync: login (OAuth), offline-safe outbox pushed by WorkManager, periodic pull and per-entry merge.
+- One-click scripts for SDK setup, debug/release builds, tests, device install/run, signing key and releases
+  (`.sh` and `.ps1`), plus CI and tag-triggered GitHub Releases.
+- Settings > About and the build scripts show a build ID next to the version, e.g. `0.1.1 (build 3fa9c1e)`, so an
+  installed APK can be matched to its commit.
+- Player: new controls with −30/−10/−5 s and +5/+10/+30 s buttons, a seek bar that shows what's buffered,
+  chapter marks and skippable parts, and a bubble with the time and chapter while scrubbing.
+- Player: pick audio and subtitle tracks (or turn subtitles off), and style subtitles: size, colour, background,
+  edges, bold and distance from the bottom.
+- Player: chapters from MKV files appear on the seek bar, in a chapter list, and as a short pop-up when a new
+  chapter starts.
+- Player: "Skip opening/ending/recap" prompts from the file's chapters or from AniSkip, or skipping automatically
+  (with Undo).
+- Player: double tap the sides to seek 10 s (taps add up), swipe sideways to seek, up and down for brightness
+  and volume, pinch to zoom.
+- Player: Fit, Fill screen and Stretch, zoom up to 400%, and playback speed from 0.25× to 3×.
+- Player: a button that saves the current frame as a PNG (Pictures/Nagare) with a Share action.
+- Player: keyboard, remote and media-key controls.
+- Background downloads of new episodes (Settings → Notifications): on Wi-Fi, optionally only while charging,
+  with a progress notification; downloaded episodes play at once, without peers.
+- Tapping an episode starts the best stream right away (the one used last for it, if still listed). Hold the
+  episode, the sources button next to Play, or a Continue watching thumbnail to pick the source yourself.
+- The player has a sources button to switch streams mid-episode, resuming where you were. When a stream finds no
+  peers or downloads slower than the video needs, it offers the next best one.
+- New-episode notifications: when an episode airs, optionally a reminder before it airs, and when a stream meets
+  your thresholds (quality, seeders, preferred groups). Mute a show with the bell on its page.
+- A Schedule screen: what airs over the next two weeks for shows in your library.
+- A customizable Discover feed: show, hide and reorder rows, pin genre rows, and show or hide shows already in
+  your library.
+- Size options (Compact, Standard, Comfy), a floating tab bar, and a floating Continue watching bar on Discover and
+  Library.
+- Region settings: 12- or 24-hour clock and the date format, independent of the language.
+- Cache limits with presets or a custom value, for kept episodes (including no limit) and for artwork.
+- Swipe sideways between Library statuses, and swipe an episode to mark it watched.
+- Episodes start almost at once: a show page fetches the first megabytes of the episode its play button would
+  start, and near the end of an episode the next one is fetched too. Unmetered networks only, a few MB each, and
+  dropped after 10 minutes if unused. Turn it off in Settings → Torrents → Preload the next episode.
+- A new AniList screen (Settings → AniList) with three ways to log in: AniList's login page inside the app, which
+  works whatever redirect URL the client has; the browser; or a pasted token from AniList's token page.
+- Import any public AniList list by user name without logging in, with each show's progress (merge, or replace the
+  library), and optionally keep importing it every few hours.
+- Download your list from AniList while logged in: merge (a normal sync), or replace the local library with an
+  exact copy.
+- The AniList screen shows when the last sync finished, what's waiting and why the last attempt failed, plus
+  step-by-step client setup with copy buttons. A full guide is in `docs/guides/anilist.md`.
+- A new start screen: Discover, Activity and Library as icons in a floating tab bar (at the bottom, or on top in
+  Settings), each tab's pages in a bar at the top (Activity: Now and History; Library: its lists). Swiping on the
+  tab bar's half of the screen changes tabs, on the other half a tab's pages; the bars slide away while scrolling
+  down. Settings → Appearance: the tab Nagare opens on, and swapping the swipe halves.
+- Activity › History: what Nagare recorded (episodes started, watched to the end, counted as watched, seasons
+  finished, list changes) and what AniList knows, each alone or side by side, tagged where they differ.
+- Long-press shows in Discover, Activity and Library to select several: add them to a list, watch later, mark
+  watched, remove, hide, ignore or get reminded of new episodes, with or without updating AniList. A show page's
+  ⋮ button offers the same.
+- The player fills black bars with a blurred copy of the picture (Settings → Playback).
+- Settings → Data: back up everything Nagare keeps (library, progress, history, addons, settings, network profiles,
+  show marks) to a file, restore it on this or another phone, and undo the last restore. Later versions of Nagare
+  restore earlier backups. The AniList login isn't included.
+- A media notification for the player, also on the lock screen: seek buttons, next episode and close, each optional,
+  with the show's artwork (Settings → Player notification).
+- Settings → Leaving the player: keep playing in picture-in-picture, keep only the sound playing, or pause when
+  Nagare leaves the screen; Back to picture-in-picture while playing; seek buttons in the picture-in-picture window;
+  how far seek buttons jump.
+- While an episode loads, the player shows the show's art and its title logo instead of a black screen.
+- Discover can show its rows without sideways scrolling: each shows what fits and "See all" opens the rest (the
+  tune button on Discover, or Settings → Appearance).
+- Settings: a button in the top bar to go straight to a section.
+- Settings → Player gestures: choose what each gesture on the video does, or turn it off on its own. Swiping
+  sideways seeks or changes episode (right: next, left: previous); swiping up or down on each half sets brightness
+  or volume, or swiping down closes the player; double taps on the sides seek or change episode; the middle double
+  tap and pinch to zoom can be turned off; touch and hold can play at 1.5×, 2× or 3× while held. Closing, changing
+  episodes and holding are off until chosen. The same choices are in the player: Playback → Gestures.
+- Settings → Torrents → Networks & speed: Nagare remembers each network (Wi-Fi by its router, mobile data by carrier,
+  no location permission), records the speed streams reach on it, and can test its speed against Cloudflare's
+  speed-test servers. It shows how many seeders each quality needs there and suggests download and upload limits,
+  which apply whenever that network is in use.
+- The stream list estimates how each torrent will play on the network in use (Smooth, Should play, May buffer, Too
+  slow) from its seeders, size and the network's speed.
+- The player's torrent status shows the swarm's seeders and leechers, and the upload rate.
+- After a crash, Nagare shows a report at the next start that can be shared or copied.
+- Settings → Debug: a debug mode that records what the player, the torrent engine and the local stream server do
+  (and checks each played piece against its hash), and shares it with Android's record of recent crashes.
+- `Publish release (build here).cmd` and `scripts/release.sh --local`: build the signed APKs on your own PC and
+  publish the GitHub Release from there with the GitHub CLI (`gh`); the release workflow skips those tags.
+- Redesigned, dark-first UI with three tabs: Activity, Discover and Library. Settings moved behind a gear icon.
+- Activity:
+  - Shows with episodes waiting always come first, each with how many episodes behind you are and the time
+    left in a started episode.
+  - Then upcoming episodes of shows in your library.
+  - Then a day-by-day history of watched episodes and finished shows.
+- Discover:
+  - Search, a trending hero, and "For you" suggestions from your library.
+  - Rows for trending, this season, next season, top rated and popular, leaving out shows already in your library.
+  - Genres, and "See all" grids.
+- Library: status filters with counts, sorting, "N new" badges and progress lines.
+- Show page:
+  - Full-bleed backdrop and a play/resume button with time left.
+  - Seasons grouped into one show (from AniList's prequel and sequel links), with movies, OVAs and specials as
+    extras.
+  - Episode cards with ani.zip titles, synopses and thumbnails, progress and "new" marks.
+  - The next episode's air time.
+  - Related shows and "more like this".
+- Optional TMDB backdrops with your own TMDB key (Settings → Artwork).
+- Settings → Appearance: theme (dark by default, light, or follow system), wallpaper colours on Android 12+, and
+  the tab bar at the bottom or top.
+- Activity's "Continue watching" lists 7 episodes at a time by default, with "Show all" for the rest; the number is in Settings → Home screen.
+- An optional fast-scroll handle on Activity's right edge for jumping through long lists (Settings → Home screen → Fast-scroll bar).
+- Unwatched episodes' thumbnails and descriptions are blurred so they don't spoil anything (Settings → Theme → Blur unwatched episodes).
+- Request limits (Settings → Request limits): Nagare paces its AniList and other requests to stay under rate limits, waits out a "too many requests" answer, and loads a list's artwork a few at a time, top first.
+- The schedule can show "In 3 hours" next to each airing, and scrolls back to past releases (the last 7 days by default, adjustable), loaded only when you scroll to them.
+- Themes: Slimstream's colour themes (Forest, Ocean, Lavender, Berry, Midnight, the seasons with a Seasonal option that follows them, and more, plus E-ink), Material You, a black background for dark mode, the font and the text size (Settings → Theme).
+- Search in Settings: the search button finds any setting and jumps to it.
+- `Rebuild Nagare (all).cmd` and `scripts/rebuild.sh`: full rebuild from scratch (deletes all build outputs, then builds debug and release APKs).
+
+### Changed
+- Windows scripts work like Slimstream's: double-click files with plain names in `scripts\`.
+  - `Build Nagare (debug)` and `Build Nagare (release)` set up a missing JDK and Android SDK, build, and install
+    the app on a USB-connected phone, or offer to send it over Wi-Fi.
+  - The other files: `Send APK to phone`, `Pick branch and build`, `Make new release key`, `Run tests`,
+    `Run all checks (like CI)`, `Publish release`, `Set up Android SDK`.
+  - The release build uses `%USERPROFILE%\.android\nagare-release.jks` and a saved password by default, and checks
+    the key and password before it builds.
+- Linux/macOS: `scripts/send-apk.sh` and `scripts/pick-branch.sh` do the same as the Windows send and branch-picker
+  files.
+- CI also runs the Windows scripts (SDK setup, tests, lint, debug build) on a Windows runner.
+- The build scripts (`Build Nagare (debug|release).cmd`, `build-debug`, `build-release`, `run.sh`) now get the latest
+  commits of the checked-out branch from GitHub before building, and restart themselves if that updated them.
+  Offline, or with local commits or changes in the way, they warn and build the local copy.
+- Player: the seek buttons sit on a ring around the play button (forward clockwise from the top, back
+  counter-clockwise), and the bars, menus and panels keep more space from the screen's edges and corners.
+- The player's controls adapt to the window: actions that don't fit go into a menu, buttons shrink on narrow
+  screens and panels open from the side in landscape or from the bottom in portrait, so nothing is clipped.
+- Faster torrents: peers that upload are unchoked by upload rate, uTP peers aren't throttled next to TCP ones,
+  bigger receive buffers and faster DHT lookups.
+- Kept torrents remember which pieces they have, so reopening one doesn't re-check the whole file.
+- Direct (debrid) streams are cached on disk (512 MB), so seeking back and rewatching don't download again.
+- Background downloads step aside the moment you start playing something else (before its stream is even
+  found), resume as soon as you stop, and the notification shows "paused while you watch" right away.
+- Play from Continue watching or a notification starts at once, without waiting for the show page to load.
+- Pinned genre rows on Discover load once instead of twice, without flickering.
+- Lighter torrent bookkeeping: the once-a-second stats use whole pieces, and the stream parser's patterns are
+  compiled once instead of for every stream.
+- Faster torrent starts and higher speeds on fast lines: up to 400 connections by default (1000 in Settings),
+  quicker connection bursts, every tracker asked at once, deeper request queues, extra public trackers (can be
+  turned off), the DHT routing table saved between runs, and the session started when a show page opens.
+- The read-ahead window grows with the download rate (24 to 192 MB), and the first 4 MB plus the file's last
+  pieces are fetched first. The player buffers up to 150 s and starts after 1.5 s of data.
+- "Like the phone" times now follow Android's 24-hour switch; before, English always showed a 12-hour clock.
+- A torrent's metadata is kept after the first open, so opening it again (another episode of the same batch, a
+  rewatch) starts without waiting for peers to send it.
+- The pieces a player reads before the first frame are fetched in the order it reads them (the file's start, its
+  end, then the rest of the start), sized in bytes so torrents with large pieces don't wait for 64 MB first.
+- Auto-play starts with the streams the fastest addons found, 2.5 s after the first answer, instead of waiting up
+  to 20 s for the slowest addon. Requests for the same episode are shared between the show page and the player.
+- Peers that sit on a request are given up after 8 s (was 20 s), and missing blocks of a piece are also asked from
+  other peers, so one slow peer no longer stalls playback.
+- Playback errors are logged with their real cause (logcat tag `NagarePlayer`), since the on-screen message is only
+  a guess from the error code.
+- A closed torrent stays in the session for 3 seconds, so reopening it reuses it, and the swarm's seeds stay
+  connected after the episode finishes downloading.
+- Torrent streams download much faster on fast connections: disk writes and hash checks no longer run on the thread
+  that talks to peers, and libtorrent no longer reports every downloaded block.
+- Streams start and seek sooner: only the next few seconds are requested with deadlines, sequential download fetches
+  the rest in order, and the pieces a player reads before the first frame stay first in line while it jumps between
+  the file's start and end.
+- Screens slide in as cards and back out the same way, without half-faded frames; show pages come up from the
+  bottom and close by pulling them down (no back arrow).
+- Activity is now the middle tab (Discover, Activity, Library). Tapping the current tab goes back to its first page.
+- While the floating bars show, swiping across them always changes tabs or pages, even over Discover's rows.
+- The floating bars slide fully off screen and back, instead of fading.
+- The player slides up when it opens and back down when it closes (also with the back gesture), instead of
+  shrinking and fading into the middle of the screen.
+- Marking episodes watched in the episode list now waits for Save; holding an episode's mark marks every episode up
+  to it.
+- The fast disk engine is on by default. Should Nagare crash in it, the plain engine takes over until you turn it on
+  again (Settings → Torrents).
+- The Home and Search screens are replaced by Activity and Discover.
+- Settings are grouped: Look & feel, Your list, Watching, Network & storage, App.
+- Discover's rows no longer scroll sideways by default: each shows what fits and "See all" opens the rest (Settings → Home screen to turn it back on).
+- Tabs are back in the order Activity, Discover, Library: Activity on the left, Discover in the middle.
+- The schedule opens on the closest airing with later ones above it; Settings → Schedule switches back to top-down.
+- Selected shows are covered in zebra stripes, so a selection stands out at a glance.
+
+### Fixed
+- Windows scripts:
+  - SDK licenses weren't accepted.
+  - `local.properties` got a malformed `sdk.dir`.
+  - Windows PowerShell 5.1 stopped as soon as Java, Gradle or git printed to stderr.
+  - Failed `node`, `git` and `adb` steps didn't stop the script.
+  - `release` wrote `gradle.properties` with Windows line endings.
+- `gradlew.bat` showed as modified in every fresh clone (stored with CRLF), which made the branch picker and the
+  release script refuse to run.
+- The torrent engine test now runs on Windows (x64) and macOS (Apple silicon) with libtorrent's native library for
+  that OS. On other platforms it is skipped instead of failing.
+- Windows: the torrent engine could pick the wrong file name from a batch torrent, because libtorrent gives
+  Windows paths with backslashes.
+- The app crashed on the Home screen without a connection (or when AniList was down) instead of showing its
+  "couldn't reach AniList" message.
+- Logging in to AniList as a different account no longer deletes the library: the old account is logged out
+  first and the library merges into the new one.
+- An edit made while a sync is pulling the list is no longer overwritten.
+- Torrents: smoother playback on fast lines, because moving forward no longer re-requests the whole read-ahead
+  window for every piece. The end of the file (the seek index) is also fetched at start-up as intended, and the
+  local stream server recovers from a failed connection instead of stopping.
+- A stream addon that errors on one id (e.g. Kitsu) is still asked with the others (IMDb), and answers that
+  already arrived are no longer reported as "Still loading".
+- After the app is killed in the background, the player comes back to the episode it was on, not the one it was
+  opened with. A slow "Next episode" lookup no longer replaces a source picked in the meantime.
+- The screen can turn off again while the player is paused or shows an error (it stays on while a stream is
+  being found).
+- Less work while playing: the library no longer reloads every 5 s and the Activity tab at most once a minute,
+  and the player screen no longer redraws everything four times a second. New-episode checks run several addons' lookups at once.
+- A possible crash when a stream was stopped right after it started (switching sources quickly, backing out at
+  once) is fixed.
+- After a seek, the torrent stops spending bandwidth on the part of the video it jumped away from, and a stream
+  abandoned by a seek frees its connection within a second instead of up to two minutes.
+- An AniList edit made during a sync no longer restarts it from scratch; one more sync follows instead.
+- "Downloaded" notifications no longer replace each other for different shows or long-running episodes, and
+  tapping one opens the right episode.
+- Start-up no longer waits up to a second on the image cache setting.
+- Torrent streams no longer fail a few seconds after starting with "The torrent may have too few peers". On
+  Android the local stream server bound to the IPv6 loopback `::1`, and the player couldn't use the URL it was given.
+  It now always uses `127.0.0.1`.
+- Retry, and the next episode of the same batch torrent, no longer break the stream. Reopening a torrent right after
+  closing it used to race its removal: the old torrent's files could be deleted under the new stream.
+- Logging in to AniList with a mistyped client ID, a declined approval or a bad token now says what went wrong,
+  instead of failing silently or with "AniList didn't return a token". A token is checked before it's saved, so
+  a bad one no longer shows as logged in.
+- Opening a torrent no longer reports every failure as "no reachable peers". Only a metadata timeout says that.
+  Torrent errors show their own message, and a cancelled open is no longer shown as an error.
+- Torrents in the hybrid v1/v2 format (made by qBittorrent and others) now open. Addons send their v1 hash, and
+  these failed after 90 seconds with "Couldn't find peers", even with plenty of seeders. Their metadata is also kept
+  for reopening now.
+- After "Next episode", the episode that was still playing no longer has its position saved as the next one's, which
+  marked the next episode watched and moved the list on.
+- AniList scores are saved in the right format: a 100-point user's 85 was saved as 8.5 on every progress update.
+- Logging in no longer overwrites AniList with older local progress (a rewatch of episode 1 offline turned a completed
+  show back to episode 1). The entry with more progress wins.
+- One change AniList refuses no longer blocks every later sync; it's skipped, then dropped after five tries.
+- An expired AniList login asks to log in again instead of quietly not syncing.
+- Lists of more than 1000 shows sync on Android 8 to 11.
+- Opening a show offline no longer leaves it without streams for up to a week.
+- Network replies are no longer read on the main thread, which could fail with self-hosted addons and froze the UI on
+  slow replies. Timeouts now also cut off a reply that stalls halfway.
+- Opening the app from a `stremio://` link or a release notification while it wasn't running no longer crashes.
+- An episode no longer starts again by itself after Android closed the app in the background, or when reopening it
+  from Recents.
+- A `nagare://` login link is only accepted after a login was started in the app, so a crafted link can't log the app
+  into someone else's account.
+- The player plays the episode it's asked for when it's already open (e.g. in picture-in-picture), resumes where it
+  was after a configuration change, and no longer shows the replaced stream's error on the new one.
+- Closing the picture-in-picture window pauses playback on Android 8 to 13.
+- Closing the player no longer stops an episode opened in an external player, and opening a second episode
+  externally works.
+- The notification's Stop stops a torrent that's still finding peers at once.
+- Season finales are announced, reminders go out on time instead of about half the time, and reminders for shows
+  before their premiere no longer repeat.
+- Rewatches (Repeating) show in Continue watching and move the list on as episodes are finished.
+- An episode counted as watched by the list's progress can be marked unwatched.
+- The play button no longer resumes an episode abandoned behind the list's progress.
+- Quality is no longer guessed from episode numbers or seeder counts ("One Piece - 1080" isn't 1080p), qualities
+  above the maximum rank after all those within it, and fewer single episodes are tagged as batches.
+- Batch torrents named after their specials pick the episode by its number, and ".5" recaps aren't taken for the
+  episode before them.
+- Addons that list their id prefixes with a colon (`kitsu:`) are asked for Kitsu ids.
+- TMDB backdrops found through the IMDb id don't disappear the second time a show is opened.
+- Browsing AniList still works when a stored login is revoked.
+- Double-tapping Back or a poster during a page transition no longer empties the screen or opens the page twice.
+- See all shows an error with Retry when a page fails to load, instead of just ending.
+- The Discover search field no longer drops characters or breaks Japanese and other IME input.
+- The in-app AniList login survives rotating the phone, and Back goes back a page inside it.
+- Times follow a new time zone or the phone's 24-hour switch when returning to the app.
+- "Use the browser" no longer crashes without a browser installed.
+- The start of an episode wasn't always fetched first, and a preloaded next episode could fetch nothing: piece
+  priorities set right after choosing the file were overwritten when libtorrent applied the file priorities.
+- Playing a torrent crashed Nagare and Android's "Media picker" a few seconds after it started loading: torrent
+  files are now kept in Nagare's internal storage instead of shared storage, and the old folder is cleared.
+- Torrent episodes played a few seconds and then turned corrupt: the disk engine reported pieces finished before
+  they were written, and Nagare played them early. It now waits until each piece is in the file, and torrents use
+  the plain disk engine again: Nagare crashed with the fast one.
+- A stream started slowly while Nagare was fetching the start of another episode in the background: that episode
+  now waits while another one plays and still needs data.
+- Streams with many peers start sooner: peers finish the pieces they've started before starting new ones, so the
+  player gets whole pieces earlier.
+- Torrent streams start sooner: until the pieces needed for the first frame are in, Nagare downloads nothing else
+  of the episode.
+- Settings → Debug → Fast disk engine crashed Nagare: the torrent library's OpenSSL wasn't built for use from
+  several threads, and the engine checks pieces on several at once. Nagare now ships its own build of the library
+  with thread-safe OpenSSL. The engine also no longer memory-maps files, so any crash shows where it happened.
+- A preloaded episode could play as garbage when started while its preload was still downloading: the preload
+  now writes straight into the episode's file instead of libtorrent's side file, which failed to move it.
+- Torrent episodes start, resume and seek much sooner: while the player waits for part of an episode, every peer
+  is put on that part alone, as Stremio's engine does, so it no longer hangs on a few slow peers or competes with
+  the rest of the episode. A resumed episode fetches where it resumes along with the file's start.
+- The screen could turn off while an episode played.
+- Nagare ran out of memory a few minutes into a fast torrent stream: the player's buffer could fill all of Nagare's
+  memory. It now takes a quarter of it, about a minute of 1080p video; the rest of a torrent waits on disk.
+- Torrent streams start sooner: the episode's first piece and its end, which the player reads first, come before
+  the rest of its start, and the place a resumed episode continues from is found more reliably.
+- Cards that slide up (a show's ⋮ actions, the stream list, Customize Discover, the player's Settings and other
+  panels, the multi-select actions, unsaved episode marks) always slide back down: on Back, where a back gesture now
+  moves them with the finger instead of shrinking them, on a swipe down, and when closed by a button. A show page
+  pulled down during its opening slide no longer stays half pulled down.
+- Every page (Settings, a show page, See all, the schedule, sources, AniList, networks) comes up from the bottom as
+  a card and goes back down on Back, following a back gesture with the finger instead of shrinking and fading into
+  the centre, or when pulled down from its top. Settings slides in without stuttering, and a sliding card no longer
+  lets the page underneath (its thumbnails) show through. Dialogs slide up and back down instead of zooming, and
+  menus (Library's sort, a show's list status, Settings' sections, the player's extra actions) come up from the
+  bottom instead of zooming out of their button.
+- Hidden shows no longer appear in "See all" grids.
+- The player's blurred fill in the black bars follows the video frame by frame instead of pulsing in brightness
+  once a second.
+- Running `build-debug.ps1` or `build-release.ps1` again in the same PowerShell window now gets the latest commits again (it skipped the pull).
