@@ -1,6 +1,14 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.cyberowl7.nagare.core.data.AppFont
+import io.github.cyberowl7.nagare.core.data.ColourTheme
+import io.github.cyberowl7.nagare.core.data.Hemisphere
+import io.github.cyberowl7.nagare.core.data.TEXT_SCALE_PRESETS
+import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -117,34 +125,81 @@ fun SettingsScreen(
     val list = rememberLazyListState()
     val jumpScope = rememberCoroutineScope()
     var jumpOpen by remember { mutableStateOf(false) }
+    // The search: null while closed; open, it replaces the page with what matches.
+    var search by rememberSaveable { mutableStateOf<String?>(null) }
+    fun goTo(key: String) {
+        val i = SETTINGS_ITEM_KEYS.indexOf(key).coerceAtLeast(0)
+        jumpScope.launch { list.animateScrollToItem(i) }
+    }
+    BackHandler(enabled = search != null) { search = null }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Settings") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
             actions = {
+                IconButton(onClick = { search = if (search == null) "" else null }) {
+                    Icon(if (search == null) Icons.Filled.Search else Icons.Filled.Close, contentDescription = if (search == null) "Search settings" else "Close search")
+                }
                 // A long page: jump straight to a section.
                 Box {
                     IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") }
                     MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
-                        SECTIONS.forEachIndexed { i, title ->
-                            MenuItem(text = { Text(title) }, onClick = {
-                                jumpOpen = false
-                                jumpScope.launch { list.animateScrollToItem(i) }
-                            })
+                        SETTINGS_LAYOUT.forEach { group ->
+                            Text(
+                                group.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+                            )
+                            group.sections.forEach { section ->
+                                MenuItem(text = { Text(section.title) }, onClick = {
+                                    jumpOpen = false
+                                    search = null
+                                    goTo(section.key)
+                                })
+                            }
                         }
                     }
                 }
             },
         )
+        search?.let { query ->
+            SettingsSearchResults(query, onQuery = { search = it }) { section ->
+                search = null
+                goTo(section.key)
+            }
+            return@Column
+        }
         // Lazy: only the sections on screen are built, so the page slides in without a first-frame stall.
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
-            item(key = "Appearance") { Column {
-                Section("Appearance")
-                ChoiceRow("Theme", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    SwitchRow("Use wallpaper colours", s.dynamicColor) { v -> vm.update { setDynamicColor(v) } }
+            // In the order of SETTINGS_LAYOUT (SettingsSearch.kt), which the search and "Go to section" follow.
+            item(key = "group-Look & feel") { GroupHeading("Look & feel") }
+            item(key = "Theme") { Column {
+                Section("Theme")
+                ChoiceRow("Light or dark", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
+                ColourPicker(s.colourTheme, s.hemisphere, dark = isAppInDarkTheme(s.themeMode)) { c -> vm.update { setColourTheme(c) } }
+                if (s.colourTheme == ColourTheme.SEASONAL) {
+                    ChoiceRow("Hemisphere", Hemisphere.entries, s.hemisphere, ::hemisphereLabel) { h -> vm.update { setHemisphere(h) } }
                 }
+                SwitchRow(
+                    "Black background",
+                    s.blackDark,
+                    hint = "Dark mode on near-black surfaces tinted with the colour; best on AMOLED screens",
+                ) { v -> vm.update { setBlackDark(v) } }
+                ChoiceRow("Font", AppFont.entries, s.font, ::fontLabel) { f -> vm.update { setFont(f) } }
+                ChoiceRow("Text size", TEXT_SCALE_PRESETS, s.textScale, { "$it%" }) { v -> vm.update { setTextScale(v) } }
                 ChoiceRow("Size", UiSize.entries, s.uiSize, ::sizeLabel) { v -> vm.update { setUiSize(v) } }
+                ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
+                    vm.update { setTitleLanguage(l) }
+                }
+                SwitchRow(
+                    "Blur unwatched episodes",
+                    s.spoilerBlur,
+                    hint = "Thumbnails and descriptions of episodes you haven't watched, so they don't spoil them",
+                ) { v -> vm.update { setSpoilerBlur(v) } }
+            } }
+            item(key = "Home") { Column {
+                Section("Home screen")
                 ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
                     vm.update { setTabBarPosition(p) }
                 }
@@ -172,20 +227,11 @@ fun SettingsScreen(
                     vm.update { setFastScrollbar(v) }
                 }
                 SwitchRow(
-                    "Blur unwatched episodes",
-                    s.spoilerBlur,
-                    hint = "Thumbnails and descriptions of episodes you haven't watched, so they don't spoil them",
-                ) { v -> vm.update { setSpoilerBlur(v) } }
-                SwitchRow(
                     "Scroll Discover's rows sideways",
                     s.discoverRowScroll,
                     hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
                     else "Each row shows what fits; \"See all\" opens the rest, and sideways swipes always change tabs",
                 ) { v -> vm.update { setDiscoverRowScroll(v) } }
-                ChoiceRow("Titles", TitleLanguage.entries, s.titleLanguage, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { l ->
-                    vm.update { setTitleLanguage(l) }
-                }
-
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Discover feed")
@@ -240,18 +286,7 @@ fun SettingsScreen(
                 }) { v -> vm.update { setDateStyle(v) } }
 
             } }
-            item(key = "Artwork") { Column {
-                Section("Artwork")
-                Text(
-                    "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
-                        "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
-
-            } }
+            item(key = "group-Your list") { GroupHeading("Your list") }
             item(key = "AniList") { Column {
                 Section("AniList")
                 val account = state.account
@@ -282,46 +317,62 @@ fun SettingsScreen(
                 }
 
             } }
-            item(key = "Requests") { Column {
-                Section("Request limits")
+            item(key = "Notifications") { Column {
+                Section("Notifications")
+                val a = s.alerts
                 Text(
-                    "Nagare spaces out its requests so services don't rate-limit it; after a \"too many requests\" " +
-                        "answer it waits as long as the service asks. Lower these if you still hit limits.",
+                    "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                val limits = s.rateLimits
-                PresetRow(
-                    "AniList requests per minute",
-                    ANILIST_PER_MINUTE_PRESETS,
-                    limits.aniListPerMinute,
-                    format = { if (it == 0) "Unlimited" else "$it" },
-                    customUnit = "per minute",
-                    toCustom = { it.toString() },
-                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
-                    hint = "AniList allows 90 (30 while it's under load)",
-                ) { v -> vm.update { setRateLimits(limits.copy(aniListPerMinute = v)) } }
-                PresetRow(
-                    "Other requests per second, per site",
-                    OTHER_PER_SECOND_PRESETS,
-                    limits.otherPerSecond,
-                    format = { if (it == 0) "Unlimited" else "$it" },
-                    customUnit = "per second",
-                    toCustom = { it.toString() },
-                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
-                    hint = "Artwork, episode details, TMDB, stream sources",
-                ) { v -> vm.update { setRateLimits(limits.copy(otherPerSecond = v)) } }
-                ChoiceRow("Artwork downloads at once", ARTWORK_PARALLEL_PRESETS, limits.artworkParallel, { "$it" }) { v ->
-                    vm.update { setRateLimits(limits.copy(artworkParallel = v)) }
+                SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
+                ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
+                    vm.update { setAlertRemindBefore(v) }
                 }
-                Text(
-                    "Fewer at once loads a list's images in order, top first. Applies after restarting the app.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
+                    vm.update { setAlertStreamable(v) }
+                }
+                SwitchRow(
+                    "Download new episodes in the background",
+                    a.autoDownload,
+                    hint = "On Wi-Fi, once a stream meets the limits below, so they play at once and offline. " +
+                        "Also keeps played files; the torrent cache limit under Storage applies.",
+                ) { v -> vm.setAutoDownload(v) }
+                if (a.autoDownload) {
+                    SwitchRow("Only while charging", a.downloadWhileChargingOnly) { v -> vm.update { setDownloadWhileChargingOnly(v) } }
+                }
+                if (a.checksStreams) {
+                    ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
+                        if (q == Quality.UNKNOWN) "Any" else q.label
+                    }) { q -> vm.update { setAlertMinQuality(q) } }
+                    PresetRow(
+                        "Fewest seeders",
+                        listOf(1, 5, 10, 25, 50, 100),
+                        a.minSeeders,
+                        format = { "$it" },
+                        customUnit = "seeders",
+                        toCustom = { it.toString() },
+                        fromCustom = { it.trim().toIntOrNull() },
+                        hint = "Cached debrid and direct links always count",
+                    ) { v -> vm.update { setAlertMinSeeders(v) } }
+                    SwitchRow("Only my preferred release groups", a.preferredGroupsOnly, hint = "Set under Streams") { v ->
+                        vm.update { setAlertGroupsOnly(v) }
+                    }
+                }
+                MultiChoiceRow("Shows to watch", alertStatuses, a.statuses, { it.label }) { v ->
+                    vm.update { setAlertStatuses(v) }
+                }
+                ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
+                    if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
+                }) { v -> vm.update { setAlertInterval(v) } }
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
+                    OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
+                }
+
             } }
+            item(key = "group-Watching") { GroupHeading("Watching") }
             item(key = "Stream sources") { Column {
                 Section("Stream sources")
                 Text(
@@ -417,6 +468,7 @@ fun SettingsScreen(
                 SwitchRow("Show artwork", n.artwork, hint = "The show's banner, also on the lock screen") { v -> vm.update { setPlayerNotification(n.copy(artwork = v)) } }
 
             } }
+            item(key = "group-Network & storage") { GroupHeading("Network & storage") }
             item(key = "Torrents") { Column {
                 Section("Torrents")
                 SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
@@ -469,6 +521,58 @@ fun SettingsScreen(
                 }
 
             } }
+            item(key = "Requests") { Column {
+                Section("Request limits")
+                Text(
+                    "Nagare spaces out its requests so services don't rate-limit it; after a \"too many requests\" " +
+                        "answer it waits as long as the service asks. Lower these if you still hit limits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                val limits = s.rateLimits
+                PresetRow(
+                    "AniList requests per minute",
+                    ANILIST_PER_MINUTE_PRESETS,
+                    limits.aniListPerMinute,
+                    format = { if (it == 0) "Unlimited" else "$it" },
+                    customUnit = "per minute",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
+                    hint = "AniList allows 90 (30 while it's under load)",
+                ) { v -> vm.update { setRateLimits(limits.copy(aniListPerMinute = v)) } }
+                PresetRow(
+                    "Other requests per second, per site",
+                    OTHER_PER_SECOND_PRESETS,
+                    limits.otherPerSecond,
+                    format = { if (it == 0) "Unlimited" else "$it" },
+                    customUnit = "per second",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
+                    hint = "Artwork, episode details, TMDB, stream sources",
+                ) { v -> vm.update { setRateLimits(limits.copy(otherPerSecond = v)) } }
+                ChoiceRow("Artwork downloads at once", ARTWORK_PARALLEL_PRESETS, limits.artworkParallel, { "$it" }) { v ->
+                    vm.update { setRateLimits(limits.copy(artworkParallel = v)) }
+                }
+                Text(
+                    "Fewer at once loads a list's images in order, top first. Applies after restarting the app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            } }
+            item(key = "Artwork") { Column {
+                Section("Artwork")
+                Text(
+                    "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
+                        "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
+
+            } }
             item(key = "Storage") { Column {
                 Section("Storage")
                 val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
@@ -502,61 +606,7 @@ fun SettingsScreen(
                 }
 
             } }
-            item(key = "Notifications") { Column {
-                Section("Notifications")
-                val a = s.alerts
-                Text(
-                    "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
-                ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
-                    vm.update { setAlertRemindBefore(v) }
-                }
-                SwitchRow("When a good stream is up", a.whenStreamable, hint = "Asks your stream sources after each new episode airs") { v ->
-                    vm.update { setAlertStreamable(v) }
-                }
-                SwitchRow(
-                    "Download new episodes in the background",
-                    a.autoDownload,
-                    hint = "On Wi-Fi, once a stream meets the limits below, so they play at once and offline. " +
-                        "Also keeps played files; the torrent cache limit under Storage applies.",
-                ) { v -> vm.setAutoDownload(v) }
-                if (a.autoDownload) {
-                    SwitchRow("Only while charging", a.downloadWhileChargingOnly) { v -> vm.update { setDownloadWhileChargingOnly(v) } }
-                }
-                if (a.checksStreams) {
-                    ChoiceRow("Lowest quality", listOf(Quality.UNKNOWN, Quality.P480, Quality.P720, Quality.P1080, Quality.P2160), a.minQuality, { q ->
-                        if (q == Quality.UNKNOWN) "Any" else q.label
-                    }) { q -> vm.update { setAlertMinQuality(q) } }
-                    PresetRow(
-                        "Fewest seeders",
-                        listOf(1, 5, 10, 25, 50, 100),
-                        a.minSeeders,
-                        format = { "$it" },
-                        customUnit = "seeders",
-                        toCustom = { it.toString() },
-                        fromCustom = { it.trim().toIntOrNull() },
-                        hint = "Cached debrid and direct links always count",
-                    ) { v -> vm.update { setAlertMinSeeders(v) } }
-                    SwitchRow("Only my preferred release groups", a.preferredGroupsOnly, hint = "Set under Streams") { v ->
-                        vm.update { setAlertGroupsOnly(v) }
-                    }
-                }
-                MultiChoiceRow("Shows to watch", alertStatuses, a.statuses, { it.label }) { v ->
-                    vm.update { setAlertStatuses(v) }
-                }
-                ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
-                    if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
-                }) { v -> vm.update { setAlertInterval(v) } }
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
-                    OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
-                }
-
-            } }
+            item(key = "group-App") { GroupHeading("App") }
             item(key = "Data") { Column {
                 Section("Data")
                 BackupRows(vm)
@@ -609,9 +659,6 @@ fun SettingsScreen(
         }
     }
 }
-
-/** The page's sections, in order: one list item each (the "Go to section" menu). */
-private val SECTIONS = listOf("Appearance", "Schedule", "Region", "Artwork", "AniList", "Request limits", "Stream sources", "Streams", "Playback", "Player gestures", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
 
 /** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -699,6 +746,20 @@ private fun leadLabel(minutes: Int) = when {
 }
 
 private val alertStatuses = listOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
+
+private fun hemisphereLabel(h: Hemisphere) = when (h) {
+    Hemisphere.AUTO -> "From time zone"
+    Hemisphere.NORTH -> "North"
+    Hemisphere.SOUTH -> "South"
+}
+
+private fun fontLabel(f: AppFont) = when (f) {
+    AppFont.SYSTEM -> "System"
+    AppFont.SANS_SERIF -> "Sans serif"
+    AppFont.SERIF -> "Serif"
+    AppFont.MONOSPACE -> "Monospace"
+    AppFont.CURSIVE -> "Cursive"
+}
 
 private fun themeLabel(m: ThemeMode) = when (m) {
     ThemeMode.DARK -> "Dark"
