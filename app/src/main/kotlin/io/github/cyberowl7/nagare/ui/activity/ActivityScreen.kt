@@ -58,6 +58,7 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
 import io.github.cyberowl7.nagare.ui.select.selectableShow
+import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.FastScrollbar
 import io.github.cyberowl7.nagare.ui.components.InfoCard
@@ -70,6 +71,7 @@ import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.episodeRange
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.spoiler
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -265,11 +267,13 @@ private fun UnfinishedRow(
     ) {
         Box(
             Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
+                .selectionStripes(show.anime)
                 .combinedClickable(onClick = onPlay, onLongClick = onChooseSource, onLongClickLabel = "Choose a source"),
         ) {
             Artwork(
                 thumbnail ?: show.anime.bannerUrl ?: show.anime.coverUrl,
-                Modifier.fillMaxSize(),
+                // The next episode isn't watched yet: its own thumbnail could spoil it.
+                Modifier.fillMaxSize().spoiler(thumbnail != null),
                 show.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
             Surface(
@@ -321,7 +325,7 @@ private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -
     ) {
         Artwork(
             event.anime.coverUrl,
-            Modifier.width(44.dp).height(62.dp).clip(MaterialTheme.shapes.small),
+            Modifier.width(44.dp).height(62.dp).clip(MaterialTheme.shapes.small).selectionStripes(event.anime),
             event.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
         )
         Column(Modifier.weight(1f).padding(start = 14.dp)) {

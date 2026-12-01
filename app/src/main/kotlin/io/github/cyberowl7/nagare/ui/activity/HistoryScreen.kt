@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.HistoryItem
@@ -260,7 +261,8 @@ private fun HistoryRow(
     ) {
         Artwork(
             anime?.coverUrl,
-            Modifier.width(if (compact) 32.dp else 44.dp).height(if (compact) 46.dp else 62.dp).clip(MaterialTheme.shapes.small),
+            Modifier.width(if (compact) 32.dp else 44.dp).height(if (compact) 46.dp else 62.dp).clip(MaterialTheme.shapes.small)
+                .selectionStripes(anime),
             anime?.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh) ?: MaterialTheme.colorScheme.surfaceContainerHigh,
         )
         Column(Modifier.weight(1f).padding(start = if (compact) 8.dp else 14.dp)) {

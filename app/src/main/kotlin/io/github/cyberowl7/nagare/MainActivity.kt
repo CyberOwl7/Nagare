@@ -39,6 +39,7 @@ import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
 import io.github.cyberowl7.nagare.ui.components.AppFormats
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.LocalSpoilerBlur
 import io.github.cyberowl7.nagare.ui.components.ProvideUiSize
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
@@ -96,7 +97,7 @@ class MainActivity : ComponentActivity() {
             }
             NagareTheme(mode = current.themeMode, dynamicColor = current.dynamicColor) {
                 ProvideUiSize(current.uiSize) {
-                    CompositionLocalProvider(LocalFormats provides formats) {
+                    CompositionLocalProvider(LocalFormats provides formats, LocalSpoilerBlur provides current.spoilerBlur) {
                         val controller = rememberNavController()
                         nav = controller
                         NagareNavHost(controller, current, continueShow)

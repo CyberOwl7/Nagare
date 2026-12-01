@@ -10,7 +10,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import io.github.cyberowl7.nagare.ui.components.relativeLabel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -35,6 +50,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
+import kotlinx.coroutines.CancellationException
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.ui.components.Artwork
@@ -54,31 +70,62 @@ import javax.inject.Inject
 /** One airing on the schedule; [expected] when projected from the weekly rhythm rather than announced. */
 data class Airing(val anime: Anime, val episode: Int, val atEpochSec: Long, val expected: Boolean)
 
+/** Past airings, fetched only once the schedule is scrolled back to them. */
+sealed interface PastAirings {
+    data object NotLoaded : PastAirings
+    data object Loading : PastAirings
+    data object Failed : PastAirings
+    data class Loaded(val airings: List<Airing>) : PastAirings
+}
+
 data class ScheduleState(
     val days: List<Pair<LocalDate, List<Airing>>> = emptyList(),
+    val past: PastAirings = PastAirings.NotLoaded,
     val muted: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    val relative: Boolean = false,
+    val bottomUp: Boolean = true,
+    val pastDays: Int = 7,
     val loaded: Boolean = false,
 )
 
 @HiltViewModel
 class ScheduleViewModel @Inject constructor(
-    activity: ActivityRepository,
+    private val activity: ActivityRepository,
     private val settings: SettingsRepository,
 ) : ViewModel() {
-    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings) { feed, muted, s ->
-        val zone = ZoneId.systemDefault()
+    private val past = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
+
+    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings, past) { feed, muted, s, past ->
         val airings = feed.upcoming.flatMap { up -> project(up.anime, up.episode, up.airingAtEpochSec) }
-        val days = airings.sortedBy { it.atEpochSec }
-            .groupBy { Instant.ofEpochSecond(it.atEpochSec).atZone(zone).toLocalDate() }
-            .toList()
-        ScheduleState(days, muted, s.titleLanguage, loaded = true)
+        ScheduleState(
+            days = byDay(airings), past = past, muted = muted, titleLanguage = s.titleLanguage,
+            relative = s.scheduleRelative, bottomUp = s.scheduleBottomUp, pastDays = s.schedulePastDays, loaded = true,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
+
+    /** Fetches the past airings once (again after a failure, when asked). */
+    fun loadPast() {
+        if (past.value == PastAirings.Loading || past.value is PastAirings.Loaded) return
+        past.value = PastAirings.Loading
+        viewModelScope.launch {
+            past.value = try {
+                val days = settings.settings.first().schedulePastDays
+                PastAirings.Loaded(activity.pastAirings(days).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                PastAirings.Failed
+            }
+        }
+    }
 
     fun toggleMuted(id: Int) = viewModelScope.launch { settings.setAlertsMuted(id, id !in state.value.muted) }
 
-    private companion object {
+    internal companion object {
         const val WEEK_SEC = 7 * 86_400L
+
+        fun byDay(airings: List<Airing>, zone: ZoneId = ZoneId.systemDefault()): List<Pair<LocalDate, List<Airing>>> =
+            airings.sortedBy { it.atEpochSec }.groupBy { Instant.ofEpochSecond(it.atEpochSec).atZone(zone).toLocalDate() }.toList()
 
         /** The announced episode plus the following ones for the next two weeks, assuming a weekly slot. */
         fun project(anime: Anime, episode: Int, atSec: Long): List<Airing> =
@@ -88,64 +135,202 @@ class ScheduleViewModel @Inject constructor(
     }
 }
 
-/** What airs when, over the next two weeks, for shows in the library. */
+/** A line of the schedule list. */
+internal sealed interface ScheduleRow {
+    val key: String
+
+    data class Day(val day: LocalDate, val past: Boolean) : ScheduleRow {
+        override val key = (if (past) "pd" else "d") + day
+    }
+    data class Item(val airing: Airing, val past: Boolean) : ScheduleRow {
+        override val key = (if (past) "p" else "a") + "${airing.anime.id}-${airing.episode}"
+    }
+    /** Where past airings load, or a note on them once loaded. */
+    data object Past : ScheduleRow {
+        override val key = "past"
+    }
+    /** Between past and upcoming airings. */
+    data object Now : ScheduleRow {
+        override val key = "now"
+    }
+}
+
+/**
+ * The schedule's lines oldest first; the list shows them top down, or bottom up (reversed layout, so the closest
+ * airing sits at the bottom and later ones above it). A day's heading always sits above its airings: before them top
+ * down, after them bottom up. Returns the lines and the index of the closest upcoming one, where the list starts.
+ */
+internal fun scheduleRows(state: ScheduleState): Pair<List<ScheduleRow>, Int> {
+    val rows = mutableListOf<ScheduleRow>()
+    fun addDays(days: List<Pair<LocalDate, List<Airing>>>, past: Boolean) = days.forEach { (day, airings) ->
+        val items = airings.map { ScheduleRow.Item(it, past) }
+        if (state.bottomUp) {
+            rows += items
+            rows += ScheduleRow.Day(day, past)
+        } else {
+            rows += ScheduleRow.Day(day, past)
+            rows += items
+        }
+    }
+    if (state.pastDays > 0) rows += ScheduleRow.Past
+    (state.past as? PastAirings.Loaded)?.let {
+        addDays(ScheduleViewModel.byDay(it.airings), past = true)
+        rows += ScheduleRow.Now
+    }
+    val start = rows.size
+    addDays(state.days, past = false)
+    return rows to start.coerceAtMost((rows.size - 1).coerceAtLeast(0))
+}
+
+/**
+ * What airs when, over the next two weeks, for shows in the library; scrolled back, what aired over the past days
+ * (Settings → Appearance). It opens on the closest airing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val formats = LocalFormats.current
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Schedule") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         )
-        if (state.loaded && state.days.isEmpty()) {
+        if (!state.loaded) return@Column
+        val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
+        if (state.days.isEmpty() && pastEmpty) {
             MessageBox("Nothing scheduled. Airing shows you're watching or planning show up here.")
             return@Column
         }
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-            state.days.forEach { (day, airings) ->
-                item(key = "d$day") {
-                    Text(
-                        formats.day(day).let { label -> formats.date(day).let { date -> if (label == date) date else "$label · $date" } },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
-                    )
-                }
-                items(airings, key = { "a${it.anime.id}-${it.episode}" }) { a ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpen(a.anime.id) }.padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            formats.time(a.atEpochSec * 1000),
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.width(72.dp),
+        val (rows, start) = scheduleRows(state)
+        var nowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+        if (state.relative) LaunchedEffect(Unit) {
+            while (true) {
+                delay(30_000)
+                nowSec = System.currentTimeMillis() / 1000
+            }
+        }
+        // A new list when the direction changes, so it opens on the closest airing again.
+        key(state.bottomUp) {
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+            // Past airings load when their end of the list comes into view.
+            LaunchedEffect(list) {
+                snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == ScheduleRow.Past.key } }.filter { it }.collect { vm.loadPast() }
+            }
+            // Once loaded, show the most recent one at the edge that was scrolled to, next to the upcoming ones.
+            val loadedPast = state.past is PastAirings.Loaded
+            LaunchedEffect(loadedPast) {
+                if (loadedPast) rows.indexOfLast { it is ScheduleRow.Item && it.past }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
+            }
+            LazyColumn(
+                state = list,
+                reverseLayout = state.bottomUp,
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            ) {
+                items(rows.size, key = { rows[it].key }) { i ->
+                    when (val row = rows[i]) {
+                        is ScheduleRow.Day -> DayHeading(row.day)
+                        is ScheduleRow.Item -> AiringRow(
+                            row.airing,
+                            past = row.past,
+                            relative = state.relative,
+                            nowSec = nowSec,
+                            lang = state.titleLanguage,
+                            muted = row.airing.anime.id in state.muted,
+                            onOpen = { onOpen(row.airing.anime.id) },
+                            onToggleMuted = { vm.toggleMuted(row.airing.anime.id) },
                         )
-                        Artwork(
-                            a.anime.coverUrl,
-                            Modifier.width(40.dp).height(56.dp).clip(MaterialTheme.shapes.small),
-                            a.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        )
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(a.anime.title.preferred(state.titleLanguage), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "Episode ${a.episode}" + if (a.expected) " · expected" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        val muted = a.anime.id in state.muted
-                        IconButton(onClick = { vm.toggleMuted(a.anime.id) }) {
-                            Icon(
-                                if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                                contentDescription = if (muted) "Alerts off" else "Alerts on",
-                                tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        ScheduleRow.Past -> PastRow(state.past, state.pastDays, vm::loadPast)
+                        ScheduleRow.Now -> NowDivider()
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayHeading(day: LocalDate) {
+    val formats = LocalFormats.current
+    Text(
+        formats.day(day).let { label -> formats.date(day).let { date -> if (label == date) date else "$label · $date" } },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun PastRow(past: PastAirings, days: Int, onRetry: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+        when (past) {
+            PastAirings.NotLoaded, PastAirings.Loading -> CircularProgressIndicator()
+            PastAirings.Failed -> TextButton(onClick = onRetry) { Text("Couldn't load earlier releases. Retry") }
+            is PastAirings.Loaded -> Text(
+                if (past.airings.isEmpty()) "Nothing aired in the last ${dayCount(days)}" else "Releases of the last ${dayCount(days)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun dayCount(days: Int) = if (days == 1) "day" else "$days days"
+
+@Composable
+private fun NowDivider() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+        Text("Now", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp))
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun AiringRow(
+    a: Airing,
+    past: Boolean,
+    relative: Boolean,
+    nowSec: Long,
+    lang: TitleLanguage,
+    muted: Boolean,
+    onOpen: () -> Unit,
+    onToggleMuted: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            LocalFormats.current.time(a.atEpochSec * 1000),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.width(72.dp),
+        )
+        Artwork(
+            a.anime.coverUrl,
+            Modifier.width(40.dp).height(56.dp).clip(MaterialTheme.shapes.small),
+            a.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(a.anime.title.preferred(lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    "Episode ${a.episode}",
+                    "expected".takeIf { a.expected },
+                    relativeLabel(a.atEpochSec, nowSec).takeIf { relative },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Alerts are about what's still to come.
+        if (!past) {
+            IconButton(onClick = onToggleMuted) {
+                Icon(
+                    if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                    contentDescription = if (muted) "Alerts off" else "Alerts on",
+                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

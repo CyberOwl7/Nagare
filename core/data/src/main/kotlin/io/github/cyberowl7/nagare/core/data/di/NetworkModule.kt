@@ -6,6 +6,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.github.cyberowl7.nagare.core.data.net.RequestPacer
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.io.File
@@ -17,7 +18,8 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
     @Provides @Singleton
-    fun okHttp(@ApplicationContext context: Context): OkHttpClient = OkHttpClient.Builder()
+    fun okHttp(@ApplicationContext context: Context, pacer: RequestPacer): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(pacer)
         .cache(Cache(File(context.cacheDir, "http"), 50L shl 20))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.repo
 
+import io.github.cyberowl7.nagare.core.anilist.AiredEpisode
+import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
@@ -25,6 +27,7 @@ class ActivityRepository @Inject constructor(
     private val progressDao: ProgressDao,
     private val animeDao: AnimeDao,
     private val catalog: CatalogRepository,
+    private val aniList: AniListClient,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val feed: Flow<ActivityFeed> = combine(libraryDao.observeAll(), progressDao.observeRecent().distinctUntilChanged(::sameForFeed)) { rows, history -> rows to history }
@@ -44,7 +47,21 @@ class ActivityRepository @Inject constructor(
         catalog.refreshAll(ids.toSet())
     }
 
+    /**
+     * Episodes of library shows (watching, planned, paused) that aired in the last [days] days, oldest first; the
+     * schedule loads these only when scrolled back to them.
+     */
+    suspend fun pastAirings(days: Int, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> {
+        if (days <= 0) return emptyList()
+        val ids = libraryDao.observeAll().first()
+            .filter { ListStatus.parse(it.entry.status) in SCHEDULED }
+            .map { it.entry.anilistId }
+        return aniList.airedBetween(ids, nowSec - days * 86_400L, nowSec)
+    }
+
     internal companion object {
+        val SCHEDULED = setOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
+
         /** How finely the feed follows playback: progress is saved every 5 s, and rebuilding the feed each time is waste. */
         const val FEED_STEP_MS = 60_000L
 

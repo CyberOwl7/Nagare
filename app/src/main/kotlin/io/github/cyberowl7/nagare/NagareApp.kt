@@ -29,6 +29,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import io.github.cyberowl7.nagare.core.data.net.RequestPacer
+import okhttp3.OkHttpClient
 
 @HiltAndroidApp
 class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
@@ -45,6 +48,10 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     @Inject lateinit var networks: NetworkSpeedTracker
 
     @Inject lateinit var debugMode: DebugMode
+
+    @Inject lateinit var pacer: RequestPacer
+
+    @Inject lateinit var okHttp: dagger.Lazy<OkHttpClient>
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -75,6 +82,7 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         ReleaseNotifier.ensureChannel(this)
         // Per-network rate limits apply to background downloads too, so this starts with the app, not with a screen.
         networks.start()
+        appScope.launch { settings.settings.map { it.rateLimits }.distinctUntilChanged().collect { pacer.limits = it } }
         // Keep the release watcher in line with Settings → Notifications; check at once after a change.
         appScope.launch {
             settings.settings.map { it.alerts }.distinctUntilChanged().collect { alerts -> releaseScheduler.apply(alerts) }
@@ -86,7 +94,13 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     /** Coil with the artwork cache size from Settings → Storage (read once; a change applies after a restart). */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        // Artwork goes through the app's HTTP client, so it's paced like everything else (RequestPacer), and only a
+        // few download at once so a list's images arrive in order. Read once; a change applies after a restart.
+        val parallel = runBlocking { withTimeoutOrNull(1_000) { settings.current().rateLimits.artworkParallel } }
+            ?: AppSettings().rateLimits.artworkParallel
         return ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { okHttp.get() })) }
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(parallel.coerceIn(1, 16)))
             .diskCache {
                 // Here, not above: Coil builds the disk cache lazily on its own IO thread, so reading the setting
                 // doesn't block the main thread at start-up.

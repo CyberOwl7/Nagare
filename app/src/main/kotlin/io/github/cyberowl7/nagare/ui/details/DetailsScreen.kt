@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
+import io.github.cyberowl7.nagare.ui.components.spoiler
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -520,7 +521,7 @@ private fun EpisodeCard(
         verticalAlignment = Alignment.Top,
     ) {
         Box(Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)) {
-            Artwork(ep.thumbnailUrl ?: fallbackImage, Modifier.fillMaxSize().alpha(if (watched) 0.55f else 1f))
+            Artwork(ep.thumbnailUrl ?: fallbackImage, Modifier.fillMaxSize().spoiler(!watched && ep.thumbnailUrl != null).alpha(if (watched) 0.55f else 1f))
             if (ep.thumbnailUrl == null) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                 Text("${ep.number}", style = MaterialTheme.typography.headlineMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
@@ -557,7 +558,7 @@ private fun EpisodeCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp).spoiler(!watched, radius = 5.dp),
                 )
             }
         }

@@ -38,6 +38,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +85,30 @@ class AnimeSelection {
 
 /** The selection of the screen a poster or row is on; null where nothing can be selected. */
 val LocalAnimeSelection = compositionLocalOf<AnimeSelection?> { null }
+
+/**
+ * Diagonal zebra stripes over the whole thumbnail when [on], so selected shows stand out at a glance. Put it after
+ * the thumbnail's clip so the stripes follow its corners.
+ */
+fun Modifier.zebraStripes(on: Boolean, color: Color): Modifier = if (!on) this else drawWithContent {
+    drawContent()
+    drawRect(color.copy(alpha = 0.18f))
+    val band = 6.dp.toPx()
+    val step = band * 2.5f
+    val h = size.height
+    var x = -h
+    while (x < size.width) {
+        drawLine(color.copy(alpha = 0.5f), Offset(x, h), Offset(x + h, 0f), strokeWidth = band)
+        x += step
+    }
+}
+
+/** [zebraStripes] when [anime] is selected on this screen. */
+@Composable
+fun Modifier.selectionStripes(anime: Anime?): Modifier {
+    val selected = anime != null && LocalAnimeSelection.current?.contains(anime.id) == true
+    return zebraStripes(selected, MaterialTheme.colorScheme.primary)
+}
 
 /** The tick on a selected poster; an empty ring on the others while a selection is open. */
 @Composable

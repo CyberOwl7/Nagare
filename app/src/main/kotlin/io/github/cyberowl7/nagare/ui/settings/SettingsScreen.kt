@@ -13,7 +13,11 @@ import io.github.cyberowl7.nagare.core.data.BackgroundPlay
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.player.GestureChoice
 import io.github.cyberowl7.nagare.player.GestureLabels
+import io.github.cyberowl7.nagare.core.data.ANILIST_PER_MINUTE_PRESETS
+import io.github.cyberowl7.nagare.core.data.ARTWORK_PARALLEL_PRESETS
 import io.github.cyberowl7.nagare.core.data.CONTINUE_LIMIT_PRESETS
+import io.github.cyberowl7.nagare.core.data.OTHER_PER_SECOND_PRESETS
+import io.github.cyberowl7.nagare.core.data.SCHEDULE_PAST_DAYS_PRESETS
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -168,6 +172,11 @@ fun SettingsScreen(
                     vm.update { setFastScrollbar(v) }
                 }
                 SwitchRow(
+                    "Blur unwatched episodes",
+                    s.spoilerBlur,
+                    hint = "Thumbnails and descriptions of episodes you haven't watched, so they don't spoil them",
+                ) { v -> vm.update { setSpoilerBlur(v) } }
+                SwitchRow(
                     "Scroll Discover's rows sideways",
                     s.discoverRowScroll,
                     hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
@@ -189,6 +198,25 @@ fun SettingsScreen(
                     OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
                 }
 
+            } }
+            item(key = "Schedule") { Column {
+                Section("Schedule")
+                SwitchRow(
+                    "Closest airing at the bottom",
+                    s.scheduleBottomUp,
+                    hint = if (s.scheduleBottomUp) "Later airings above it; scroll down for past ones" else "Later airings below it; scroll up for past ones",
+                ) { v -> vm.update { setScheduleBottomUp(v) } }
+                SwitchRow("Show \"In 3 hours\"", s.scheduleRelative, hint = "Next to each airing's time") { v -> vm.update { setScheduleRelative(v) } }
+                PresetRow(
+                    "Past releases",
+                    SCHEDULE_PAST_DAYS_PRESETS,
+                    s.schedulePastDays,
+                    format = { if (it == 0) "None" else if (it == 1) "1 day" else "$it days" },
+                    customUnit = "days",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n in 0..90 } },
+                    hint = "How far back the schedule goes; loaded only when you scroll to them",
+                ) { v -> vm.update { setSchedulePastDays(v) } }
             } }
             item(key = "Region") { Column {
                 Section("Region")
@@ -253,6 +281,46 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                 }
 
+            } }
+            item(key = "Requests") { Column {
+                Section("Request limits")
+                Text(
+                    "Nagare spaces out its requests so services don't rate-limit it; after a \"too many requests\" " +
+                        "answer it waits as long as the service asks. Lower these if you still hit limits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                val limits = s.rateLimits
+                PresetRow(
+                    "AniList requests per minute",
+                    ANILIST_PER_MINUTE_PRESETS,
+                    limits.aniListPerMinute,
+                    format = { if (it == 0) "Unlimited" else "$it" },
+                    customUnit = "per minute",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
+                    hint = "AniList allows 90 (30 while it's under load)",
+                ) { v -> vm.update { setRateLimits(limits.copy(aniListPerMinute = v)) } }
+                PresetRow(
+                    "Other requests per second, per site",
+                    OTHER_PER_SECOND_PRESETS,
+                    limits.otherPerSecond,
+                    format = { if (it == 0) "Unlimited" else "$it" },
+                    customUnit = "per second",
+                    toCustom = { it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n >= 0 } },
+                    hint = "Artwork, episode details, TMDB, stream sources",
+                ) { v -> vm.update { setRateLimits(limits.copy(otherPerSecond = v)) } }
+                ChoiceRow("Artwork downloads at once", ARTWORK_PARALLEL_PRESETS, limits.artworkParallel, { "$it" }) { v ->
+                    vm.update { setRateLimits(limits.copy(artworkParallel = v)) }
+                }
+                Text(
+                    "Fewer at once loads a list's images in order, top first. Applies after restarting the app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             } }
             item(key = "Stream sources") { Column {
                 Section("Stream sources")
@@ -543,7 +611,7 @@ fun SettingsScreen(
 }
 
 /** The page's sections, in order: one list item each (the "Go to section" menu). */
-private val SECTIONS = listOf("Appearance", "Region", "Artwork", "AniList", "Stream sources", "Streams", "Playback", "Player gestures", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
+private val SECTIONS = listOf("Appearance", "Schedule", "Region", "Artwork", "AniList", "Request limits", "Stream sources", "Streams", "Playback", "Player gestures", "Leaving the player", "Player notification", "Torrents", "Storage", "Notifications", "Data", "Debug", "About")
 
 /** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
 @OptIn(ExperimentalLayoutApi::class)
