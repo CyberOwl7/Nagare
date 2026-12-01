@@ -13,6 +13,7 @@ import io.github.cyberowl7.nagare.core.data.BackgroundPlay
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.player.GestureChoice
 import io.github.cyberowl7.nagare.player.GestureLabels
+import io.github.cyberowl7.nagare.core.data.CONTINUE_LIMIT_PRESETS
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -152,6 +153,19 @@ fun SettingsScreen(
                 ) { v -> vm.update { setSwipeZonesInverted(v) } }
                 SwitchRow("Floating \"Continue watching\" bar", s.floatingContinue, hint = "On Discover and Library") { v ->
                     vm.update { setFloatingContinue(v) }
+                }
+                PresetRow(
+                    "\"Continue watching\" episodes shown",
+                    CONTINUE_LIMIT_PRESETS,
+                    s.continueLimit,
+                    format = { if (it == 0) "All" else "$it" },
+                    customUnit = "episodes",
+                    toCustom = { if (it == 0) "" else it.toString() },
+                    fromCustom = { it.trim().toIntOrNull()?.takeIf { n -> n > 0 } },
+                    hint = "On Activity; \"Show all\" lists the rest",
+                ) { v -> vm.update { setContinueLimit(v) } }
+                SwitchRow("Fast-scroll bar", s.fastScrollbar, hint = "Drag the handle on Activity's right edge to jump through the list") { v ->
+                    vm.update { setFastScrollbar(v) }
                 }
                 SwitchRow(
                     "Scroll Discover's rows sideways",

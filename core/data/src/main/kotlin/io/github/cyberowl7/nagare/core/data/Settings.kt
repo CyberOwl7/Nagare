@@ -108,6 +108,9 @@ val HOLD_SPEEDS = listOf(0f, 1.5f, 2f, 3f)
 /** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
 val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
 
+/** Choices for how many shows "Continue watching" lists at once; 0 is "All". */
+val CONTINUE_LIMIT_PRESETS = listOf(3, 5, 7, 10, 0)
+
 /** 12- or 24-hour times; SYSTEM follows the phone's own setting (not just the language's habit). */
 enum class ClockFormat { SYSTEM, H12, H24 }
 
@@ -193,6 +196,10 @@ data class AppSettings(
     val uiSize: UiSize = UiSize.STANDARD,
     /** A floating "continue watching" bar above Discover and Library. */
     val floatingContinue: Boolean = true,
+    /** How many shows Activity's "Continue watching" lists before "Show all"; 0 lists every one. */
+    val continueLimit: Int = 7,
+    /** A draggable scroll handle on Activity's right edge for jumping through long lists. */
+    val fastScrollbar: Boolean = true,
     val discoverFeed: FeedLayout = FeedLayout(),
     /** Disk cache for artwork, in MiB; applies after a restart. */
     val imageCacheMb: Int = 512,
@@ -257,6 +264,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val dateStyle = stringPreferencesKey("date_style")
         val uiSize = stringPreferencesKey("ui_size")
         val floatingContinue = booleanPreferencesKey("floating_continue")
+        val continueLimit = intPreferencesKey("continue_limit")
+        val fastScrollbar = booleanPreferencesKey("fast_scrollbar")
         val discoverFeed = stringPreferencesKey("discover_feed")
         val discoverHideInLibrary = booleanPreferencesKey("discover_hide_in_library")
         val imageCacheMb = intPreferencesKey("image_cache_mb")
@@ -365,6 +374,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             dateStyle = enumOr(p[K.dateStyle], d.dateStyle),
             uiSize = enumOr(p[K.uiSize], d.uiSize),
             floatingContinue = p[K.floatingContinue] ?: d.floatingContinue,
+            continueLimit = p[K.continueLimit] ?: d.continueLimit,
+            fastScrollbar = p[K.fastScrollbar] ?: d.fastScrollbar,
             discoverFeed = FeedLayout.parse(p[K.discoverFeed], p[K.discoverHideInLibrary] ?: d.discoverFeed.hideInLibrary),
             imageCacheMb = p[K.imageCacheMb] ?: d.imageCacheMb,
             alerts = ReleaseAlertSettings(
@@ -457,6 +468,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setDateStyle(v: DateStyle) = store.edit { it[K.dateStyle] = v.name }
     suspend fun setUiSize(v: UiSize) = store.edit { it[K.uiSize] = v.name }
     suspend fun setFloatingContinue(v: Boolean) = store.edit { it[K.floatingContinue] = v }
+    suspend fun setContinueLimit(v: Int) = store.edit { it[K.continueLimit] = v.coerceAtLeast(0) }
+    suspend fun setFastScrollbar(v: Boolean) = store.edit { it[K.fastScrollbar] = v }
     suspend fun setDiscoverFeed(v: FeedLayout) = store.edit {
         it[K.discoverFeed] = v.serialize()
         it[K.discoverHideInLibrary] = v.hideInLibrary

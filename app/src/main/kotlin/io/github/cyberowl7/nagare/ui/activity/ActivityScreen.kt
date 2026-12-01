@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -27,9 +28,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +59,7 @@ import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
 import io.github.cyberowl7.nagare.ui.select.selectableShow
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.FastScrollbar
 import io.github.cyberowl7.nagare.ui.components.InfoCard
 import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.PosterCard
@@ -85,6 +91,9 @@ data class ActivityState(
     val hasAddons: Boolean = true,
     val needsReauth: Boolean = false,
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    /** Shows listed under "Continue watching" before "Show all"; 0 lists every one. */
+    val continueLimit: Int = 7,
+    val fastScrollbar: Boolean = true,
 )
 
 /** The feed without the shows marked "Ignore" (the action card). */
@@ -115,9 +124,12 @@ class ActivityViewModel @Inject constructor(
         refreshing,
         addons.addons.map { it.isNotEmpty() },
         accounts.account.map { it?.needsReauth == true },
-        settings.settings.map { it.titleLanguage },
-    ) { (feed, thumbs), busy, hasAddons, reauth, lang ->
-        ActivityState(feed, thumbs, loaded = true, refreshing = busy, hasAddons = hasAddons, needsReauth = reauth, titleLanguage = lang)
+        settings.settings.map { Triple(it.titleLanguage, it.continueLimit, it.fastScrollbar) },
+    ) { (feed, thumbs), busy, hasAddons, reauth, (lang, limit, scrollbar) ->
+        ActivityState(
+            feed, thumbs, loaded = true, refreshing = busy, hasAddons = hasAddons, needsReauth = reauth, titleLanguage = lang,
+            continueLimit = limit, fastScrollbar = scrollbar,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityState())
 
     init {
@@ -155,8 +167,10 @@ fun ActivityScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val feed = state.feed
+    val list = rememberLazyListState()
+    var showAllUnfinished by rememberSaveable { mutableStateOf(false) }
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = contentPadding) {
             if (!state.hasAddons) {
                 item {
                     InfoCard(
@@ -179,7 +193,10 @@ fun ActivityScreen(
                         subtitle = feed.unfinished.sumOf { it.behind }.let { if (it > 0) "$it episodes waiting" else null },
                     )
                 }
-                items(feed.unfinished, key = { "u${it.anime.id}" }) { show ->
+                val limit = state.continueLimit
+                val capped = limit > 0 && feed.unfinished.size > limit
+                val shown = if (capped && !showAllUnfinished) feed.unfinished.take(limit) else feed.unfinished
+                items(shown, key = { "u${it.anime.id}" }) { show ->
                     UnfinishedRow(
                         show,
                         thumbnail = state.thumbnails[show.anime.id],
@@ -188,6 +205,13 @@ fun ActivityScreen(
                         onChooseSource = { onChooseSource(show.anime.id, show.nextEpisode) },
                         onOpen = { onOpen(show.anime.id) },
                     )
+                }
+                if (capped) {
+                    item(key = "u-more") {
+                        TextButton(onClick = { showAllUnfinished = !showAllUnfinished }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(if (showAllUnfinished) "Show fewer" else "Show all (${feed.unfinished.size - limit} more)")
+                        }
+                    }
                 }
             }
 
@@ -221,6 +245,7 @@ fun ActivityScreen(
                 item { EmptyActivity(onDiscover) }
             }
         }
+        if (state.fastScrollbar) FastScrollbar(list, Modifier.align(Alignment.TopEnd).padding(contentPadding))
     }
 }
 
