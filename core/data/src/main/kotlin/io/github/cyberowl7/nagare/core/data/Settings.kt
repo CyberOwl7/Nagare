@@ -29,12 +29,36 @@ enum class SubtitleRenderMode { OVERLAY_OPEN_GL, OVERLAY_CANVAS, EFFECTS_OPEN_GL
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
+/**
+ * The app's colours: [NAGARE] its own sakura pink, [DYNAMIC] Material You (Android 12+; Nagare's before that), the
+ * rest Slimstream's colour themes (as in Ultraviolet), [SEASONAL] following the season (see ui/theme/Palettes).
+ */
+enum class ColourTheme {
+    NAGARE, DYNAMIC,
+    SEASONAL, WINTER, SPRING, SUMMER, AUTUMN,
+    FOREST, OCEAN, LAVENDER, BERRY, MIDNIGHT, RED, ORANGE, YELLOW, GREEN, BLUE, PURPLE, PINK, CAMINO, GRAY, EINK,
+    ;
+
+    companion object {
+        val SEASONS = listOf(WINTER, SPRING, SUMMER, AUTUMN)
+    }
+}
+
+/** Where the seasons are counted from, for [ColourTheme.SEASONAL]: [AUTO] guesses from the time zone. */
+enum class Hemisphere { AUTO, NORTH, SOUTH }
+
+/** The app's typeface: Android's own, or one of its generic families. */
+enum class AppFont { SYSTEM, SANS_SERIF, SERIF, MONOSPACE, CURSIVE }
+
+/** Text size steps, in percent of the phone's own font size. */
+val TEXT_SCALE_PRESETS = listOf(85, 100, 115, 130, 150)
+
 /** Where the Activity / Discover / Library tabs sit: docked at the bottom, floating above content, or at the top. */
 /** Where the floating tab bar sits (the old docked and floating bottom bars both read as BOTTOM). */
 enum class TabBarPosition { BOTTOM, TOP }
 
 /** The start screen's tabs, in their order on the tab bar (stored by name, so the order can change). */
-enum class HomeTab { DISCOVER, ACTIVITY, LIBRARY }
+enum class HomeTab { ACTIVITY, DISCOVER, LIBRARY }
 
 /** What the player does when Nagare leaves the screen while playing (Home, another app, the screen turning off). */
 enum class BackgroundPlay {
@@ -181,8 +205,13 @@ data class AppSettings(
     val syncEnabled: Boolean = true,
     /** Dark is the default: the app is made for watching. */
     val themeMode: ThemeMode = ThemeMode.DARK,
-    /** Android 12+ wallpaper colours instead of Nagare's own palette. */
-    val dynamicColor: Boolean = false,
+    val colourTheme: ColourTheme = ColourTheme.NAGARE,
+    /** Dark mode on near-black surfaces faintly tinted with the accent (the colour themes have grey-ish ones). */
+    val blackDark: Boolean = true,
+    val hemisphere: Hemisphere = Hemisphere.AUTO,
+    val font: AppFont = AppFont.SYSTEM,
+    /** Text size in the app, on top of the phone's own font size (percent). */
+    val textScale: Int = 100,
     val tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
     val defaultTab: HomeTab = HomeTab.ACTIVITY,
     /**
@@ -192,8 +221,8 @@ data class AppSettings(
     val swipeZonesInverted: Boolean = false,
     /** Fill the player's black bars with a blurred copy of the picture. */
     val ambientFill: Boolean = true,
-    /** Discover's rows scroll sideways; off, each shows what fits and "See all" opens the rest. */
-    val discoverRowScroll: Boolean = true,
+    /** Discover's rows scroll sideways; off (the default), each shows what fits and "See all" opens the rest. */
+    val discoverRowScroll: Boolean = false,
     val backgroundPlay: BackgroundPlay = BackgroundPlay.PIP,
     /** Back while playing goes to picture-in-picture instead of closing the player. */
     val pipOnBack: Boolean = false,
@@ -279,7 +308,13 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val aniListClientId = stringPreferencesKey("anilist_client_id")
         val syncEnabled = booleanPreferencesKey("sync_enabled")
         val themeMode = stringPreferencesKey("theme_mode")
+        /** Before [colourTheme]: true meant Material You. Read once, for the colour theme's default. */
         val dynamicColor = booleanPreferencesKey("dynamic_color")
+        val colourTheme = stringPreferencesKey("colour_theme")
+        val blackDark = booleanPreferencesKey("black_dark")
+        val hemisphere = stringPreferencesKey("hemisphere")
+        val font = stringPreferencesKey("font")
+        val textScale = intPreferencesKey("text_scale")
         val tabBarPosition = stringPreferencesKey("tab_bar_position")
         val tmdbApiKey = stringPreferencesKey("tmdb_api_key")
         val publicTrackers = booleanPreferencesKey("public_trackers")
@@ -398,7 +433,11 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             aniListClientId = p[K.aniListClientId] ?: d.aniListClientId,
             syncEnabled = p[K.syncEnabled] ?: d.syncEnabled,
             themeMode = enumOr(p[K.themeMode], d.themeMode),
-            dynamicColor = p[K.dynamicColor] ?: d.dynamicColor,
+            colourTheme = enumOr(p[K.colourTheme], if (p[K.dynamicColor] == true) ColourTheme.DYNAMIC else d.colourTheme),
+            blackDark = p[K.blackDark] ?: d.blackDark,
+            hemisphere = enumOr(p[K.hemisphere], d.hemisphere),
+            font = enumOr(p[K.font], d.font),
+            textScale = (p[K.textScale] ?: d.textScale).coerceIn(50, 200),
             tabBarPosition = enumOr(p[K.tabBarPosition], d.tabBarPosition),
             tmdbApiKey = p[K.tmdbApiKey] ?: d.tmdbApiKey,
             autoPickStream = p[K.autoPickStream] ?: d.autoPickStream,
@@ -499,7 +538,11 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setAniListClientId(v: String) = store.edit { it[K.aniListClientId] = v.trim() }
     suspend fun setSyncEnabled(v: Boolean) = store.edit { it[K.syncEnabled] = v }
     suspend fun setThemeMode(v: ThemeMode) = store.edit { it[K.themeMode] = v.name }
-    suspend fun setDynamicColor(v: Boolean) = store.edit { it[K.dynamicColor] = v }
+    suspend fun setColourTheme(v: ColourTheme) = store.edit { it[K.colourTheme] = v.name }
+    suspend fun setBlackDark(v: Boolean) = store.edit { it[K.blackDark] = v }
+    suspend fun setHemisphere(v: Hemisphere) = store.edit { it[K.hemisphere] = v.name }
+    suspend fun setFont(v: AppFont) = store.edit { it[K.font] = v.name }
+    suspend fun setTextScale(v: Int) = store.edit { it[K.textScale] = v.coerceIn(50, 200) }
     suspend fun setTabBarPosition(v: TabBarPosition) = store.edit { it[K.tabBarPosition] = v.name }
     suspend fun setTmdbApiKey(v: String) = store.edit { it[K.tmdbApiKey] = v.trim() }
     suspend fun setPublicTrackers(v: Boolean) = store.edit { it[K.publicTrackers] = v }

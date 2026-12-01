@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
                 )
             }
-            NagareTheme(mode = current.themeMode, dynamicColor = current.dynamicColor) {
+            NagareTheme(current) {
                 ProvideUiSize(current.uiSize) {
                     CompositionLocalProvider(LocalFormats provides formats, LocalSpoilerBlur provides current.spoilerBlur) {
                         val controller = rememberNavController()

@@ -1,6 +1,15 @@
 package io.github.cyberowl7.nagare.ui.theme
 
+import android.content.Context
 import android.os.Build
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +25,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cyberowl7.nagare.core.data.AppFont
+import io.github.cyberowl7.nagare.core.data.AppSettings
+import io.github.cyberowl7.nagare.core.data.ColourTheme
+import io.github.cyberowl7.nagare.core.data.Hemisphere
 import io.github.cyberowl7.nagare.core.data.ThemeMode
+import java.util.Calendar
 
 // Nagare's own palette: near-black surfaces so artwork carries the colour, with a sakura-pink accent.
 private val Dark = darkColorScheme(
@@ -97,19 +111,96 @@ fun isAppInDarkTheme(mode: ThemeMode): Boolean = when (mode) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
+/**
+ * Light or dark ([AppSettings.themeMode]), then the colours: Nagare's own, Material You (Android 12+; Nagare's before
+ * that), or one of Slimstream's colour themes ([PALETTES]; Seasonal picks the season's). With "black background"
+ * on, a colour theme's dark mode uses near-black surfaces faintly tinted with its accent ([deepDark]); Nagare's own
+ * is near-black already. The font and text size apply on top of the phone's own.
+ */
 @Composable
-fun NagareTheme(
-    mode: ThemeMode = ThemeMode.DARK,
-    dynamicColor: Boolean = false,
-    content: @Composable () -> Unit,
-) {
-    val dark = isAppInDarkTheme(mode)
+fun NagareTheme(settings: AppSettings = AppSettings(), content: @Composable () -> Unit) {
+    val dark = isAppInDarkTheme(settings.themeMode)
     val context = LocalContext.current
+    val scheme = remember(settings.colourTheme, settings.hemisphere, settings.blackDark, dark) {
+        colourScheme(settings.colourTheme, settings.hemisphere, settings.blackDark, dark, context)
+    }
+    val type = remember(settings.font) { NagareTypography.withFont(fontFamilyOf(settings.font)) }
+    val density = LocalDensity.current
+    val scaled = remember(density, settings.textScale) { Density(density.density, density.fontScale * settings.textScale / 100f) }
+    CompositionLocalProvider(LocalDensity provides scaled) {
+        MaterialTheme(colorScheme = scheme, typography = type, shapes = NagareShapes, content = content)
+    }
+}
+
+/** The theme [colour] stands for: Seasonal resolved to [month]'s season, Material You without Android 12 to Nagare's. */
+fun resolvedColour(
+    colour: ColourTheme,
+    hemisphere: Hemisphere,
+    month: Int = Calendar.getInstance().get(Calendar.MONTH) + 1,
+    sdk: Int = Build.VERSION.SDK_INT,
+): ColourTheme = when {
+    colour == ColourTheme.SEASONAL -> Seasons.of(month, Seasons.isSouth(hemisphere))
+    colour == ColourTheme.DYNAMIC && sdk < Build.VERSION_CODES.S -> ColourTheme.NAGARE
+    else -> colour
+}
+
+private fun colourScheme(colour: ColourTheme, hemisphere: Hemisphere, blackDark: Boolean, dark: Boolean, context: Context): ColorScheme {
+    val resolved = resolvedColour(colour, hemisphere)
+    val palette = PALETTES[resolved]
     val scheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        palette != null -> palette.scheme(dark)
+        resolved == ColourTheme.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> Dark
         else -> Light
     }
-    MaterialTheme(colorScheme = scheme, typography = NagareTypography, shapes = NagareShapes, content = content)
+    // Nagare's own dark is near-black already; e-ink's is pure black, without tints.
+    return if (dark && blackDark && resolved != ColourTheme.NAGARE && palette?.eink != true) scheme.deepDark() else scheme
+}
+
+/** The swatch colour of [colour] in Settings (Dynamic: Material You's primary where there is one). */
+fun swatchOf(colour: ColourTheme, hemisphere: Hemisphere, dark: Boolean, context: Context): Color =
+    when (val resolved = resolvedColour(colour, hemisphere)) {
+        ColourTheme.DYNAMIC -> (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+        ColourTheme.NAGARE -> if (dark) Dark.primary else Light.primary
+        else -> PALETTES.getValue(resolved).let { if (dark) it.dark.accent else it.light.accent }
+    }
+
+/** Dark mode on near-black surfaces faintly tinted with the accent, stepping up evenly to the highest container. */
+private fun ColorScheme.deepDark(): ColorScheme {
+    val tint = primary
+    fun tone(base: Long, amount: Float) = tint.copy(alpha = amount).compositeOver(Color(base))
+    return copy(
+        background = tone(0xFF09080C, 0.02f),
+        surface = tone(0xFF09080C, 0.02f),
+        surfaceDim = tone(0xFF09080C, 0.02f),
+        surfaceContainerLowest = tone(0xFF050407, 0.02f),
+        surfaceContainerLow = tone(0xFF100F14, 0.03f),
+        surfaceContainer = tone(0xFF15141A, 0.04f),
+        surfaceContainerHigh = tone(0xFF1C1B22, 0.05f),
+        surfaceContainerHighest = tone(0xFF25232C, 0.06f),
+        surfaceBright = tone(0xFF2C2A33, 0.06f),
+        outlineVariant = tone(0xFF2E2C35, 0.05f),
+    )
+}
+
+private fun fontFamilyOf(font: AppFont): FontFamily? = when (font) {
+    AppFont.SYSTEM -> null
+    AppFont.SANS_SERIF -> FontFamily.SansSerif
+    AppFont.SERIF -> FontFamily.Serif
+    AppFont.MONOSPACE -> FontFamily.Monospace
+    AppFont.CURSIVE -> FontFamily.Cursive
+}
+
+/** Every style of the scale in [family] (null: as it is, Android's own typeface). */
+private fun Typography.withFont(family: FontFamily?): Typography {
+    if (family == null) return this
+    fun TextStyle.f() = copy(fontFamily = family)
+    return Typography(
+        displayLarge = displayLarge.f(), displayMedium = displayMedium.f(), displaySmall = displaySmall.f(),
+        headlineLarge = headlineLarge.f(), headlineMedium = headlineMedium.f(), headlineSmall = headlineSmall.f(),
+        titleLarge = titleLarge.f(), titleMedium = titleMedium.f(), titleSmall = titleSmall.f(),
+        bodyLarge = bodyLarge.f(), bodyMedium = bodyMedium.f(), bodySmall = bodySmall.f(),
+        labelLarge = labelLarge.f(), labelMedium = labelMedium.f(), labelSmall = labelSmall.f(),
+    )
 }
