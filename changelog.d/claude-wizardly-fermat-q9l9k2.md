@@ -6,6 +6,7 @@
 - The schedule can show "In 3 hours" next to each airing, and scrolls back to past releases (the last 7 days by default, adjustable), loaded only when you scroll to them.
 
 ### Changed
+- Tabs are back in the order Activity, Discover, Library: Activity on the left, Discover in the middle.
 - The schedule opens on the closest airing with later ones above it; Settings → Schedule switches back to top-down.
 - Selected shows are covered in zebra stripes, so a selection stands out at a glance.
 

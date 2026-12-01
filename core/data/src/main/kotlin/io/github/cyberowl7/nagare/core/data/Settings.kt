@@ -34,7 +34,7 @@ enum class ThemeMode { DARK, LIGHT, SYSTEM }
 enum class TabBarPosition { BOTTOM, TOP }
 
 /** The start screen's tabs, in their order on the tab bar (stored by name, so the order can change). */
-enum class HomeTab { DISCOVER, ACTIVITY, LIBRARY }
+enum class HomeTab { ACTIVITY, DISCOVER, LIBRARY }
 
 /** What the player does when Nagare leaves the screen while playing (Home, another app, the screen turning off). */
 enum class BackgroundPlay {
