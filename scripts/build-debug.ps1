@@ -1,4 +1,4 @@
-# Builds the debug APKs (one per CPU type plus universal) into dist\, then installs the app on a phone connected
+# Builds the debug APKs (arm64-v8a) into dist\, then installs the app on a phone connected
 # over USB, or offers to send it over Wi-Fi. Sets up the JDK and Android SDK first if they're missing.
 # Double-click "Build Nagare (debug).cmd".
 . "$PSScriptRoot\lib.ps1"

@@ -401,9 +401,9 @@ function Test-PhoneConnected([string]$adb) {
     return [bool](& $adb devices 2>$null | Select-Object -Skip 1 | Where-Object { "$_" -match "`tdevice$" })
 }
 
-# Newest universal APK in dist\ (runs on every phone), optionally of one variant.
-function Find-UniversalApk([string]$variant = '*') {
-    return Get-ChildItem "dist\nagare-*-universal-$variant.apk" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+# Newest arm64-v8a APK in dist\ (the only one built), optionally of one variant.
+function Find-Apk([string]$variant = '*') {
+    return Get-ChildItem "dist\nagare-*-arm64-v8a-$variant.apk" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
 # Serves an APK on the local network until the phone has downloaded it (scripts\serve-apk.js).
@@ -417,18 +417,14 @@ function Send-ApkOverWifi($apk) {
     Invoke-Native node (Join-Path $PSScriptRoot 'serve-apk.js') $apk.FullName
 }
 
-# After a build: installs the APK for the phone's CPU over USB and opens the app. Without a phone on USB debugging,
-# offers to send the universal APK over Wi-Fi instead, or shows it in Explorer.
+# After a build: installs the APK over USB and opens the app. Without a phone on USB debugging,
+# offers to send the APK over Wi-Fi instead, or shows it in Explorer.
 function Install-OrSend([string]$variant) {
     if (-not (Test-Interactive)) { return }
     $adb = Find-Adb
     if (Test-PhoneConnected $adb) {
         Step 'Installing on the connected phone'
-        $ErrorActionPreference = 'Continue'
-        $abi = "$(& $adb shell getprop ro.product.cpu.abi 2>$null)".Trim()
-        $ErrorActionPreference = 'Stop'
-        $apk = Get-ChildItem "dist\nagare-$(Get-Version)-$abi-$variant.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $apk) { $apk = Find-UniversalApk $variant }
+        $apk = Find-Apk $variant
         $ErrorActionPreference = 'Continue'
         $out = & $adb install -r $apk.FullName 2>&1 | Out-String
         $ErrorActionPreference = 'Stop'
@@ -444,7 +440,7 @@ function Install-OrSend([string]$variant) {
         }
         return
     }
-    $apk = Find-UniversalApk $variant
+    $apk = Find-Apk $variant
     Write-Host "`nNo phone connected over USB debugging."
     $send = Read-Host 'Send the APK to the phone over Wi-Fi instead (no debugging needed)? (Y/n)'
     if ($send -match '^[nN]') { Start-Process explorer.exe "/select,`"$($apk.FullName)`"" }

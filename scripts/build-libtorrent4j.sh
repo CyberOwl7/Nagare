@@ -7,7 +7,7 @@
 # hashes on several threads at once: double frees, then a crash in evp_md_init_internal (owner's tombstones).
 # Everything else matches upstream's .github/workflows/android.yml at the pinned tag.
 #
-# Usage: scripts/build-libtorrent4j.sh [abi ...]   (default: arm64-v8a armeabi-v7a x86_64 x86)
+# Usage: scripts/build-libtorrent4j.sh [abi ...]   (default: arm64-v8a)
 # Downloads (NDK ~0.7 GB, Boost, OpenSSL, sources) and builds go to $NAGARE_LT4J_WORK (default ~/.cache/nagare-lt4j);
 # re-running reuses them. About 20-30 minutes per ABI on 4 cores.
 source "$(dirname "$0")/lib.sh"
@@ -101,5 +101,5 @@ build_abi() {
 }
 
 abis=("$@")
-[ ${#abis[@]} -gt 0 ] || abis=(arm64-v8a armeabi-v7a x86_64 x86)
+[ ${#abis[@]} -gt 0 ] || abis=(arm64-v8a)
 for abi in "${abis[@]}"; do build_abi "$abi"; done

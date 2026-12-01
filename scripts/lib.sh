@@ -66,14 +66,9 @@ pull_latest() {
 
 gradle() { ./gradlew --console=plain "$@"; }
 
-# APKs for the device's ABI, falling back to the universal one.
+# The arm64-v8a APK (the only one built).
 device_apk() {
-  local variant=$1 adb abi apk
-  adb=$(adb_bin)
-  abi=$("$adb" shell getprop ro.product.cpu.abi | tr -d '\r')
-  apk=$(ls app/build/outputs/apk/"$variant"/app-"$abi"-"$variant"*.apk 2>/dev/null | head -1 || true)
-  [ -n "$apk" ] || apk=$(ls app/build/outputs/apk/"$variant"/app-universal-"$variant"*.apk | head -1)
-  echo "$apk"
+  ls app/build/outputs/apk/"$1"/app-arm64-v8a-"$1"*.apk | head -1
 }
 
 copy_to_dist() {

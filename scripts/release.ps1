@@ -85,7 +85,7 @@ Step 'Building signed release APKs on this PC'
 Remove-Item "dist\nagare-$Version-*-release.apk" -Force -ErrorAction SilentlyContinue
 Invoke-Child 'build-release.ps1' @('-NoInstall')
 $apks = @(Get-ChildItem "dist\nagare-$Version-*-release.apk" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-if ($ChildExit -ne 0 -or -not ($apks -match '-universal-release\.apk$')) { Undo-Release 'The build failed (or made no universal APK)' }
+if ($ChildExit -ne 0 -or -not ($apks -match '-arm64-v8a-release\.apk$')) { Undo-Release 'The build failed (or made no arm64-v8a APK)' }
 
 Step 'Pushing main and the tag'
 $ErrorActionPreference = 'Continue'
