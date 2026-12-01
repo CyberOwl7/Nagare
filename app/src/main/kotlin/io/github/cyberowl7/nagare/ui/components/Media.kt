@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.components
 
+import io.github.cyberowl7.nagare.ui.select.zebraStripes
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -115,7 +116,10 @@ fun PosterCard(
             onLongClickLabel = if (selection != null) "Select" else null,
         ),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium)
+                .zebraStripes(selected, MaterialTheme.colorScheme.primary),
+        ) {
             Artwork(anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh))
             if (badge != null) Pill(badge, Modifier.align(Alignment.TopStart).padding(6.dp))
             if (progress != null && progress > 0f) WatchProgress(progress, Modifier.align(Alignment.BottomCenter))

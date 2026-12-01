@@ -91,6 +91,23 @@ data class AppFormats(
 /** The app's [AppFormats]; set by MainActivity from the settings. */
 val LocalFormats = staticCompositionLocalOf { AppFormats(use24h = true) }
 
+/**
+ * "In 5 minutes", "In 3 hours", "In 2 days" (or "… ago" when [atSec] is past), for the schedule. Minutes under an
+ * hour, hours under a day, then whole days, each rounded to the nearest.
+ */
+fun relativeLabel(atSec: Long, nowSec: Long = System.currentTimeMillis() / 1000): String {
+    val diff = atSec - nowSec
+    val abs = kotlin.math.abs(diff)
+    if (abs < 60) return "Now"
+    val (n, unit) = when {
+        abs < 3_600 -> Math.round(abs / 60.0).coerceAtMost(59) to "minute"
+        abs < 86_400 -> Math.round(abs / 3_600.0).coerceAtMost(23) to "hour"
+        else -> Math.round(abs / 86_400.0) to "day"
+    }
+    val amount = "$n $unit" + if (n == 1L) "" else "s"
+    return if (diff > 0) "In $amount" else "$amount ago"
+}
+
 fun behindLabel(episodes: Int): String = if (episodes == 1) "1 episode behind" else "$episodes episodes behind"
 
 /** "12 min left" for a started episode, or null when there's nothing to resume. */

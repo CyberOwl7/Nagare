@@ -24,6 +24,18 @@ class AppFormatsTest {
     }
 
     @Test
+    fun `relative labels pick minutes, hours or days`() {
+        val now = 1_000_000L
+        assertThat(relativeLabel(now + 30, now)).isEqualTo("Now")
+        assertThat(relativeLabel(now + 60, now)).isEqualTo("In 1 minute")
+        assertThat(relativeLabel(now + 45 * 60, now)).isEqualTo("In 45 minutes")
+        assertThat(relativeLabel(now + 3_599, now)).isEqualTo("In 59 minutes")
+        assertThat(relativeLabel(now + 110 * 60, now)).isEqualTo("In 2 hours")
+        assertThat(relativeLabel(now + 3 * 86_400 + 3_600, now)).isEqualTo("In 3 days")
+        assertThat(relativeLabel(now - 86_400, now)).isEqualTo("1 day ago")
+    }
+
+    @Test
     fun `airing labels use the chosen clock`() {
         val f = AppFormats(use24h = true, locale = Locale.US, zone = zone)
         val tomorrowEvening = LocalDate.of(2026, 11, 26).atTime(18, 0).toEpochSecond(zone)

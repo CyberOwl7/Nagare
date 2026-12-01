@@ -108,6 +108,26 @@ val HOLD_SPEEDS = listOf(0f, 1.5f, 2f, 3f)
 /** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
 val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
 
+/**
+ * Request pacing, to stay under services' limits instead of running into them. AniList allows 90 requests a minute
+ * (30 while degraded); 0 means unpaced.
+ */
+data class RateLimits(
+    val aniListPerMinute: Int = 30,
+    /** Every other host (ani.zip, TMDB, artwork servers), each paced on its own. */
+    val otherPerSecond: Int = 8,
+    /** Artwork downloads at once; fewer means they arrive in list order (episode 1's thumbnail, then 2's, …). */
+    val artworkParallel: Int = 2,
+)
+
+val ANILIST_PER_MINUTE_PRESETS = listOf(20, 30, 60, 90, 0)
+val OTHER_PER_SECOND_PRESETS = listOf(2, 4, 8, 16, 0)
+val ARTWORK_PARALLEL_PRESETS = listOf(1, 2, 4, 8)
+val SCHEDULE_PAST_DAYS_PRESETS = listOf(0, 3, 7, 14, 30)
+
+/** Choices for how many shows "Continue watching" lists at once; 0 is "All". */
+val CONTINUE_LIMIT_PRESETS = listOf(3, 5, 7, 10, 0)
+
 /** 12- or 24-hour times; SYSTEM follows the phone's own setting (not just the language's habit). */
 enum class ClockFormat { SYSTEM, H12, H24 }
 
@@ -193,6 +213,19 @@ data class AppSettings(
     val uiSize: UiSize = UiSize.STANDARD,
     /** A floating "continue watching" bar above Discover and Library. */
     val floatingContinue: Boolean = true,
+    /** How many shows Activity's "Continue watching" lists before "Show all"; 0 lists every one. */
+    val continueLimit: Int = 7,
+    /** A draggable scroll handle on Activity's right edge for jumping through long lists. */
+    val fastScrollbar: Boolean = true,
+    /** Blur unwatched episodes' thumbnails and descriptions, so they don't spoil what's coming. */
+    val spoilerBlur: Boolean = true,
+    /** Schedule times as "In 3 hours" rather than the clock time. */
+    val scheduleRelative: Boolean = false,
+    /** Schedule with the closest airing at the bottom, later ones above and past ones below it. */
+    val scheduleBottomUp: Boolean = true,
+    /** How many days of past airings the schedule shows when scrolled back. */
+    val schedulePastDays: Int = 7,
+    val rateLimits: RateLimits = RateLimits(),
     val discoverFeed: FeedLayout = FeedLayout(),
     /** Disk cache for artwork, in MiB; applies after a restart. */
     val imageCacheMb: Int = 512,
@@ -257,6 +290,15 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val dateStyle = stringPreferencesKey("date_style")
         val uiSize = stringPreferencesKey("ui_size")
         val floatingContinue = booleanPreferencesKey("floating_continue")
+        val continueLimit = intPreferencesKey("continue_limit")
+        val fastScrollbar = booleanPreferencesKey("fast_scrollbar")
+        val spoilerBlur = booleanPreferencesKey("spoiler_blur")
+        val scheduleRelative = booleanPreferencesKey("schedule_relative")
+        val scheduleBottomUp = booleanPreferencesKey("schedule_bottom_up")
+        val schedulePastDays = intPreferencesKey("schedule_past_days")
+        val aniListPerMinute = intPreferencesKey("anilist_per_minute")
+        val otherPerSecond = intPreferencesKey("other_per_second")
+        val artworkParallel = intPreferencesKey("artwork_parallel")
         val discoverFeed = stringPreferencesKey("discover_feed")
         val discoverHideInLibrary = booleanPreferencesKey("discover_hide_in_library")
         val imageCacheMb = intPreferencesKey("image_cache_mb")
@@ -365,6 +407,17 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             dateStyle = enumOr(p[K.dateStyle], d.dateStyle),
             uiSize = enumOr(p[K.uiSize], d.uiSize),
             floatingContinue = p[K.floatingContinue] ?: d.floatingContinue,
+            continueLimit = p[K.continueLimit] ?: d.continueLimit,
+            fastScrollbar = p[K.fastScrollbar] ?: d.fastScrollbar,
+            spoilerBlur = p[K.spoilerBlur] ?: d.spoilerBlur,
+            scheduleRelative = p[K.scheduleRelative] ?: d.scheduleRelative,
+            scheduleBottomUp = p[K.scheduleBottomUp] ?: d.scheduleBottomUp,
+            schedulePastDays = p[K.schedulePastDays] ?: d.schedulePastDays,
+            rateLimits = RateLimits(
+                aniListPerMinute = p[K.aniListPerMinute] ?: d.rateLimits.aniListPerMinute,
+                otherPerSecond = p[K.otherPerSecond] ?: d.rateLimits.otherPerSecond,
+                artworkParallel = p[K.artworkParallel] ?: d.rateLimits.artworkParallel,
+            ),
             discoverFeed = FeedLayout.parse(p[K.discoverFeed], p[K.discoverHideInLibrary] ?: d.discoverFeed.hideInLibrary),
             imageCacheMb = p[K.imageCacheMb] ?: d.imageCacheMb,
             alerts = ReleaseAlertSettings(
@@ -457,6 +510,17 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setDateStyle(v: DateStyle) = store.edit { it[K.dateStyle] = v.name }
     suspend fun setUiSize(v: UiSize) = store.edit { it[K.uiSize] = v.name }
     suspend fun setFloatingContinue(v: Boolean) = store.edit { it[K.floatingContinue] = v }
+    suspend fun setContinueLimit(v: Int) = store.edit { it[K.continueLimit] = v.coerceAtLeast(0) }
+    suspend fun setFastScrollbar(v: Boolean) = store.edit { it[K.fastScrollbar] = v }
+    suspend fun setSpoilerBlur(v: Boolean) = store.edit { it[K.spoilerBlur] = v }
+    suspend fun setScheduleRelative(v: Boolean) = store.edit { it[K.scheduleRelative] = v }
+    suspend fun setScheduleBottomUp(v: Boolean) = store.edit { it[K.scheduleBottomUp] = v }
+    suspend fun setSchedulePastDays(v: Int) = store.edit { it[K.schedulePastDays] = v.coerceIn(0, 90) }
+    suspend fun setRateLimits(v: RateLimits) = store.edit {
+        it[K.aniListPerMinute] = v.aniListPerMinute.coerceAtLeast(0)
+        it[K.otherPerSecond] = v.otherPerSecond.coerceAtLeast(0)
+        it[K.artworkParallel] = v.artworkParallel.coerceIn(1, 16)
+    }
     suspend fun setDiscoverFeed(v: FeedLayout) = store.edit {
         it[K.discoverFeed] = v.serialize()
         it[K.discoverHideInLibrary] = v.hideInLibrary

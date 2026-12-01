@@ -56,6 +56,9 @@ class AniListAuthException(message: String) : AniListException(message)
 /** AniList allows ~90 requests/minute (less while degraded); wait [retryAfterSec] before retrying. */
 class AniListRateLimitException(val retryAfterSec: Long) : AniListException("Rate limited by AniList")
 
+/** An episode that aired (or airs) at [airingAtSec], from AniList's airing schedule. */
+data class AiredEpisode(val anime: Anime, val episode: Int, val airingAtSec: Long)
+
 data class Viewer(val id: Int, val name: String, val avatarUrl: String?)
 
 /** A list entry as stored on AniList, with the media it belongs to. */
@@ -158,6 +161,39 @@ class AniListClient(
             }
         }.awaitAll().flatten()
     }
+
+    /**
+     * Episodes of the shows [ids] airing between [fromSec] and [toSec], oldest first, a page of 50 at a time (at most
+     * [maxPages] pages, so a big library can't run up AniList's rate limit).
+     */
+    suspend fun airedBetween(ids: List<Int>, fromSec: Long, toSec: Long, maxPages: Int = 4): List<AiredEpisode> {
+        if (ids.isEmpty()) return emptyList()
+        val out = mutableListOf<AiredEpisode>()
+        for (page in 1..maxPages) {
+            val data = query(
+                "query (\$ids: [Int], \$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { " +
+                    "pageInfo { hasNextPage } airingSchedules(mediaId_in: \$ids, airingAt_greater: \$from, " +
+                    "airingAt_lesser: \$to, sort: TIME) { episode airingAt media { ...media } } } } $MEDIA_FRAGMENT",
+                vars {
+                    putJsonArray("ids") { ids.distinct().forEach { add(JsonPrimitive(it)) } }
+                    put("from", fromSec)
+                    put("to", toSec)
+                    put("page", page)
+                },
+            ).obj("Page") ?: break
+            scheduleItems(data).forEach { o ->
+                val media = o.obj("media") ?: return@forEach
+                val episode = o.int("episode") ?: return@forEach
+                val at = o.long("airingAt") ?: return@forEach
+                out += AiredEpisode(parseMedia(media), episode, at)
+            }
+            if (data.obj("pageInfo")?.bool("hasNextPage") != true) break
+        }
+        return out
+    }
+
+    private fun scheduleItems(page: JsonObject): List<JsonObject> =
+        (page["airingSchedules"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
     /** The show page: [anime] plus related anime (seasons, movies, side stories), recommendations and studios. */
     suspend fun details(id: Int): AnimeDetails {
