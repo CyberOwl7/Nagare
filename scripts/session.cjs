@@ -50,10 +50,13 @@ function push(...args) {
   }
 }
 
-// GitHub deletes merged branches, so a branch that was pushed but is gone from origin had its PR merged.
-// Replay only the commits made since the last push onto the latest default branch. The last push is the upstream ref,
-// or, if something pruned that ref, the commit `save` recorded in branch.<name>.kitpushed.
-function restartIfMerged(def) {
+// GitHub deletes merged branches, but a branch can also be deleted without merging (closed PR, cleanup). So a pushed
+// branch that is gone from origin restarts only when the merge is confirmed: its last push is in the default branch
+// (merge commit / fast-forward), its changes are already in the default branch (squash / rebase merge, checked offline), or
+// GitHub lists a merged PR for it. Then only the commits made after the merged state are replayed onto the latest default
+// branch. The last push is the upstream ref, or, if something pruned that ref, the commit `save` recorded in
+// branch.<name>.kitpushed. Unconfirmed = nothing is rebased; `save` (strict) then stops instead of pushing merged work again.
+function restartIfMerged(def, strict) {
   const b = branch();
   if (!b || b === def) return;
   const base = git('rev-parse', '-q', '--verify', '@{u}').out || git('config', `branch.${b}.kitpushed`).out;
@@ -63,12 +66,34 @@ function restartIfMerged(def) {
   if (r.ok && r.out.split('\n').some((l) => l.endsWith(`\t${ref}`))) return;
   if (!r.ok && r.code !== 2) die(`cannot reach origin:\n${r.err}`);
   must('fetch', '-q', 'origin', def);
+  const upTo = mergedUpTo(b, base);
+  if (!upTo.sha) {
+    const msg = `${b} is gone from origin, but ${upTo.why}: nothing was rebased, your commits are kept. ` +
+      `If its PR did merge, run \`git rebase --onto origin/${def} <last merged commit>\`; if the branch should come back, run \`git push -u origin HEAD\`. Then save again.`;
+    if (strict) die(`Not pushed. ${msg}`);
+    console.log(msg);
+    return;
+  }
   // Forget the old push first, so a retry after a conflict or failed push can't replay merged commits again.
   git('config', '--unset', `branch.${b}.kitpushed`);
   git('branch', '--unset-upstream');
-  const rb = git('rebase', '-q', '--autostash', '--onto', 'FETCH_HEAD', base);
+  const rb = git('rebase', '-q', '--autostash', '--onto', 'FETCH_HEAD', upTo.sha);
   if (!rb.ok) die(`Your branch's PR merged. Replaying new commits onto ${def} hit a conflict: resolve it and run \`git rebase --continue\` (don't abort), then save again.\n${rb.err || rb.out}`);
   console.log(`PR merged: restarted ${b} on the latest ${def}, keeping only unmerged commits.`);
+}
+
+// { sha } = the commit up to which branch b is merged (base itself, or a merged PR's head), or { why } when that is not confirmed.
+function mergedUpTo(b, base) {
+  if (git('merge-base', '--is-ancestor', base, 'FETCH_HEAD').ok) return { sha: base };
+  // squash / rebase merge, no gh needed: merging the last push into the default branch changes nothing = its changes are already there
+  const mt = git('merge-tree', '--write-tree', 'FETCH_HEAD', base);
+  if (mt.ok && mt.out.split('\n')[0] === git('rev-parse', 'FETCH_HEAD^{tree}').out) return { sha: base };
+  // only this branch's PRs (gh fills in {owner}), so a merge older than the last 100 closed PRs is still found
+  const r = gh('api', `repos/{owner}/{repo}/pulls?state=closed&head={owner}:${encodeURIComponent(b)}&per_page=100`, '--jq', '.[] | select(.merged_at != null) | "\\(.head.ref) \\(.head.sha)"');
+  if (!r.ok) return { why: `its merge could not be confirmed (gh: ${r.err.split('\n')[0] || 'failed'})` };
+  const heads = r.out.split('\n').map((l) => l.split(' ')).filter(([ref, sha]) => ref === b && sha && git('merge-base', '--is-ancestor', sha, 'HEAD').ok).map(([, sha]) => sha);
+  const newest = heads.find((sha) => heads.every((o) => git('merge-base', '--is-ancestor', o, sha).ok));
+  return newest ? { sha: newest } : { why: 'GitHub lists no merged PR for it (closed without merging, or the branch was deleted)' };
 }
 
 // First line of every handoff note on origin, labelled by the branch that owns it ("merged" if on the default branch).
@@ -137,7 +162,7 @@ function save(argv) {
   const present = paths.filter((p) => !missing.includes(p));
   if (present.length) must('add', '--', ...present);
   if (!git('diff', '--cached', '--quiet').ok) must('commit', '-q', '-m', msg);
-  restartIfMerged(def);
+  restartIfMerged(def, true);
   push('-u', 'origin', 'HEAD');
   git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
   if (tag) { must('tag', tag); push('origin', `refs/tags/${tag}`); }
@@ -196,6 +221,7 @@ function ship(argv) {
   const b = branch() || die('detached HEAD: check out a branch first');
   if (b === def) die(`On ${def}: nothing to ship.`);
   if (git('status', '--porcelain', '--untracked-files=no').out) die('Uncommitted changes: save them first.');
+  restartIfMerged(def, true);   // as in save: never push already-merged work again to a recreated branch
   sync();
   push('-u', 'origin', 'HEAD');
   git('config', `branch.${b}.kitpushed`, must('rev-parse', 'HEAD'));
