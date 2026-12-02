@@ -184,7 +184,7 @@ internal fun scheduleRows(state: ScheduleState): Pair<List<ScheduleRow>, Int> {
 
 /**
  * What airs when, over the next two weeks, for shows in the library; scrolled back, what aired over the past days
- * (Settings → Appearance). It opens on the closest airing.
+ * (Settings → Schedule). It opens on the closest airing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -201,7 +201,6 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
             MessageBox("Nothing scheduled. Airing shows you're watching or planning show up here.")
             return@Column
         }
-        val (rows, start) = scheduleRows(state)
         var nowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
         if (state.relative) LaunchedEffect(Unit) {
             while (true) {
@@ -211,38 +210,58 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
         }
         // A new list when the direction changes, so it opens on the closest airing again.
         key(state.bottomUp) {
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
-            // Past airings load when their end of the list comes into view.
-            LaunchedEffect(list) {
-                snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == ScheduleRow.Past.key } }.filter { it }.collect { vm.loadPast() }
-            }
-            // Once loaded, show the most recent one at the edge that was scrolled to, next to the upcoming ones.
-            val loadedPast = state.past is PastAirings.Loaded
-            LaunchedEffect(loadedPast) {
-                if (loadedPast) rows.indexOfLast { it is ScheduleRow.Item && it.past }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
-            }
-            LazyColumn(
-                state = list,
-                reverseLayout = state.bottomUp,
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-            ) {
-                items(rows.size, key = { rows[it].key }) { i ->
-                    when (val row = rows[i]) {
-                        is ScheduleRow.Day -> DayHeading(row.day)
-                        is ScheduleRow.Item -> AiringRow(
-                            row.airing,
-                            past = row.past,
-                            relative = state.relative,
-                            nowSec = nowSec,
-                            lang = state.titleLanguage,
-                            muted = row.airing.anime.id in state.muted,
-                            onOpen = { onOpen(row.airing.anime.id) },
-                            onToggleMuted = { vm.toggleMuted(row.airing.anime.id) },
-                        )
-                        ScheduleRow.Past -> PastRow(state.past, state.pastDays, vm::loadPast)
-                        ScheduleRow.Now -> NowDivider()
-                    }
-                }
+            ScheduleList(state, nowSec, onLoadPast = vm::loadPast, onOpen = onOpen, onToggleMuted = { vm.toggleMuted(it) })
+        }
+    }
+}
+
+/** The schedule's lines ([scheduleRows]), opening on the closest airing. */
+@Composable
+internal fun ScheduleList(
+    state: ScheduleState,
+    nowSec: Long,
+    onLoadPast: () -> Unit,
+    onOpen: (Int) -> Unit,
+    onToggleMuted: (Int) -> Unit,
+) {
+    val (rows, start) = scheduleRows(state)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    // Past airings load when their row comes into view: not while it only sits in the content padding next to the
+    // closest airing, where the list opens.
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == ScheduleRow.Past.key && it.offset + it.size > 0 } }
+            .filter { it }
+            .collect { onLoadPast() }
+    }
+    // When they load, show the most recent one at the edge that was scrolled to, next to the upcoming ones. Only then:
+    // a list that comes back with them already loaded (from a show, or turned around) stays where it was.
+    val pastAtStart = remember { state.past is PastAirings.Loaded }
+    val loadedPast = state.past is PastAirings.Loaded
+    LaunchedEffect(loadedPast) {
+        if (loadedPast && !pastAtStart) {
+            rows.indexOfLast { it is ScheduleRow.Item && it.past }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
+        }
+    }
+    LazyColumn(
+        state = list,
+        reverseLayout = state.bottomUp,
+        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+    ) {
+        items(rows.size, key = { rows[it].key }) { i ->
+            when (val row = rows[i]) {
+                is ScheduleRow.Day -> DayHeading(row.day)
+                is ScheduleRow.Item -> AiringRow(
+                    row.airing,
+                    past = row.past,
+                    relative = state.relative,
+                    nowSec = nowSec,
+                    lang = state.titleLanguage,
+                    muted = row.airing.anime.id in state.muted,
+                    onOpen = { onOpen(row.airing.anime.id) },
+                    onToggleMuted = { onToggleMuted(row.airing.anime.id) },
+                )
+                ScheduleRow.Past -> PastRow(state.past, state.pastDays, onLoadPast)
+                ScheduleRow.Now -> NowDivider()
             }
         }
     }

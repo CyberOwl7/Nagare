@@ -1,0 +1,105 @@
+package io.github.cyberowl7.nagare.ui.activity
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Instant
+import java.time.ZoneId
+
+/** The schedule's lines, and its list opening on the closest airing with earlier releases out of the way. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ScheduleScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val nowSec = 1_800_000_000L
+
+    private fun airing(id: Int, atSec: Long) = Airing(Anime(id, AnimeTitle(romaji = "Show $id")), 1, atSec, expected = false)
+
+    /** Two weeks of daily airings: more than a screen holds. */
+    private val upcoming = (1..14).map { d -> airing(d, nowSec + d * 86_400L) }
+    private val earlier = listOf(airing(100, nowSec - 2 * 86_400L), airing(101, nowSec - 86_400L))
+
+    private fun schedule(past: PastAirings, bottomUp: Boolean = true, days: Int = 14, pastDays: Int = 7) = ScheduleState(
+        days = ScheduleViewModel.byDay(upcoming.take(days)),
+        past = past,
+        bottomUp = bottomUp,
+        pastDays = pastDays,
+        loaded = true,
+    )
+
+    private fun day(sec: Long) = Instant.ofEpochSecond(sec).atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun keys(state: ScheduleState) = scheduleRows(state).let { (rows, start) -> rows.map { it.key } to start }
+
+    @Test
+    fun `rows put each day's heading above its airings and start at the closest airing`() {
+        val (d1, d2) = upcoming.take(2).map { day(it.atEpochSec) }
+        val (pa, pb) = earlier.map { day(it.atEpochSec) }
+        assertThat(keys(schedule(PastAirings.NotLoaded, bottomUp = true, days = 2)))
+            .isEqualTo(listOf("past", "a1-1", "d$d1", "a2-1", "d$d2") to 1)
+        assertThat(keys(schedule(PastAirings.NotLoaded, bottomUp = false, days = 2)))
+            .isEqualTo(listOf("past", "d$d1", "a1-1", "d$d2", "a2-1") to 1)
+        assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = true, days = 2)))
+            .isEqualTo(listOf("past", "p100-1", "pd$pa", "p101-1", "pd$pb", "now", "a1-1", "d$d1", "a2-1", "d$d2") to 6)
+        assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = false, days = 2)))
+            .isEqualTo(listOf("past", "pd$pa", "p100-1", "pd$pb", "p101-1", "now", "d$d1", "a1-1", "d$d2", "a2-1") to 6)
+        assertThat(keys(schedule(PastAirings.NotLoaded, days = 2, pastDays = 0)))
+            .isEqualTo(listOf("a1-1", "d$d1", "a2-1", "d$d2") to 0)
+    }
+
+    private fun opensWithoutLoadingPast(bottomUp: Boolean) {
+        var loads = 0
+        compose.setContent {
+            MaterialTheme { ScheduleList(schedule(PastAirings.NotLoaded, bottomUp), nowSec, { loads++ }, {}, {}) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 1").assertIsDisplayed()
+        assertThat(loads).isEqualTo(0)
+        // Scrolled back to, they load.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.waitForIdle()
+        assertThat(loads).isGreaterThan(0)
+    }
+
+    @Test
+    fun `bottom up, past releases load only once scrolled back to`() = opensWithoutLoadingPast(bottomUp = true)
+
+    @Test
+    fun `top down, past releases load only once scrolled back to`() = opensWithoutLoadingPast(bottomUp = false)
+
+    @Test
+    fun `past releases that load while shown come into view`() {
+        var state by mutableStateOf(schedule(PastAirings.NotLoaded))
+        compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
+        compose.waitForIdle()
+        state = schedule(PastAirings.Loaded(earlier))
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 101").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a list that comes back with past releases loaded stays on the closest airing`() {
+        compose.setContent { MaterialTheme { ScheduleList(schedule(PastAirings.Loaded(earlier)), nowSec, {}, {}, {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 1").assertIsDisplayed()
+        compose.onNodeWithText("Show 101").assertIsNotDisplayed()
+    }
+}

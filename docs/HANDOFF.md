@@ -27,8 +27,26 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **Possibly flaky:** `reopening a torrent right after closing it reuses it` timed out once in a full run.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
-- **Ideas not started:** in-app debrid accounts (today via configured addon URLs), AniSkip intro/outro skipping,
-  MyAnimeList and Kitsu trackers behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, offline downloads.
+- **Untested on a device, more:** dialog windows' slide animation set from their content (`DialogWindowEffect`, taken
+  before the first frame?), spoiler blur and zebra stripes, the Activity scroll bar's drag feel, pacing's effect on
+  Discover's first load, the schedule scrolling to the newest past release once loaded, `airedBetween` against the
+  real AniList API (MockWebServer only). Android 14 leaves the player by back gesture with the system animation
+  (the override works from 15).
+- **No tests for:** `PlayerViewModel` (saved request, next-lookup cancel), parallel release checks, the aggregator's
+  buffered-answer read, the accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start
+  paths, `markSynced` and the import's `saveKeepingSync` (need a device or a Room test setup).
+- **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers
+  behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, a downloads screen, subtitle delay, zoom panning,
+  MP4 chapters. The AniList login WebView can't be pulled down to close (Back or its button does); a playing torrent
+  shows two notifications (streaming + media), which could merge.
+- **Cleanups worth a branch:** one torrent `owners` map with a sealed `Owner` type (in place of `opening`/`active`/
+  `preloads`/`downloads`/`teardowns` and their `claimed` flags; `inUseHashes` leaves out `opening`); a coordinator
+  `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one `configure(handle, role, file)` for every
+  `TorrentEngine` hand-off; one `StreamRepository.autoPick(...)` for the four copies; let the quick stream fetch join
+  the full one; `shareIn(WhileSubscribed)` for the cold `feed`/`library` flows; Activity thumbnails' N+1 episode
+  queries; a cancellation-safe `attempt {}` for ~30 hand-written catch/rethrow sites (~10 bare `runCatching` in
+  coroutines swallow cancellation); one shared `Call.await` and JSON helpers for `core:anilist` and `core:sources`;
+  `watchForSlowStreams` polls `settings.current()` every second.
 
 ## Decisions (agreed with the owner)
 
@@ -46,6 +64,36 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - Lint `PictureInPictureIssue`: auto-enter is enabled only while playing (`pipParams(autoEnter = isPlaying)`).
   - Lint `DiscouragedApi` (`sensorLandscape`): ignored on large screens from Android 16, which is fine.
   - Clearing a score isn't sent: nothing in the app clears one, and sending 0 could wipe a score set on the website.
+
+## UI and player
+
+- Own player controls that fit any window (`PlayerControlsTest`: 3 sizes). MKV chapters (own EBML parser) win over
+  AniSkip for skips. "Side tabs for quick scroll" was read as side touch zones.
+- Everything slides from the bottom, nothing sideways (owner): pages (`Page` in Navigation.kt; NavHost's separate
+  `predictivePopEnter/ExitTransition` are set too), `SlideSheet` in place of M3's ModalBottomSheet (it shrank on a
+  back gesture), `MenuSheet`/`MenuItem` in place of DropdownMenu, `SlideAlertDialog` for every new dialog.
+  `DismissDrag` + `DismissBack` let swipes and back gestures follow the finger. Not done: a theme-wide
+  `windowAnimationStyle` (touches activity transitions; needs a device). `CardFrame` paints its own background.
+- The player never opens window-based sheets (windows bring the system bars back and show in PiP): its ⋮ is the
+  in-tree More panel. Gestures (`PlayerGestures`, `swipeKind`, `GestureLabels.choices`): defaults are the old
+  behaviour, close/episode swipes and hold-for-speed are opt-in; swipes act on release past 20 % of the screen.
+- Ambient fill: PixelCopy 96×54 per frame, CPU blur and a 70/30 blend, no Crossfade (it pulsed).
+- Settings is a LazyColumn, one item per section, in the order of `SETTINGS_LAYOUT` (SettingsSearch.kt), which the
+  search and "Go to section" scroll by (`SettingsSearchTest` checks the page). A new setting's label goes there too.
+  The page shows the app's AppSettings until `SettingsState.loaded`.
+- Themes come from Ultraviolet's `Palettes.kt` (Slimstream's values); Nagare's pink stays the default. The old
+  `dynamic_color` key only seeds the colour theme. Spoiler blur covers episode thumbnails and descriptions, not
+  titles; Android < 12 can't blur, so a solid colour covers them.
+- Schedule: past releases (AniList `airingSchedules`, newest first so a page cap drops the oldest) load once their
+  row is scrolled into view, and the list scrolls to the newest only when they load while it's shown.
+
+## Network
+
+- `RequestPacer` (core:data) paces every host: AniList's API per minute (default 30), every other host per second
+  (default 8), each with a ~5 s burst. Requests book slots in order and wait outside the lock; a cancelled one hands
+  its slot back. Fresh HTTP-cache hits skip it; a 429 blocks the host for its Retry-After.
+- Coil shares the app client without its HTTP cache (Coil has its own) and with its own OkHttp `Dispatcher` for
+  "Artwork downloads at once", set live from Settings.
 
 ## Torrent engine (core:torrent)
 
@@ -67,6 +115,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` claims a preload under
   `claimLock`; concurrent adds of one hash share a metadata waiter (`joinOrAdd`). Each preload costs one
   stream-list request per show page (cached 10 min).
+- Background downloads (`DownloadWorker`) yield to any stream and are claimed by `open()`. The streaming service's
+  `stop()` only sets `stopWanted` while a `startForegroundService` is undelivered (stopping then crashes the app);
+  it stops itself once the counted starts arrive.
+- Reads: the first read isn't a seek (keeps start-up deadlines); a jump lowers the old window; a waiting read asks
+  every 400 ms, outside the lock, whether the player hung up (`clientGone`).
 - **Tuning** lives in `Swarm.kt` (trackers, DHT bootstrap, read-ahead, startup pieces, "looks slow" rule) and is
   unit-tested. `StreamAggregator` stops waiting for slow addons 2.5 s after the first non-empty answer; a partial
   result never replaces a complete cached one.
@@ -86,6 +139,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   reads on Main (`NetworkOnMainThreadException` on a device, not caught by Robolectric).
 - SQLite before 3.32 (API 26–30) allows 999 variables: `CatalogRepository.cache` reads in chunks of 500.
 - Release alerts: the first run records each show without alerting, so enabling it doesn't announce a backlog.
+- A running sync is never replaced; requests during one add a single follow-up (`SyncScheduler` counts overlapping
+  syncs). The pull merges in one transaction; local saves keep the row's sync columns (`LibraryDao.saveKeepingSync`).
+  The REPLACE download and the list import each write in one transaction.
+- `AniListClient.byIds` fetches pages of 50, at most 4 at a time (AniList's burst limit). Settings push torrent
+  settings to the engine only when `TorrentSettings` changed, and trim the cache only when its limit went down.
 
 ## Gotchas
 
@@ -102,7 +160,7 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `FakeImageLoaderEngine`. Real image decoding under Robolectric aborts the JVM on CI ("Using JNIEnv in the wrong
   thread", SIGABRT). For other test-JVM crashes, pass `-PnagareTestJvmArgs="-Xcheck:jni ..."`.
 - **UI tests:** lazy lists only compose what's on screen, so assert after `scrollTo(...)`; `performScrollToNode`
-  works only on lazy lists (Settings uses `performScrollTo()`). `HorizontalPager` composes the neighbour page, so
+  works only on lazy lists (Settings is one too). `HorizontalPager` composes the neighbour page, so
   assert a swipe on the selected chip. `AppSmokeTest` saves `failure.png` on failure; its screenshots go to
   `docs/screenshots`.
 - **Discover anchoring:** a lazy list skips zero-height items when choosing its scroll anchor, so keep stable,
@@ -115,7 +173,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `https://maven-central.storage-download.googleapis.com/maven2/` first works; name it (`gcsMirror`) and move it
   with `repos.remove(r); repos.add(0, r)`, since `repos.maven {}` already appends it.
 - **Windows scripts follow Slimstream's:** `.cmd` files run a `.ps1` via `powershell -ExecutionPolicy Bypass` and
-  pause unless `CI` or `NAGARE_NO_PAUSE` is set; shared logic in `scripts/lib.ps1`; the Wi-Fi sender
+  pause unless `CI` or `NAGARE_NO_PAUSE` is set; shared logic in `scripts/lib.ps1`. Build scripts first pull the
+  checked-out branch (ff-only; failures warn and go on; guard `NAGARE_PULLED`; `.cmd` files re-run themselves after
+  pulling, `.ps1` only when HEAD moved); the Wi-Fi sender
   `scripts/serve-apk.js` is shared with `send-apk.sh`. Call native programs through `Invoke-Native`: PowerShell 5.1
   with `$ErrorActionPreference = 'Stop'` makes their stderr fatal, and `&` ignores exit codes. SDK setup prefers the
   new `android` CLI; a pinned classic sdkmanager is the last resort.

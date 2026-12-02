@@ -555,7 +555,7 @@ fun SettingsScreen(
                     vm.update { setRateLimits(limits.copy(artworkParallel = v)) }
                 }
                 Text(
-                    "Fewer at once loads a list's images in order, top first. Applies after restarting the app.",
+                    "Fewer at once loads a list's images in order, top first.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),

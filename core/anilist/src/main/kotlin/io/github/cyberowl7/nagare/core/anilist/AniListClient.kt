@@ -164,7 +164,8 @@ class AniListClient(
 
     /**
      * Episodes of the shows [ids] airing between [fromSec] and [toSec], oldest first, a page of 50 at a time (at most
-     * [maxPages] pages, so a big library can't run up AniList's rate limit).
+     * [maxPages] pages, so a big library can't run up AniList's rate limit). Fetched newest first, so when the pages run
+     * out it's the oldest airings that are left out, not the recent ones next to the upcoming schedule.
      */
     suspend fun airedBetween(ids: List<Int>, fromSec: Long, toSec: Long, maxPages: Int = 4): List<AiredEpisode> {
         if (ids.isEmpty()) return emptyList()
@@ -173,7 +174,7 @@ class AniListClient(
             val data = query(
                 "query (\$ids: [Int], \$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { " +
                     "pageInfo { hasNextPage } airingSchedules(mediaId_in: \$ids, airingAt_greater: \$from, " +
-                    "airingAt_lesser: \$to, sort: TIME) { episode airingAt media { ...media } } } } $MEDIA_FRAGMENT",
+                    "airingAt_lesser: \$to, sort: TIME_DESC) { episode airingAt media { ...media } } } } $MEDIA_FRAGMENT",
                 vars {
                     putJsonArray("ids") { ids.distinct().forEach { add(JsonPrimitive(it)) } }
                     put("from", fromSec)
@@ -189,7 +190,7 @@ class AniListClient(
             }
             if (data.obj("pageInfo")?.bool("hasNextPage") != true) break
         }
-        return out
+        return out.asReversed()
     }
 
     private fun scheduleItems(page: JsonObject): List<JsonObject> =
