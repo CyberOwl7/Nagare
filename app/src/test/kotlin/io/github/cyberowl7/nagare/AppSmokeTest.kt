@@ -112,9 +112,9 @@ class AppSmokeTest {
     }
 
     /** Scrolls the page's list until [text] is on screen (lazy lists only compose what's visible). */
-    private fun scrollTo(text: String, timeoutMs: Long = 15_000) {
+    private fun scrollTo(text: String, substring: Boolean = false, timeoutMs: Long = 15_000) {
         compose.waitUntil(timeoutMs) {
-            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)) }.isSuccess
+            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text, substring)) }.isSuccess
         }
     }
 
@@ -163,9 +163,11 @@ class AppSmokeTest {
         waitForText("Continue watching")
 
         tab("Discover")
-        waitForText("Trending now")
         waitForText("For you")
         screenshot("02-discover")
+        // Rows fit the width by default, stacked: "Trending now" is further down. Back up, the tab bar shows again.
+        scrollTo("Trending now")
+        scrollTo("For you")
 
         tab("Library")
         waitForText("3 new")
@@ -204,7 +206,7 @@ class AppSmokeTest {
         // A lazy list: sections further down exist only once scrolled to.
         scrollTo("When a good stream is up")
         screenshot("08-settings-notifications")
-        scrollTo("Episode cache limit")
+        scrollTo("Episode cache limit", substring = true)
 
         // AniList: the ways to log in, importing by user name, and setting up a client.
         scrollTo("Connect AniList")
@@ -214,6 +216,7 @@ class AppSmokeTest {
         waitForText("Your AniList client")
         screenshot("09-anilist")
         compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
-        waitForText("Look & feel")
+        // Back on Settings, where it was left.
+        waitForText("Connect AniList")
     }
 }
