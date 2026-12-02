@@ -7,7 +7,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.swipe
@@ -113,9 +112,9 @@ class AppSmokeTest {
     }
 
     /** Scrolls the page's list until [text] is on screen (lazy lists only compose what's visible). */
-    private fun scrollTo(text: String, timeoutMs: Long = 15_000) {
+    private fun scrollTo(text: String, substring: Boolean = false, timeoutMs: Long = 15_000) {
         compose.waitUntil(timeoutMs) {
-            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text)) }.isSuccess
+            runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text, substring)) }.isSuccess
         }
     }
 
@@ -164,9 +163,11 @@ class AppSmokeTest {
         waitForText("Continue watching")
 
         tab("Discover")
-        waitForText("Trending now")
         waitForText("For you")
         screenshot("02-discover")
+        // Rows fit the width by default, stacked: "Trending now" is further down. Back up, the tab bar shows again.
+        scrollTo("Trending now")
+        scrollTo("For you")
 
         tab("Library")
         waitForText("3 new")
@@ -199,21 +200,23 @@ class AppSmokeTest {
         screenshot("10-history")
         compose.onAllNodes(pill("Now")).onFirst().performClick()
         compose.onAllNodes(hasContentDescription("Settings")).onFirst().performClick()
-        waitForText("Appearance")
+        waitForText("Look & feel")
         waitForText("Dark")
         screenshot("06-settings")
-        // Settings is a plain scrolling column, not a lazy list.
-        compose.onAllNodes(hasText("When a good stream is up")).onFirst().performScrollTo()
-        waitForText("Episode cache limit", substring = true)
+        // A lazy list: sections further down exist only once scrolled to.
+        scrollTo("When a good stream is up")
         screenshot("08-settings-notifications")
+        scrollTo("Episode cache limit", substring = true)
 
         // AniList: the ways to log in, importing by user name, and setting up a client.
-        compose.onAllNodes(hasText("Connect AniList")).onFirst().performScrollTo().performClick()
+        scrollTo("Connect AniList")
+        compose.onAllNodes(hasText("Connect AniList")).onFirst().performClick()
         waitForText("Import without logging in")
         waitForText("Log in with a token instead")
         waitForText("Your AniList client")
         screenshot("09-anilist")
         compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
-        waitForText("Appearance")
+        // Back on Settings, where it was left.
+        waitForText("Connect AniList")
     }
 }

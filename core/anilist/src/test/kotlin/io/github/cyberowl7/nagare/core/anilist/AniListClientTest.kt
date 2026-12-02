@@ -220,5 +220,16 @@ class AniListClientTest {
         assertThat(server.takeRequest().headers["Authorization"]).isEqualTo("Bearer tok")
         assertThat(server.takeRequest().headers["Authorization"]).isNull()
     }
-}
 
+    @Test
+    fun `aired episodes are fetched newest first, so a page cap leaves out the oldest, and come back oldest first`() = runTest {
+        fun airing(ep: Int, at: Long) = """{"episode":$ep,"airingAt":$at,"media":$media}"""
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":true},"airingSchedules":[${airing(9, 900)},${airing(8, 800)}]}}}"""))
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":true},"airingSchedules":[${airing(7, 700)}]}}}"""))
+        val aired = client.airedBetween(listOf(154587), fromSec = 0, toSec = 1_000, maxPages = 2)
+        assertThat(aired.map { it.episode to it.airingAtSec }).containsExactly(7 to 700L, 8 to 800L, 9 to 900L).inOrder()
+        assertThat(server.takeRequest().body!!.utf8()).contains("sort: TIME_DESC")
+        assertThat(Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["variables"]!!.jsonObject["page"]!!.jsonPrimitive.int).isEqualTo(2)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+}
