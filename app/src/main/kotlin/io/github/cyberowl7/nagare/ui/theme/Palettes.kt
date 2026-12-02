@@ -7,10 +7,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.core.graphics.ColorUtils
 import io.github.cyberowl7.nagare.core.data.ColourTheme
 import io.github.cyberowl7.nagare.core.data.Hemisphere
 import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * One mode of a colour theme: the accent, what goes on it, and the surfaces from the page background up to cards,
@@ -155,12 +156,43 @@ object Seasons {
     )
 }
 
-/** The same lightness and saturation, the hue turned by [degrees]: a companion colour for `tertiary`. */
+/**
+ * The same lightness and saturation, the hue turned by [degrees]: a companion colour for `tertiary`.
+ * The HSL maths of AndroidX `ColorUtils.colorToHSL`/`HSLToColor`, step for step (same rounding, same colours), in plain
+ * Kotlin: those call `android.graphics.Color`, which the plain-JVM tests (`PalettesTest`) can't run.
+ */
 private fun Color.turned(degrees: Float): Color {
-    val hsl = FloatArray(3)
-    ColorUtils.colorToHSL(toArgb(), hsl)
-    hsl[0] = (hsl[0] + degrees + 360f) % 360f
-    return Color(ColorUtils.HSLToColor(hsl))
+    val argb = toArgb()
+    val r = (argb shr 16 and 0xFF) / 255f
+    val g = (argb shr 8 and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val l = ((max + min) / 2f).coerceIn(0f, 1f)
+    var h = 0f
+    var s = 0f
+    if (max != min) {
+        h = if (max == r) ((g - b) / delta) % 6f else if (max == g) (b - r) / delta + 2f else (r - g) / delta + 4f
+        s = (delta / (1f - abs(2f * l - 1f))).coerceIn(0f, 1f)
+    }
+    h = (h * 60f) % 360f
+    if (h < 0f) h += 360f
+    h = (h.coerceIn(0f, 360f) + degrees + 360f) % 360f
+
+    val c = (1f - abs(2f * l - 1f)) * s
+    val m = l - 0.5f * c
+    val x = c * (1f - abs(h / 60f % 2f - 1f))
+    val (r1, g1, b1) = when (h.toInt() / 60) {
+        0 -> Triple(c + m, x + m, m)
+        1 -> Triple(x + m, c + m, m)
+        2 -> Triple(m, c + m, x + m)
+        3 -> Triple(m, x + m, c + m)
+        4 -> Triple(x + m, m, c + m)
+        else -> Triple(c + m, m, x + m)
+    }
+    fun channel(v: Float) = (255 * v).roundToInt().coerceIn(0, 255)
+    return Color(red = channel(r1), green = channel(g1), blue = channel(b1))
 }
 
 private fun contrast(a: Color, b: Color): Float {
