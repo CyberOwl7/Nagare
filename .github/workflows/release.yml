@@ -22,14 +22,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           local=false
-          if [ "${{ github.event_name }}" = push ]; then
-            ref=$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG")
-            if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
-              sha=$(jq -r .object.sha <<<"$ref")
-              if gh api "repos/${{ github.repository }}/git/tags/$sha" --jq .message | grep -qF '[local-build]'; then
-                local=true
-                echo "Tag $TAG was built and published locally; skipping the build."
-              fi
+          ref=$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG")
+          if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
+            sha=$(jq -r .object.sha <<<"$ref")
+            if gh api "repos/${{ github.repository }}/git/tags/$sha" --jq .message | grep -qF '[local-build]'; then
+              local=true
+              echo "Tag $TAG was built and published locally; skipping the build."
             fi
           fi
           echo "local=$local" >> "$GITHUB_OUTPUT"

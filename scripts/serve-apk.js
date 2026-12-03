@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Serves ONE APK file on the local network so a phone on the same Wi-Fi can download and install it (no USB or
-// debugging needed). Used by "Send APK to phone.cmd" and scripts/send-apk.sh.
+// debugging needed). Used by scripts/run.ps1 send-apk ("Send APK to phone.cmd"/".sh").
 // Usage: node scripts/serve-apk.js <path-to-apk> [port]
 // Stops by itself after the download, after 10 minutes, or on Ctrl+C.
 'use strict';
