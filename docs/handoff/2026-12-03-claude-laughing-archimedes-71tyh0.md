@@ -49,12 +49,18 @@ Structural follow-ups (done in this branch, second pass):
   plain call (winget, `gh auth login`, `adb ... am start`, `gradlew --stop`, both `git push --atomic`). Calls that
   capture or pipe output keep their own handling.
 
+Open issues follow-up:
+- `TorrentEngine` ownership: one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`,
+  `Preload`, `Download`, `Teardown`) replaces `opening`/`active`/`preloads`/`downloads`/`teardowns` and the `claimed`
+  flags. `claim` returns the displaced owner, which then sees it no longer owns the torrent; `active` and
+  `inUseHashes` derive from the map. Behaviour fixes that fall out: a preload no longer starts on a torrent being
+  downloaded; `trimCache`/`clearCache` now spare a torrent that is opening; a late second `close` of an old stream
+  no longer tears down the reopened torrent (new test). The per-path priority resets (`claimFor`) stay separate, as
+  their order differs.
+- CI: every run since 2026-11-26 was not started; GitHub's annotation says recent account payments failed or the
+  spending limit needs raising. The owner fixes that in GitHub Settings → Billing & plans; nothing in the repo.
+
 Still not done:
-- `TorrentEngine` ownership (one owner map with a sealed `Owner`, and a shared `claimFor` reset). The claim paths are
-  race-sensitive. `TorrentEngineIntegrationTest` (18 tests, real libtorrent on the desktop JVM) does run in a cloud
-  container and covers the preload and claim hand-offs. The reset steps differ in order: `stream()` awaits the file
-  priorities before setting piece priorities, and `download()` runs under `claimLock`, where it can't suspend. So
-  `claimFor` can't simply be shared.
 - Sharing `SettingsRepository.settings` (`stateIn`): `current()` right after a setter could read the old value.
 - Sharing the full `library` flow (`shareIn`): after `statuses`, only Library and the one-shot "For you" read it.
 - Two rate formatters with different units: `NetworkSpeed.formatRate` (decimal) and app `formatRate` (binary).

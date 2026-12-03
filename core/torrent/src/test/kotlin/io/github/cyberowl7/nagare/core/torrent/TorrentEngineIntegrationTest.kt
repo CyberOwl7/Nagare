@@ -180,6 +180,23 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `closing an old stream again leaves the reopened torrent alone`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        val first = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        e.close(first)
+        val second = e.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)
+        // A late second close of the old stream (the player and a cancelled open both closing it).
+        e.close(first)
+        Thread.sleep(4_000) // past the grace period
+        assertThat(second.handle.isValid).isTrue()
+        assertSameBytes(readAll(second.url), seeded.ep1.readBytes())
+        e.close(second)
+    }
+
+    @Test
     fun `a closed torrent leaves the session and its files are deleted`() = runBlocking {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")
