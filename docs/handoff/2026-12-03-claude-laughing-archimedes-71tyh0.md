@@ -1,7 +1,12 @@
 # 2026-12-03 claude/laughing-archimedes-71tyh0
 
-`/simplify all`: a whole-codebase cleanup pass (reuse, simplification, efficiency, altitude). Not built here: this
-container has no Android SDK, so CI is the first compile and test run.
+`/simplify all`: a whole-codebase cleanup pass (reuse, simplification, efficiency, altitude).
+
+Checked here: `:buildSrc:test test lintDebug` passes (250 tests, 1 skipped). CI has never run on this PR (no check
+runs for any commit). Building in a cloud container needs the Android SDK (`run.ps1 setup-sdk`, or the
+command-line tools' `android sdk install`) and `local.properties`. Maven Central rate-limits (429) Gradle's parallel
+downloads from these containers; a local Gradle init script that points it at Google's Maven Central mirror
+(`maven-central.storage-download.googleapis.com/maven2`) works around it.
 
 Applied:
 - `AmbientFrames.capture`: blur, smoothing and the copy into `previous` run on `Dispatchers.Default`. The bitmaps
@@ -46,9 +51,10 @@ Structural follow-ups (done in this branch, second pass):
 
 Still not done:
 - `TorrentEngine` ownership (one owner map with a sealed `Owner`, and a shared `claimFor` reset). The claim paths are
-  race-sensitive, and the engine's tests need native libtorrent, which this container can't run. The reset steps
-  also differ in order: `stream()` awaits the file priorities before setting piece priorities, and `download()`
-  runs under `claimLock`, where it can't suspend. Do this with device or emulator testing.
+  race-sensitive. `TorrentEngineIntegrationTest` (18 tests, real libtorrent on the desktop JVM) does run in a cloud
+  container and covers the preload and claim hand-offs. The reset steps differ in order: `stream()` awaits the file
+  priorities before setting piece priorities, and `download()` runs under `claimLock`, where it can't suspend. So
+  `claimFor` can't simply be shared.
 - Sharing `SettingsRepository.settings` (`stateIn`): `current()` right after a setter could read the old value.
 - Sharing the full `library` flow (`shareIn`): after `statuses`, only Library and the one-shot "For you" read it.
 - Two rate formatters with different units: `NetworkSpeed.formatRate` (decimal) and app `formatRate` (binary).
