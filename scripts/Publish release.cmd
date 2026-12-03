@@ -4,15 +4,18 @@ rem Double-click to publish a release built on this PC: suggests the next versio
 rem asks to go ahead, then bumps the version, builds the signed APK here and uploads it to a GitHub Release with gh.
 rem Run it again after a failed push or upload: it finishes that release.
 cd /d "%~dp0.."
+rem PowerShell 7 (pwsh) if installed, else the built-in Windows PowerShell 5.1.
+set "PS=powershell"
+where pwsh >nul 2>nul && set "PS=pwsh"
 rem Gets the latest commits from GitHub first, then runs this file again so its new version is used. All in one
 rem block: cmd reads a batch file as it goes, and the pull may change this file.
 if not defined NAGARE_PULLED (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command ". .\scripts\lib.ps1; Update-FromGitHub"
+  %PS% -NoProfile -ExecutionPolicy Bypass -File "%~dp0run.ps1" pull
   set "NAGARE_PULLED=1"
   call "%~f0" %*
   exit /b
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0release.ps1" -Local %*
+%PS% -NoProfile -ExecutionPolicy Bypass -File "%~dp0run.ps1" publish %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (echo. & echo Publishing failed, see the messages above.)
 echo.
