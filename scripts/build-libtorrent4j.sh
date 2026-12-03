@@ -10,7 +10,9 @@
 # Usage: scripts/build-libtorrent4j.sh [abi ...]   (default: arm64-v8a)
 # Downloads (NDK ~0.7 GB, Boost, OpenSSL, sources) and builds go to $NAGARE_LT4J_WORK (default ~/.cache/nagare-lt4j);
 # re-running reuses them. About 20-30 minutes per ABI on 4 cores.
-source "$(dirname "$0")/lib.sh"
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+die() { echo "error: $*" >&2; exit 1; }
 
 # The tag must match the Java bindings' version (libtorrent4j in gradle/libs.versions.toml): the JNI glue is the same.
 LT4J_TAG=v2.1.0-39

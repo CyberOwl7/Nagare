@@ -21,8 +21,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - UI: real artwork and backdrop gradients, pager swipe feel, pull-to-refresh, floating bars over content, the
     Compact and Comfy scales, swipe-to-mark on the new `SwipeToDismissBox`, the cold-start navigation fix
   - release notifications in the background (Doze can delay WorkManager)
-- **Windows scripts** (the four double-click files) haven't been run on Windows by hand; the `windows-scripts` CI job
-  runs `Build Nagare.cmd debug` and `scripts\check.ps1`. The interactive parts haven't run anywhere: the Release/Debug
+- **Scripts** (`scripts/run.ps1` and its `.cmd`/`.sh` entry points) haven't been run on Windows by hand; the
+  `windows-scripts` CI job runs `Build Nagare.cmd debug` and `run.ps1 test` (5.1). Linux/macOS runs through pwsh
+  are untested beyond CI's `setup-sdk` and `Test Nagare.sh`. The interactive parts haven't run anywhere: the Release/Debug
   prompt, phone install, the Wi-Fi send prompt, creating a missing release key, release-key password prompts, the
   winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
   push or upload).
@@ -174,11 +175,12 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **Maven Central rate-limits big Robolectric jars (429).** A session-only `gradle -I <script>` putting
   `https://maven-central.storage-download.googleapis.com/maven2/` first works; name it (`gcsMirror`) and move it
   with `repos.remove(r); repos.add(0, r)`, since `repos.maven {}` already appends it.
-- **Windows scripts follow Slimstream's:** `.cmd` files run a `.ps1` via `powershell -ExecutionPolicy Bypass` and
-  pause unless `CI` or `NAGARE_NO_PAUSE` is set; shared logic in `scripts/lib.ps1`. Build scripts first pull the
+- **Scripts:** one runner, `scripts/run.ps1 <command>`, kept Windows PowerShell 5.1-compatible (no `??`, ternary or
+  `$IsWindows`; use `$OnWindows`). `.cmd` files run it via `pwsh` (else `powershell`) `-ExecutionPolicy Bypass` and
+  pause unless `CI` or `NAGARE_NO_PAUSE` is set; `.sh` files `exec pwsh`. Build commands first pull the
   checked-out branch (ff-only; failures warn and go on; guard `NAGARE_PULLED`; `.cmd` files re-run themselves after
-  pulling, `.ps1` only when HEAD moved); the Wi-Fi sender
-  `scripts/serve-apk.js` is shared with `send-apk.sh`. Call native programs through `Invoke-Native`: PowerShell 5.1
+  pulling, `.ps1` only when HEAD moved); the Wi-Fi sender is
+  `scripts/serve-apk.js`. Call native programs through `Invoke-Native`: PowerShell 5.1
   with `$ErrorActionPreference = 'Stop'` makes their stderr fatal, and `&` ignores exit codes. SDK setup prefers the
   new `android` CLI; a pinned classic sdkmanager is the last resort.
 - **Line endings:** `.bat`, `.cmd` and `.ps1` are CRLF on checkout, so the index must hold LF. Check with

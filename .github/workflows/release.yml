@@ -1,7 +1,7 @@
 name: Release
 
-# Pushed by scripts/release.sh: builds signed APKs and publishes a GitHub Release. Skipped for tags whose annotation
-# contains [local-build] (release.sh --local / "Publish release.cmd"): that PC publishes the release itself.
+# Pushed by `scripts/run.ps1 publish X.Y.Z -Ci`: builds signed APKs and publishes a GitHub Release. Skipped for tags whose annotation
+# contains [local-build] ("Publish release", run.ps1 publish without -Ci): that PC publishes the release itself.
 on:
   push:
     tags: ['v*.*.*']
@@ -47,15 +47,15 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK packages
-        run: scripts/setup-sdk.sh
+        run: pwsh scripts/run.ps1 setup-sdk
       - name: Restore signing key
         env:
           NAGARE_KEYSTORE_BASE64: ${{ secrets.NAGARE_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$NAGARE_KEYSTORE_BASE64" ]; then echo "::error::Secret NAGARE_KEYSTORE_BASE64 is missing (see scripts/make-keystore.sh)"; exit 1; fi
+          if [ -z "$NAGARE_KEYSTORE_BASE64" ]; then echo "::error::Secret NAGARE_KEYSTORE_BASE64 is missing (see README, Scripts)"; exit 1; fi
           echo "$NAGARE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
       - name: Test
-        run: scripts/test.sh
+        run: ./gradlew --console=plain test
       - name: Build signed APKs
         env:
           NAGARE_KEYSTORE: ${{ runner.temp }}/release.jks
@@ -63,7 +63,7 @@ jobs:
           NAGARE_KEY_ALIAS: ${{ secrets.NAGARE_KEY_ALIAS }}
           NAGARE_KEY_PASSWORD: ${{ secrets.NAGARE_KEY_PASSWORD }}
           ANILIST_CLIENT_ID: ${{ secrets.ANILIST_CLIENT_ID }}
-        run: scripts/build-release.sh
+        run: pwsh scripts/run.ps1 build release -NoInstall
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"

@@ -7,5 +7,5 @@ Each branch writes its changelog entries to its own file here, so parallel branc
 - Create it with `node scripts/changelog.js new`.
 - Use the headings `### Added`, `### Changed` and `### Fixed`, with one `- ` bullet per change.
 
-`scripts/release.sh X.Y.Z` (or `node scripts/changelog.js release X.Y.Z`) merges all fragments into a new
+Publishing a release (`scripts/run.ps1 publish`, or `node scripts/changelog.js release X.Y.Z`) merges all fragments into a new
 `CHANGELOG.md` section and deletes them.
