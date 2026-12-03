@@ -498,7 +498,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun seekTo(positionMs: Long) {
         val p = player ?: return
         val duration = p.duration.takeIf { it > 0 }
-        val target = positionMs.coerceAtLeast(0).let { if (duration != null) it.coerceAtMost(duration - 500) else it }
+        val target = positionMs.coerceAtLeast(0).let { if (duration != null) it.coerceAtMost((duration - 500).coerceAtLeast(0)) else it }
         p.seekTo(target)
         chrome.positionMs = target
         touched()

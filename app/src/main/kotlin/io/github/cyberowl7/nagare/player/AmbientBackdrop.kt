@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -78,14 +80,17 @@ private class AmbientFrames {
     var front: Bitmap? by mutableStateOf(null, neverEqualPolicy())
         private set
 
-    suspend fun capture(view: SurfaceView): Boolean {
+    /** One capture at a time: a cancelled one's blur keeps running on [pixels] until it finishes. */
+    private val busy = Mutex()
+
+    suspend fun capture(view: SurfaceView): Boolean = busy.withLock {
         val target = buffers[back]
         val result = suspendCancellableCoroutine { cont ->
             runCatching {
                 PixelCopy.request(view, target, { cont.resume(it) }, Handler(Looper.getMainLooper()))
             }.onFailure { cont.resume(PixelCopy.ERROR_UNKNOWN) }
         }
-        if (result != PixelCopy.SUCCESS) return false
+        if (result != PixelCopy.SUCCESS) return@withLock false
         target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         // The CPU work, off the main thread. Only the arrays: the bitmaps stay on the main thread, where [release]
         // recycles them (cancelled here, it throws on the way back, before touching them).
@@ -98,7 +103,7 @@ private class AmbientFrames {
         target.setPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         front = target
         back = 1 - back
-        return true
+        true
     }
 
     fun release() {

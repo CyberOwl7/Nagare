@@ -13,6 +13,12 @@ Applied:
 - Removed unused `DetailsViewModel.toggleWatched`. `PlayerActivity` drops the redundant `C.TIME_UNSET` checks.
   `ScheduleViewModel` uses `SettingsRepository.current()`.
 
+Review fixes:
+- `AmbientFrames.capture` runs under a `Mutex`: a capture cancelled mid-blur would otherwise share its arrays with the next one.
+- Stats loop re-reads `fileProgress` every `COMPLETE_RECHECK_TICKS` (10 s) after completion, so lost pieces are noticed
+  (`readsFileProgress`, tested in `FileProgressRecheckTest`).
+- `PlayerActivity.seekTo` no longer seeks to a negative position on media shorter than 500 ms.
+
 Found but not done (larger, or they change behaviour):
 - Share `SettingsRepository.settings` (`stateIn`). Skipped because `current()` right after a setter could then read a stale value.
 - A shared cancellation-safe catch (`quietly` in core/model) to replace about 30 hand-written

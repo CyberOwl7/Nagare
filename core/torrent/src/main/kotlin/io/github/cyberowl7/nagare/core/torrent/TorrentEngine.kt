@@ -1029,12 +1029,14 @@ class TorrentEngine(
     private fun startStats(stream: TorrentStream, openedAt: Long) {
         statsJob?.cancel()
         statsJob = scope.launch {
+            var tick = 0
             while (isActive && active === stream) {
                 runCatching {
                     val st = stream.handle.status()
                     // Whole verified pieces only: cheaper than byte-accurate progress, and all a player can read.
-                    // Skipped once the file is complete: the call covers every file in the torrent.
-                    val fileDone = if (stream.fileComplete) stream.file.size
+                    // Mostly skipped once the file is complete (the call covers every file in the torrent), but
+                    // re-checked now and then in case pieces were lost.
+                    val fileDone = if (!readsFileProgress(stream.fileComplete, tick++)) stream.file.size
                     else stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(stream.file.index) ?: 0L
                     stream.fileComplete = fileDone >= stream.file.size
                     stream.hold?.releaseIfDone()
@@ -1067,7 +1069,13 @@ class TorrentEngine(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /** Seconds between progress re-checks of a complete file. */
+        const val COMPLETE_RECHECK_TICKS = 10
+
+        /** Whether the stats tick [tick] reads the file's progress: always until complete, then every [COMPLETE_RECHECK_TICKS]. */
+        fun readsFileProgress(complete: Boolean, tick: Int): Boolean = !complete || tick % COMPLETE_RECHECK_TICKS == 0
+
         /** How long a closed torrent stays in the session in case it's reopened at once. */
         const val REOPEN_GRACE_MS = 3_000L
         const val REMOVAL_TIMEOUT_MS = 15_000L
