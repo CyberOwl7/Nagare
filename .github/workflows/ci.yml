@@ -54,10 +54,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Set up Android SDK
-        run: call "scripts\Set up Android SDK.cmd"
-      - name: Run all checks (like CI)
-        run: call "scripts\Run all checks (like CI).cmd"
+      - name: Build Nagare.cmd debug (sets up the Android SDK first)
+        run: call "scripts\Build Nagare.cmd" debug
+      - name: Tests, lint and debug build (scripts\check.ps1)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v4

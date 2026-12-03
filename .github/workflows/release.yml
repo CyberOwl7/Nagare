@@ -1,7 +1,7 @@
 name: Release
 
 # Pushed by scripts/release.sh: builds signed APKs and publishes a GitHub Release. Skipped for tags whose annotation
-# contains [local-build] (release.sh --local / "Publish release (build here).cmd"): that PC publishes the release itself.
+# contains [local-build] (release.sh --local / "Publish release.cmd"): that PC publishes the release itself.
 on:
   push:
     tags: ['v*.*.*']

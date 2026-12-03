@@ -154,24 +154,23 @@ settings.
 
 | Double-click | What it does |
 |---|---|
-| `Build Nagare (debug).cmd` | Builds the debug APKs into `dist\`. Then it installs the app on a phone connected over USB (with USB debugging on) and opens it. Without one, it offers to send the APK over Wi-Fi. The debug app installs as a second Nagare app, next to the release one. |
-| `Build Nagare (release).cmd` | The same with the signed release build, which updates the app from GitHub Releases. Uses the key from `Make new release key.cmd`. |
-| `Rebuild Nagare (all).cmd` | Full rebuild from scratch: deletes all build outputs and caches, then builds the debug APKs and, if the release key exists, the release APKs into `dist\`. Installs nothing. |
-| `Send APK to phone.cmd` | Sends the newest built APK to a phone on the same Wi-Fi: open the link it prints in the phone's browser. Needs [Node.js](https://nodejs.org). |
-| `Pick branch and build.cmd` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it. |
-| `Make new release key.cmd` | Creates the release signing key in `%USERPROFILE%\.android\nagare-release.jks`, with a random password saved next to it. It keeps an old key as a backup, copies the key for GitHub to the clipboard, and opens the GitHub secrets page. **Back up the `.jks` file:** without it, installed apps can't be updated. |
-| `Run tests.cmd` | All unit tests |
-| `Run all checks (like CI).cmd` | Tests, Android lint and a debug build, as CI runs them |
-| `Publish release.cmd` | Asks for the version, then publishes the release (see `release` below). Run it on `main`. |
-| `Publish release (build here).cmd` | The same, but this PC builds the signed APKs with your release key and publishes the GitHub Release itself; the release workflow then skips that tag. Run it on an up-to-date `main`. Needs the [GitHub CLI](https://cli.github.com) (`winget install GitHub.cli`, then `gh auth login` once) and an AniList client ID (`setx ANILIST_CLIENT_ID <id>`, or `nagare.anilistClientId=<id>` in `%USERPROFILE%\.gradle\gradle.properties`), so the APK has one built in like CI's. It runs the tests first; if they or the build fail, it undoes the release commit and tag. |
-| `Set up Android SDK.cmd` | Only the SDK setup. The other files do this by themselves when needed. |
+| `Build Nagare.cmd` | Asks `Release or Debug? [R/d]` (Enter = release), builds that APK into `dist\` and shows its path. Then it installs the app on a phone connected over USB (with USB debugging on) and opens it; without one, it offers to send the APK over Wi-Fi. The release build is signed with your release key and updates the app from GitHub Releases; the debug app installs as a second Nagare app, next to the release one. `Build Nagare.cmd debug` (or `release`) skips the question. |
+| `Rebuild Nagare (all).cmd` | Full rebuild from scratch, for when builds act up: stops Gradle and the Kotlin compiler in the background, deletes all build outputs and caches, re-checks the downloaded dependencies, then builds the debug APKs and, if the release key exists, the release APKs into `dist\`. Installs nothing. It never touches the release key, `local.properties` or your changes. |
+| `Send APK to phone.cmd` | Sends the newest built APK to a phone on the same Wi-Fi: open the link it prints in the phone's browser. Without a built APK it offers to build one first. Needs [Node.js](https://nodejs.org). |
+| `Publish release.cmd` | Publishes a release built on this PC; run it on `main`. It suggests the next version (a patch bump; Enter takes it, or type another) and checks everything before it changes anything: the [GitHub CLI](https://cli.github.com) (it offers `winget install GitHub.cli` and `gh auth login`), a clean `main` that is up to date with GitHub, the release key and an AniList client ID (`setx ANILIST_CLIENT_ID <id>`, or `nagare.anilistClientId=<id>` in `%USERPROFILE%\.gradle\gradle.properties`, so the APK has one built in like CI's). After you confirm, it bumps the version, rolls the changelog, commits and tags, runs the tests and builds the signed APKs; only if they pass does it push and create the GitHub Release with the APKs. If they fail, it undoes the release commit and tag. If the push or upload fails, run it again: it finishes that release instead of making a new one. The tag carries `[local-build]`, so the release workflow skips it. |
+
+The first release build asks to create the release signing key if there is none in
+`%USERPROFILE%\.android\nagare-release.jks` (with a random password saved next to it). If you have your key
+elsewhere, answer no and copy it there instead. **Back up the `.jks` and its password file:** without them, installed
+apps can't be updated.
 
 Notes:
 - Each `.cmd` runs the `.ps1` script it names with Windows PowerShell, and bypasses the execution policy for that
   run only.
-- The build files first get the latest commits of the checked-out branch from GitHub (fast-forward only), so you
+- Build and Rebuild first get the latest commits of the checked-out branch from GitHub (fast-forward only), so you
   always build the newest version. Offline, or with local commits or changes in the way, they warn and build your
-  local copy as it is; they never discard anything.
+  local copy as it is; they never discard anything. Publish does the same, but stops unless `main` then matches
+  GitHub's.
 - The window stays open at the end so you can read the output. Set `NAGARE_NO_PAUSE=1` to turn that off.
 - The release build reads the key's password from `%USERPROFILE%\.android\nagare-release.password.txt`:
   - Line 1 is the store password.
@@ -195,7 +194,6 @@ GitHub, like the Windows build files.
 | `scripts/run.sh` | Builds, installs and launches the debug app on the connected device or emulator |
 | `scripts/install-release.sh` | Installs the release APK from `dist/` on the connected device |
 | `scripts/send-apk.sh [apk]` | Sends the newest APK in `dist/` (or the given one) to a phone over Wi-Fi. Needs Node.js. |
-| `scripts/pick-branch.sh` | Lists the branches on GitHub, newest first, switches to the one you pick and offers to build it |
 | `scripts/test.sh` | All unit tests (JVM, Robolectric UI smoke test, torrent engine against a local seeder) |
 | `scripts/check.sh` | What CI runs: tests, Android lint, debug build |
 | `scripts/build-libtorrent4j.sh [abi ...]` | Linux only, rarely needed: rebuilds libtorrent4j's Android native libraries with thread-safe OpenSSL into `core/torrent/src/main/jniLibs` (committed; upstream's crash the fast disk engine). Run it when the libtorrent4j version changes; its tag must match. About 20-30 minutes per ABI. |
@@ -209,15 +207,15 @@ Signing values and `ANILIST_CLIENT_ID` can also be Gradle properties in `~/.grad
 
 **Deployment:**
 - CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` on every push and pull request, and uploads the debug
-  APKs. A Windows job runs `Set up Android SDK.cmd` and `Run all checks (like CI).cmd`, so the Windows scripts
-  stay working.
+  APKs. A Windows job runs `Build Nagare.cmd debug` and `scripts\check.ps1` with Windows PowerShell 5.1, so the
+  Windows scripts stay working.
 - Pushing a `v*` tag runs `.github/workflows/release.yml`, which needs these repository secrets:
   - `NAGARE_KEYSTORE_BASE64`
   - `NAGARE_KEYSTORE_PASSWORD`
   - `NAGARE_KEY_ALIAS`
   - `NAGARE_KEY_PASSWORD`
   - optionally `ANILIST_CLIENT_ID`
-  Tags published with `Publish release (build here).cmd` or `release.sh --local` carry `[local-build]` in their
+  Tags published with `Publish release.cmd` or `release.sh --local` carry `[local-build]` in their
   annotation; the workflow skips those, so they don't need the secrets.
 - The release APKs work with Obtainium, and can be submitted to IzzyOnDroid.
 

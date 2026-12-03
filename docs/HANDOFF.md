@@ -21,9 +21,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - UI: real artwork and backdrop gradients, pager swipe feel, pull-to-refresh, floating bars over content, the
     Compact and Comfy scales, swipe-to-mark on the new `SwipeToDismissBox`, the cold-start navigation fix
   - release notifications in the background (Doze can delay WorkManager)
-- **Windows scripts** haven't been run on Windows by hand; the `windows-scripts` CI job runs `Set up Android SDK.cmd`
-  and `Run all checks (like CI).cmd`. The interactive parts haven't run anywhere: phone install, the Wi-Fi send
-  prompt, the key maker, release-key password prompts, the winget JDK install.
+- **Windows scripts** (the four double-click files) haven't been run on Windows by hand; the `windows-scripts` CI job
+  runs `Build Nagare.cmd debug` and `scripts\check.ps1`. The interactive parts haven't run anywhere: the Release/Debug
+  prompt, phone install, the Wi-Fi send prompt, creating a missing release key, release-key password prompts, the
+  winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
+  push or upload).
 - **Possibly flaky:** `reopening a torrent right after closing it reuses it` timed out once in a full run.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
