@@ -62,11 +62,8 @@ class SettingsViewModel @Inject constructor(
         combine(repo.settings, accounts.account, sync.pendingCount, addons.addons) { s, a, p, ad -> SettingsState(s, a, p, ad.size, loaded = true) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsState())
 
-    private val _cacheSize = MutableStateFlow(0L)
-    val cacheSize: StateFlow<Long> = _cacheSize.asStateFlow()
-
-    private val _debugLogSize = MutableStateFlow(0L)
-    val debugLogSize: StateFlow<Long> = _debugLogSize.asStateFlow()
+    private val _diskUsage = MutableStateFlow(DiskUsage())
+    val diskUsage: StateFlow<DiskUsage> = _diskUsage.asStateFlow()
 
     /** Bundles the debug log with Android's exit record and logcat ([DebugMode.export]), to share. */
     suspend fun exportDebugLog(): File = withContext(Dispatchers.IO) { debug.export() }
@@ -75,9 +72,6 @@ class SettingsViewModel @Inject constructor(
         withContext(Dispatchers.IO) { debug.clear() }
         refreshCacheSize()
     }
-
-    private val _imageCacheSize = MutableStateFlow(0L)
-    val imageCacheSize: StateFlow<Long> = _imageCacheSize.asStateFlow()
 
     private val _messages = MutableStateFlow<String?>(null)
     val messages: StateFlow<String?> = _messages.asStateFlow()
@@ -185,13 +179,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun refreshCacheSize() = viewModelScope.launch {
-        _cacheSize.value = withContext(Dispatchers.IO) { engine.cacheSizeBytes() }
-        _imageCacheSize.value = withContext(Dispatchers.IO) {
-            runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull() ?: 0L
+        _diskUsage.value = withContext(Dispatchers.IO) {
+            DiskUsage(
+                episodes = engine.cacheSizeBytes(),
+                images = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull() ?: 0L,
+                debugLog = debug.logBytes(),
+            )
         }
-        _debugLogSize.value = withContext(Dispatchers.IO) { debug.logBytes() }
     }
 }
+
+/** Bytes on disk per cache, as the Settings page shows them. */
+data class DiskUsage(val episodes: Long = 0, val images: Long = 0, val debugLog: Long = 0)
 
 data class AddonsState(val addons: List<Addon> = emptyList(), val adding: Boolean = false, val error: String? = null)
 

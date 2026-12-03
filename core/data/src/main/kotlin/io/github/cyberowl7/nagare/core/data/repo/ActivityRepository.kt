@@ -41,8 +41,7 @@ class ActivityRepository @Inject constructor(
 
     /** Fetches fresh airing times and episode counts for every show the feed could show. */
     suspend fun refresh() {
-        val rows = libraryDao.observeAll().first()
-        val ids = rows.filter { ListStatus.parse(it.entry.status) != ListStatus.DROPPED }.map { it.entry.anilistId } +
+        val ids = libraryDao.getAll().filter { ListStatus.parse(it.status) != ListStatus.DROPPED }.map { it.anilistId } +
             progressDao.observeLatestPerAnime(50).first().map { it.anilistId }
         catalog.refreshAll(ids.toSet())
     }
@@ -53,9 +52,9 @@ class ActivityRepository @Inject constructor(
      */
     suspend fun pastAirings(days: Int, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> {
         if (days <= 0) return emptyList()
-        val ids = libraryDao.observeAll().first()
-            .filter { ListStatus.parse(it.entry.status) in SCHEDULED }
-            .map { it.entry.anilistId }
+        val ids = libraryDao.getAll()
+            .filter { ListStatus.parse(it.status) in SCHEDULED }
+            .map { it.anilistId }
         return aniList.airedBetween(ids, nowSec - days * 86_400L, nowSec)
     }
 

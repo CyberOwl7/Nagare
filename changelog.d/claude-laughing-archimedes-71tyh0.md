@@ -1,0 +1,4 @@
+### Changed
+
+- The ambient backdrop blurs frames off the main thread, so it no longer loads the UI thread during playback.
+- Settings search and a few library reads do less work.

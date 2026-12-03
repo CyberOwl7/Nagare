@@ -282,14 +282,6 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    fun toggleWatched(episode: Int) = withAnime { anime ->
-        val s = state.value
-        if (!s.isWatched(episode)) return@withAnime library.markWatched(anime, episode)
-        library.markUnwatched(anime, episode)
-        // Counted by the list's progress too: move it back, or the episode would stay watched.
-        if ((s.entry?.progress ?: 0) >= episode) library.setProgress(anime, episode - 1)
-    }
-
     private fun DetailsState.playbackTitle(anime: Anime, episode: Int) =
         PlaybackRequest.title(anime.title.preferred(titleLanguage), episode, anime.isMovie)
 

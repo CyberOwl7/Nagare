@@ -25,7 +25,6 @@ import io.github.cyberowl7.nagare.ui.components.relativeLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -110,7 +109,7 @@ class ScheduleViewModel @Inject constructor(
         past.value = PastAirings.Loading
         viewModelScope.launch {
             past.value = try {
-                val days = settings.settings.first().schedulePastDays
+                val days = settings.current().schedulePastDays
                 PastAirings.Loaded(activity.pastAirings(days).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

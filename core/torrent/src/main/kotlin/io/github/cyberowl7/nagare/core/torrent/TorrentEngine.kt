@@ -57,6 +57,7 @@ import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -674,9 +675,8 @@ class TorrentEngine(
         }
     }.getOrNull()
 
-    private fun intBytes(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
-    private fun readInt(b: ByteArray) = ((b[0].toInt() and 0xFF) shl 24) or ((b[1].toInt() and 0xFF) shl 16) or
-        ((b[2].toInt() and 0xFF) shl 8) or (b[3].toInt() and 0xFF)
+    private fun intBytes(v: Int): ByteArray = ByteBuffer.allocate(4).putInt(v).array()
+    private fun readInt(b: ByteArray) = ByteBuffer.wrap(b).int
 
     private fun loadMetadata(hash: String): TorrentInfo? {
         val file = metadataFile(hash)?.takeIf { it.isFile } ?: return null
@@ -1033,8 +1033,9 @@ class TorrentEngine(
                 runCatching {
                     val st = stream.handle.status()
                     // Whole verified pieces only: cheaper than byte-accurate progress, and all a player can read.
-                    val progress = stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
-                    val fileDone = progress.getOrNull(stream.file.index) ?: 0L
+                    // Skipped once the file is complete: the call covers every file in the torrent.
+                    val fileDone = if (stream.fileComplete) stream.file.size
+                    else stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(stream.file.index) ?: 0L
                     stream.fileComplete = fileDone >= stream.file.size
                     stream.hold?.releaseIfDone()
                     if (DebugLog.enabled) logPiecesInFlight(stream)

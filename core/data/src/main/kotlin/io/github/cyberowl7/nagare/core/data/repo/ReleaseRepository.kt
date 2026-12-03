@@ -50,9 +50,8 @@ class ReleaseRepository @Inject constructor(
     suspend fun check(nowSec: Long = System.currentTimeMillis() / 1000): List<ReleaseAlert> = mutex.withLock {
         val s = settings.current()
         if (!s.alerts.enabled) return@withLock emptyList()
-        val rows = libraryDao.observeAll().first()
         val flags = settings.showFlags.first()
-        val ids = rows.filter { it.entry.toModel().status in s.alerts.statuses }.map { it.entry.anilistId } + flags.remind
+        val ids = libraryDao.getAll().filter { it.toModel().status in s.alerts.statuses }.map { it.anilistId } + flags.remind
         // Fresh schedules; offline, the cached ones still produce "aired" alerts from their airing times.
         runCatching { catalog.refreshAll(ids.distinct()) }.onFailure { if (it is CancellationException) throw it }
         val listed = libraryDao.observeAll().first().mapNotNull { row -> row.anime?.let { row.entry.toModel() to it.toModel() } }

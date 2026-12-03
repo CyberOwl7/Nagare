@@ -21,8 +21,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -85,9 +87,13 @@ private class AmbientFrames {
         }
         if (result != PixelCopy.SUCCESS) return false
         target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
-        blur.blur(pixels, AmbientBlur.RADIUS)
-        if (hasPrevious) AmbientBlur.smooth(pixels, previous)
-        pixels.copyInto(previous)
+        // The CPU work, off the main thread. Only the arrays: the bitmaps stay on the main thread, where [release]
+        // recycles them (cancelled here, it throws on the way back, before touching them).
+        withContext(Dispatchers.Default) {
+            blur.blur(pixels, AmbientBlur.RADIUS)
+            if (hasPrevious) AmbientBlur.smooth(pixels, previous)
+            pixels.copyInto(previous)
+        }
         hasPrevious = true
         target.setPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         front = target

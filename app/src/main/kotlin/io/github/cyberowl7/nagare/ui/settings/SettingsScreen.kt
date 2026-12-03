@@ -109,8 +109,7 @@ fun SettingsScreen(
     vm: SettingsViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val cacheSize by vm.cacheSize.collectAsStateWithLifecycle()
-    val imageCacheSize by vm.imageCacheSize.collectAsStateWithLifecycle()
+    val disk by vm.diskUsage.collectAsStateWithLifecycle()
     val message by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Until the screen's own values arrive (a few frames in, mid-slide), the app's copy: no flip of every row.
@@ -586,10 +585,7 @@ fun SettingsScreen(
                     fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
                     hint = if (s.torrent.keepFiles) "Oldest episodes are deleted past this" else "Applies when \"Keep downloaded episodes\" is on",
                 ) { v -> vm.update { setCacheLimitMb(v) } }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Episodes on disk: ${formatBytes(cacheSize)}", modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
-                }
+                SizeRow("Episodes on disk", disk.episodes) { vm.clearCache() }
                 PresetRow(
                     "Artwork cache limit",
                     IMAGE_CACHE_PRESETS_MB,
@@ -600,10 +596,7 @@ fun SettingsScreen(
                     fromCustom = { it.trim().toIntOrNull() },
                     hint = "Applies after restarting the app",
                 ) { v -> vm.update { setImageCacheMb(v) } }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Artwork on disk: ${formatBytes(imageCacheSize)}", modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { vm.clearImageCache() }) { Text("Clear") }
-                }
+                SizeRow("Artwork on disk", disk.images) { vm.clearImageCache() }
 
             } }
             item(key = "group-App") { GroupHeading("App") }
@@ -632,12 +625,8 @@ fun SettingsScreen(
                         "shared and fixed. Uses more battery and storage: turn it off when done.",
                 ) { v -> vm.update { setDebugMode(v) } }
                 if (s.debugMode) {
-                    val debugLogSize by vm.debugLogSize.collectAsStateWithLifecycle()
                     val shareScope = rememberCoroutineScope()
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Debug log: ${formatBytes(debugLogSize)}", modifier = Modifier.weight(1f))
-                        OutlinedButton(onClick = { vm.clearDebugLog() }) { Text("Clear") }
-                    }
+                    SizeRow("Debug log", disk.debugLog) { vm.clearDebugLog() }
                     Button(
                         onClick = { shareScope.launch { shareDebugFile(context, vm.exportDebugLog()) } },
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -919,4 +908,13 @@ internal fun TextSetting(label: String, value: String, hint: String? = null, onS
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     )
+}
+
+/** "Label: 1.2 GB" with a Clear button. */
+@Composable
+private fun SizeRow(label: String, bytes: Long, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: ${formatBytes(bytes)}", modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = onClear) { Text("Clear") }
+    }
 }
