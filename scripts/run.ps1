@@ -707,8 +707,9 @@ function Invoke-SendApk([string[]]$opts) {
 #  1. Checks before changing anything: gh is installed and logged in, main is checked out, clean and up to date with
 #     GitHub (pulls if it is only behind), Java, the Android SDK, the release key (offers to create one if there is
 #     none) and the AniList client ID.
-#  2. Suggests the next version: a patch bump of the higher of gradle.properties' version and the newest v* tag here
-#     or on GitHub (Enter takes it). An existing tag is refused, with the next free version suggested.
+#  2. Suggests the next version: gradle.properties' version if it's newer than every v* tag here and on GitHub (PRs
+#     bump it ahead of a release), else a patch bump of the newest tag (Enter takes it). An existing tag is refused,
+#     with the next free version suggested.
 #  3. Shows what it will do and asks to go ahead.
 #  4. Bumps the version, rolls changelog fragments into CHANGELOG.md, commits and tags vX.Y.Z here (the tag is marked
 #     [local-build], so .github/workflows/release.yml doesn't build it again), runs the tests and builds the signed
@@ -851,14 +852,16 @@ function Invoke-Publish([string[]]$opts) {
         Die "main here differs from GitHub's main (commits that aren't on GitHub, or it couldn't be updated; see above). Push your commits or run 'git pull --ff-only', then run this again."
     }
 
-    # The version: a patch bump of the newest known one, or what was typed or passed. Existing tags are refused.
+    # The version: gradle.properties' if it's newer than every tag, else a patch bump of the newest tag, or what was typed or passed. Existing tags are refused.
     function Get-NextFree([string]$ver) {
         while ($taken -contains "v$ver") { $p = [version]$ver; $ver = '{0}.{1}.{2}' -f $p.Major, $p.Minor, ($p.Build + 1) }
         return $ver
     }
-    $newest = @(@($current) + @($taken | ForEach-Object { $_ -replace '^v', '' }) | Where-Object { $_ -match '^\d+\.\d+\.\d+$' } |
+    $newest = @($taken | ForEach-Object { $_ -replace '^v', '' } | Where-Object { $_ -match '^\d+\.\d+\.\d+$' } |
         ForEach-Object { [version]$_ } | Sort-Object) | Select-Object -Last 1
-    $suggest = Get-NextFree ('{0}.{1}.{2}' -f $newest.Major, $newest.Minor, ($newest.Build + 1))
+    # gradle.properties' version is ahead of the newest tag when PRs bumped it for the next release: suggest it as is.
+    if ($current -match '^\d+\.\d+\.\d+$' -and (-not $newest -or [version]$current -gt $newest)) { $suggest = Get-NextFree $current }
+    else { $suggest = Get-NextFree ('{0}.{1}.{2}' -f $newest.Major, $newest.Minor, ($newest.Build + 1)) }
     while ($true) {
         if (-not $Version) {
             if (-not (Test-Interactive)) { Die "Pass the version, e.g. scripts/run.ps1 publish $suggest" }
