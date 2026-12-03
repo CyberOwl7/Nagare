@@ -249,7 +249,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     player?.let { p ->
                         chrome.positionMs = p.currentPosition
                         chrome.bufferedMs = p.bufferedPosition
-                        chrome.durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
+                        chrome.durationMs = p.duration.coerceAtLeast(0)
                         if (tick % 4 == 0 && p.isPlaying) vm.onProgress(loadedGeneration, chrome.positionMs, chrome.durationMs)
                         watchMarkers()
                     }
@@ -304,7 +304,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 chrome.buffering = state == Player.STATE_BUFFERING
-                val duration = p.duration.takeIf { it != C.TIME_UNSET } ?: 0
+                val duration = p.duration.coerceAtLeast(0)
                 vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, duration)
                 if (state == Player.STATE_READY && readyGeneration != loadedGeneration && duration > 0) {
                     readyGeneration = loadedGeneration
@@ -382,7 +382,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun saveProgress() {
         val p = player ?: return
         val duration = p.duration
-        if (duration != C.TIME_UNSET && duration > 0) vm.onProgress(loadedGeneration, p.currentPosition, duration, force = true)
+        if (duration > 0) vm.onProgress(loadedGeneration, p.currentPosition, duration, force = true)
     }
 
     private fun refreshTracks() {
@@ -497,8 +497,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun seekTo(positionMs: Long) {
         val p = player ?: return
-        val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0 }
-        val target = positionMs.coerceAtLeast(0).let { if (duration != null) it.coerceAtMost(duration - 500) else it }
+        val duration = p.duration.takeIf { it > 0 }
+        val target = positionMs.coerceAtLeast(0).let { if (duration != null) it.coerceAtMost((duration - 500).coerceAtLeast(0)) else it }
         p.seekTo(target)
         chrome.positionMs = target
         touched()

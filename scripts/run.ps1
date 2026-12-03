@@ -58,6 +58,13 @@ function Invoke-Native {
     if ($LASTEXITCODE -ne 0) { Die "$(Split-Path -Leaf $exe) failed (exit code $LASTEXITCODE)" }
 }
 
+# Like Invoke-Native, but doesn't stop when it fails: the caller checks $LASTEXITCODE. Output isn't piped, so
+# interactive programs (winget, gh auth login) still work.
+function Invoke-NativeLenient {
+    $ErrorActionPreference = 'Continue'
+    & $args[0] @($args | Select-Object -Skip 1)
+}
+
 # Like Invoke-Native, but returns $true/$false instead of stopping, and discards all output.
 function Test-Native {
     $exe = $args[0]
@@ -134,9 +141,7 @@ function Require-Java {
     $jdk = Find-JdkHome
     if (-not $jdk -and $OnWindows -and (Test-Interactive) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
         Write-Host 'No JDK 17+ found. Installing Temurin JDK 21 with winget...'
-        $ErrorActionPreference = 'Continue'
-        & winget install --id EclipseAdoptium.Temurin.21.JDK -e --accept-package-agreements --accept-source-agreements
-        $ErrorActionPreference = 'Stop'
+        Invoke-NativeLenient winget install --id EclipseAdoptium.Temurin.21.JDK -e --accept-package-agreements --accept-source-agreements
         $jdk = Find-JdkHome
     }
     if (-not $jdk) { Die 'Java 17+ is required. Install a JDK (e.g. Temurin 21 from adoptium.net) and put it on PATH or set JAVA_HOME, then run this again.' }
@@ -492,9 +497,7 @@ function Require-Gh {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue) -and $OnWindows -and (Test-Interactive) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
         $answer = Read-Host 'The GitHub CLI (gh) is needed to publish. Install it now with winget? (Y/n)'
         if ($answer -notmatch '^[nN]') {
-            $ErrorActionPreference = 'Continue'
-            & winget install --id GitHub.cli -e --accept-package-agreements --accept-source-agreements
-            $ErrorActionPreference = 'Stop'
+            Invoke-NativeLenient winget install --id GitHub.cli -e --accept-package-agreements --accept-source-agreements
             # winget updates the PATH of new windows only; add it to this one's.
             $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
         }
@@ -503,9 +506,7 @@ function Require-Gh {
     if (-not (Test-Native gh auth status)) {
         if (Test-Interactive) {
             Note 'The GitHub CLI is not logged in to GitHub yet. Logging in now (Enter takes its suggested answers):'
-            $ErrorActionPreference = 'Continue'
-            & gh auth login
-            $ErrorActionPreference = 'Stop'
+            Invoke-NativeLenient gh auth login
         }
         if (-not (Test-Native gh auth status)) { Die "The GitHub CLI isn't logged in. Run 'gh auth login', then run this again." }
     }
@@ -572,9 +573,7 @@ function Install-OrSend([string]$variant) {
             Note 'The app on the phone was signed with a different key. Uninstall it there (your AniList list stays on AniList; local progress is lost), then run this again.'
         } elseif ($out -match 'Success') {
             $package = if ($variant -eq 'debug') { "$AppId.debug" } else { $AppId }
-            $ErrorActionPreference = 'Continue'
-            & $adb shell am start -n "$package/$AppId.MainActivity" *> $null
-            $ErrorActionPreference = 'Stop'
+            Invoke-NativeLenient $adb shell am start -n "$package/$AppId.MainActivity" *> $null
             Write-Host 'Installed and opened on the phone.' -ForegroundColor Green
         }
         return
@@ -627,7 +626,7 @@ function Invoke-Rebuild {
     Step 'Checking the Android SDK'; Require-Sdk
 
     Step 'Deleting build outputs and caches'
-    $ErrorActionPreference = 'Continue'; & $Gradlew --stop *> $null; $ErrorActionPreference = 'Stop'
+    Invoke-NativeLenient $Gradlew --stop *> $null
     if ($OnWindows) {
         # The Kotlin compile daemon is a separate java process that can keep files in build\ locked; it restarts when needed.
         Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyContinue |
@@ -772,11 +771,8 @@ function Invoke-Publish([string[]]$opts) {
 
     function Push-Release([string]$tag) {
         Step "Pushing main and the tag $tag"
-        $ErrorActionPreference = 'Continue'
-        & git push --atomic origin main $tag
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = 'Stop'
-        if ($code -ne 0) {
+        Invoke-NativeLenient git push --atomic origin main $tag
+        if ($LASTEXITCODE -ne 0) {
             Die "Pushing failed (see above). The release commit and tag $tag are only on this computer. Run 'Publish release' again to push and publish them, or drop them with: git tag -d $tag  then: git reset --keep HEAD~1"
         }
     }
@@ -915,11 +911,8 @@ function Invoke-Publish([string[]]$opts) {
     if (-not $Local) {
         Invoke-Native git tag -a $tag -m "Nagare $Version"
         # Atomic: the tag (which starts the release workflow) is only pushed together with main.
-        $ErrorActionPreference = 'Continue'
-        & git push --atomic origin main $tag
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = 'Stop'
-        if ($code -ne 0) {
+        Invoke-NativeLenient git push --atomic origin main $tag
+        if ($LASTEXITCODE -ne 0) {
             Die "Pushing failed (see above). The release commit and tag $tag are only on this computer. Drop them with: git tag -d $tag  then: git reset --keep HEAD~1  and run this again."
         }
         Write-Host "Tagged $tag; the release workflow builds and publishes the APKs."

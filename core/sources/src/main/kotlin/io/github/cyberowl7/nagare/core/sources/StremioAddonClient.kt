@@ -5,6 +5,9 @@ import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamQuery
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.net.getString
+import io.github.cyberowl7.nagare.core.net.string
+import io.github.cyberowl7.nagare.core.net.stringList
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -120,8 +123,3 @@ class StremioAddonClient(private val http: OkHttpClient) {
 
     private suspend fun get(url: String): String = http.getString(url.toHttpUrl())
 }
-
-internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-
-internal fun JsonObject.stringList(key: String): List<String> =
-    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()

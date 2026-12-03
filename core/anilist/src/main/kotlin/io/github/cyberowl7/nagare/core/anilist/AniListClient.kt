@@ -12,12 +12,16 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.Recommendation
 import io.github.cyberowl7.nagare.core.model.RemoteActivity
 import io.github.cyberowl7.nagare.core.model.RelationType
+import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.bool
+import io.github.cyberowl7.nagare.core.net.double
+import io.github.cyberowl7.nagare.core.net.int
+import io.github.cyberowl7.nagare.core.net.long
+import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -26,14 +30,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,7 +43,6 @@ import okhttp3.Response
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneOffset
-import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 /** [status] is the HTTP status AniList gave for the error (GraphQL errors carry their own), when known. */
@@ -144,20 +142,17 @@ class AniListClient(
     }
 
     /**
-     * Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library. Pages of 50 are
-     * fetched a few at a time, not all at once, to stay clear of AniList's burst limit.
+     * Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library, in pages of 50.
+     * They're requested together; the app's request pacer (Settings → Request limits) spaces them out for AniList.
      */
     suspend fun byIds(ids: List<Int>): List<Anime> = coroutineScope {
-        val gate = Semaphore(4)
         ids.distinct().chunked(50).map { chunk ->
             async {
-                gate.withPermit {
-                    mediaPage(
-                        "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
-                            "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
-                        vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
-                    ).items
-                }
+                mediaPage(
+                    "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
+                        "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
+                    vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
+                ).items
             }
         }.awaitAll().flatten()
     }
@@ -463,27 +458,3 @@ class AniListClient(
 
 private fun JsonElement?.isNullish() = this == null || this is JsonNull
 
-private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
-private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
-private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
-private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
-private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-
-/**
- * Runs the call and [read]s its response on OkHttp's threads, not the caller's (often the main thread, where reading
- * a socket throws). Cancelling the coroutine cancels the call, also while the body is still being read.
- */
-private suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
-    cont.invokeOnCancellation { runCatching { cancel() } }
-    enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) {
-            val result = runCatching { response.use(read) }
-            if (cont.isActive) cont.resumeWith(result)
-        }
-
-        override fun onFailure(call: Call, e: IOException) {
-            if (cont.isActive) cont.resumeWithException(e)
-        }
-    })
-}

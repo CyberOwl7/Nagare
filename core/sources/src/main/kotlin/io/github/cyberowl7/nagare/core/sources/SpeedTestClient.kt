@@ -1,5 +1,8 @@
 package io.github.cyberowl7.nagare.core.sources
 
+import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.USER_AGENT
+import io.github.cyberowl7.nagare.core.net.await
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl

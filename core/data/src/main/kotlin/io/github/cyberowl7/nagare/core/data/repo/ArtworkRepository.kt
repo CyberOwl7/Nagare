@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.model.IdMapping
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.sources.TmdbClient
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,11 +17,6 @@ class ArtworkRepository @Inject constructor(
     suspend fun backdrop(mapping: IdMapping?): String? {
         val key = settings.current().tmdbApiKey
         if (key.isBlank() || mapping == null) return null
-        return try {
-            tmdb.backdrop(mapping, key)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            null
-        }
+        return attempt { tmdb.backdrop(mapping, key) }.getOrNull()
     }
 }

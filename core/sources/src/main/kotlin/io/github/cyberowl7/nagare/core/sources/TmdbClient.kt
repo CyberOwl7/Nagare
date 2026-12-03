@@ -1,6 +1,10 @@
 package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.model.IdMapping
+import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.USER_AGENT
+import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject

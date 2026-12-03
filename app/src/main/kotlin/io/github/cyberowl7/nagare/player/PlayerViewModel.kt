@@ -21,13 +21,12 @@ import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamRanker
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.core.torrent.Swarm
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,8 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A URL to load, with a counter so the same URL can be reloaded. */
 data class MediaToPlay(val url: String, val headers: Map<String, String>, val startPositionMs: Long, val generation: Int)
@@ -95,17 +94,26 @@ class PlayerViewModel @Inject constructor(
     private var nextJob: Job? = null
     private var lastSavedAt = 0L
 
-    /** The latest position the player reported for the current episode; a source switch resumes there. */
-    private var lastPosition: Pair<Int, Long>? = null
+    /** Where the player last reported being, in [episode] of the media [generation]. */
+    private data class LastPosition(val generation: Int, val episode: Int, val ms: Long)
 
-    /** The media generation [lastPosition] was reported for. */
-    private var lastPositionGeneration = -1
+    /** The latest position the player reported; a source switch of the same episode resumes there. */
+    private var lastPosition: LastPosition? = null
+
+    /** The media handed to the player as [generation], the request it plays, and what was done for it once. */
+    private class Published(val generation: Int, val request: PlaybackRequest) {
+        /** Its chapters and skip times were asked for. */
+        var markersRequested = false
+    }
 
     /**
-     * The media handed to the player, with the request it plays. Progress, the end and errors count for it only:
-     * while the next episode (or another source) is being prepared, the player still reports the previous one.
+     * The media handed to the player. Progress, the end and errors count for it only: while the next episode (or
+     * another source) is being prepared, the player still reports the previous one.
      */
-    private var published: Pair<Int, PlaybackRequest>? = null
+    private var published: Published? = null
+
+    /** [published], if the player's report about [generation] is about it; null for an older media's report. */
+    private fun publishedAs(generation: Int): Published? = published?.takeIf { it.generation == generation }
 
     // What the player reports, for slow-stream detection.
     private var playerBuffering = true
@@ -118,9 +126,6 @@ class PlayerViewModel @Inject constructor(
 
     /** The episode whose next episode was already preloaded. */
     private var preloadedAfter = -1
-
-    /** The media generation whose chapters and skip times were asked for. */
-    private var markersFor = -1
 
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -145,13 +150,7 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             val a = catalog.cached(anilistId)
             _art.value = ShowArt(a?.bannerUrl ?: a?.coverUrl, null, a?.coverUrl)
-            val meta = try {
-                metadata.metadata(anilistId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
+            val meta = attempt { metadata.metadata(anilistId) }.getOrNull()
             _art.value = ShowArt(meta?.fanartUrl ?: a?.bannerUrl ?: a?.coverUrl, meta?.logoUrl, a?.coverUrl)
         }
     }
@@ -175,7 +174,7 @@ class PlayerViewModel @Inject constructor(
             resolvingText = if (r.isAuto) "Finding streams…" else candidates.firstOrNull { it.key == key }?.let { "Starting ${describe(it)}…" },
         )
         prepareJob = viewModelScope.launch {
-            try {
+            attempt {
                 val a = anime?.takeIf { it.id == r.anilistId } ?: catalog.cached(r.anilistId) ?: catalog.refresh(r.anilistId)
                 anime = a
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
@@ -183,7 +182,7 @@ class PlayerViewModel @Inject constructor(
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
                 val saved = library.progressFor(concrete.anilistId, concrete.episode)
-                val resumeAt = lastPosition?.takeIf { it.first == concrete.episode }?.second
+                val resumeAt = lastPosition?.takeIf { it.episode == concrete.episode }?.ms
                     ?: saved?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
                     ?: 0
                 // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
@@ -191,7 +190,7 @@ class PlayerViewModel @Inject constructor(
                 val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
                 val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
                 generation++
-                published = generation to concrete
+                published = Published(generation, concrete)
                 bufferingSince = System.currentTimeMillis()
                 _state.update {
                     it.copy(
@@ -202,11 +201,7 @@ class PlayerViewModel @Inject constructor(
                         hasNextEpisode = ProgressRules.nextEpisode(concrete.episode, a.availableEpisodes) != null && !a.isMovie,
                     )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(resolving = false, resolvingText = null, error = e.message ?: "Couldn't start playback") }
-            }
+            }.onFailure { e -> _state.update { it.copy(resolving = false, resolvingText = null, error = e.message ?: "Couldn't start playback") } }
         }
     }
 
@@ -216,11 +211,8 @@ class PlayerViewModel @Inject constructor(
             _state.update { it.copy(resolving = false, error = "No stream sources yet. Add a Stremio addon in Settings → Stream sources.") }
             return null
         }
-        // Quick: start with what the fastest addons found instead of waiting for the slowest one.
-        val found = streams.streams(r.anilistId, r.episode, quick = true)
+        val (found, pick) = streams.autoPick(r.anilistId, r.episode)
         candidatesComplete = found.complete
-        val last = library.lastStreamKey(r.anilistId, r.episode)
-        val pick = StreamRanker.pickBest(found.streams, last)
         if (pick == null) {
             val why = found.failures.joinToString("\n", prefix = "\n\n") { "${it.addonName}: ${it.message}" }.takeIf { found.failures.isNotEmpty() }
             _state.update { it.copy(resolving = false, error = "No streams found for this episode." + why.orEmpty()) }
@@ -239,7 +231,7 @@ class PlayerViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            runCatching { streams.streams(r.anilistId, r.episode) }.getOrNull()?.let { found ->
+            attempt { streams.streams(r.anilistId, r.episode) }.getOrNull()?.let { found ->
                 if (request.episode == r.episode) {
                     candidatesComplete = found.complete
                     _state.update { it.copy(candidates = found.streams) }
@@ -253,21 +245,22 @@ class PlayerViewModel @Inject constructor(
      * AniSkip for opening and ending times, once per media.
      */
     fun onReady(generation: Int, durationMs: Long) {
-        val (playing, r) = published ?: return
+        val p = publishedAs(generation) ?: return
+        val r = p.request
         val media = _state.value.media ?: return
-        if (generation != playing || markersFor == generation || media.generation != generation || durationMs <= 0) return
-        markersFor = generation
+        if (p.markersRequested || media.generation != generation || durationMs <= 0) return
+        p.markersRequested = true
         val a = anime
         // History: the episode started (once per sitting).
         if (a != null) appScope.launch { runCatching { history.recordStart(a, r.episode) } }
         var fromChapters = emptyList<SkipSegment>()
         var fromAniSkip = emptyList<SkipSegment>()
         fun publish(chapters: List<Chapter>? = null) {
-            if (published?.first != generation) return
+            if (publishedAs(generation) == null) return
             _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
         }
         viewModelScope.launch {
-            val chapters = quietly { withTimeout(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, markerHeaders(media)) } }.orEmpty()
+            val chapters = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, markerHeaders(media)) } }.getOrNull().orEmpty()
             if (chapters.isEmpty()) return@launch
             fromChapters = Chapters.skipSegments(chapters, durationMs)
             publish(Chapters.withEnds(chapters, durationMs))
@@ -276,7 +269,7 @@ class PlayerViewModel @Inject constructor(
         if (a != null && malId != null && !a.isMovie) {
             viewModelScope.launch {
                 if (settings.current().skipMode == SkipMode.OFF) return@launch
-                fromAniSkip = quietly { withTimeout(MARKERS_TIMEOUT_MS) { aniSkip.skipTimes(malId, r.episode, durationMs) } }.orEmpty()
+                fromAniSkip = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { aniSkip.skipTimes(malId, r.episode, durationMs) } }.getOrNull().orEmpty()
                 if (fromAniSkip.isNotEmpty()) publish()
             }
         }
@@ -285,17 +278,6 @@ class PlayerViewModel @Inject constructor(
     /** A torrent's chapter reads mustn't move the player's read position, or each read would look like a seek. */
     private fun markerHeaders(media: MediaToPlay): Map<String, String> =
         if (_state.value.isTorrent) media.headers + (LocalStreamServer.PASSIVE_HEADER to "1") else media.headers
-
-    /** [block]'s result, or null when it fails; cancellation still cancels. */
-    private suspend fun <T> quietly(block: suspend () -> T): T? = try {
-        block()
-    } catch (_: TimeoutCancellationException) {
-        null
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
 
     /** Switches to [stream] for the current episode, resuming where playback was. */
     fun switchTo(stream: Stream) {
@@ -367,7 +349,7 @@ class PlayerViewModel @Inject constructor(
      * change) while playing it, where it had got to.
      */
     fun startPosition(media: MediaToPlay): Long =
-        lastPosition?.takeIf { lastPositionGeneration == media.generation }?.second ?: media.startPositionMs
+        lastPosition?.takeIf { it.generation == media.generation }?.ms ?: media.startPositionMs
 
     /**
      * Called by the player regularly and on pause, for the media of [generation]; writes at most every few seconds
@@ -375,10 +357,9 @@ class PlayerViewModel @Inject constructor(
      */
     fun onProgress(generation: Int, positionMs: Long, durationMs: Long, force: Boolean = false) {
         val a = anime ?: return
-        val (playing, r) = published ?: return
-        if (generation != playing || durationMs <= 0) return
-        lastPosition = r.episode to positionMs
-        lastPositionGeneration = generation
+        val r = publishedAs(generation)?.request ?: return
+        if (durationMs <= 0) return
+        lastPosition = LastPosition(generation, r.episode, positionMs)
         if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
@@ -387,9 +368,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onEnded(generation: Int, durationMs: Long) {
-        if (generation != published?.first) return
+        val r = publishedAs(generation)?.request ?: return
         onProgress(generation, durationMs, durationMs, force = true)
-        val (_, r) = published ?: return
         anime?.let { a -> appScope.launch { runCatching { history.record(a, io.github.cyberowl7.nagare.core.model.WatchEventType.ENDED, r.episode) } } }
         viewModelScope.launch {
             if (settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
@@ -397,9 +377,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onPlayerError(generation: Int, message: String) {
-        DebugLog.log("player") { "player error (media $generation, current ${published?.first}): $message" }
+        DebugLog.log("player") { "player error (media $generation, current ${published?.generation}): $message" }
         // The previous media failing while another is prepared (its stream was just closed) isn't this one's error.
-        if (generation != published?.first || _state.value.resolving) return
+        if (publishedAs(generation) == null || _state.value.resolving) return
         _state.update { it.copy(error = message, tried = it.tried + setOfNotNull(it.currentKey)) }
     }
 
@@ -417,20 +397,14 @@ class PlayerViewModel @Inject constructor(
         if (preloadedAfter == r.episode || !_state.value.hasNextEpisode || r.isAuto) return
         preloadedAfter = r.episode
         viewModelScope.launch {
-            runCatching {
+            attempt {
                 val next = r.episode + 1
-                val found = streams.streams(a.id, next, quick = true)
-                val pick = pickNext(found.streams, a.id, next, r.bingeGroup) ?: return@runCatching
+                val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 coordinator.preload(PlaybackRequest.from(a.id, next, title, pick))
             }
         }
     }
-
-    /** The next episode's stream: the same release when listed (binge group, e.g. the same batch), else the best. */
-    private suspend fun pickNext(results: List<Stream>, anilistId: Int, episode: Int, bingeGroup: String?): Stream? =
-        results.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup }
-            ?: StreamRanker.pickBest(results, library.lastStreamKey(anilistId, episode))
 
     /** Also saved, so after process death the player comes back to this episode, not the one it was opened with. */
     private fun setRequest(r: PlaybackRequest) {
@@ -456,10 +430,8 @@ class PlayerViewModel @Inject constructor(
         if (_state.value.loadingNext) return false
         _state.update { it.copy(loadingNext = true) }
         nextJob = viewModelScope.launch {
-            try {
-                val found = streams.streams(a.id, next, quick = true)
-                val results = found.streams
-                val pick = pickNext(results, a.id, next, request.bingeGroup)
+            attempt {
+                val (found, pick) = streams.autoPick(a.id, next, request.bingeGroup)
                 if (pick == null) {
                     _state.update { it.copy(loadingNext = false, error = "No streams found for episode $next") }
                     return@launch
@@ -467,12 +439,8 @@ class PlayerViewModel @Inject constructor(
                 val title = PlaybackRequest.retitle(request.title, next, a.isMovie)
                 lastPosition = null
                 candidatesComplete = found.complete
-                start(PlaybackRequest.from(a.id, next, title, pick), candidates = results)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(loadingNext = false, error = e.message ?: "Couldn't load the next episode") }
-            }
+                start(PlaybackRequest.from(a.id, next, title, pick), candidates = found.streams)
+            }.onFailure { e -> _state.update { it.copy(loadingNext = false, error = e.message ?: "Couldn't load the next episode") } }
         }
         return true
     }

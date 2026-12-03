@@ -70,6 +70,7 @@ import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -164,9 +165,15 @@ class DiscoverViewModel @Inject constructor(
     val state: StateFlow<DiscoverState> = combine(
         rows,
         search,
-        library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
+        library.statuses.map { it.keys },
         combine(settings.settings, settings.showFlags) { st, flags -> FeedPrefs(st.titleLanguage, st.discoverFeed, flags.hidden, st.discoverRowScroll) },
-    ) { r, s, ids, p -> DiscoverState(r, s, ids, p.lang, p.feed, p.hidden, p.rowScroll) }
+    ) { r, s, ids, p ->
+        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them), and
+        // hidden shows always; search leaves out hidden shows.
+        fun fresh(list: List<Anime>) = list.filter { (!p.feed.hideInLibrary || it.id !in ids) && it.id !in p.hidden }
+        val rows = r.copy(rows = r.rows.mapValues { fresh(it.value) }, genreRows = r.genreRows.mapValues { fresh(it.value) })
+        DiscoverState(rows, s.copy(items = s.items.filter { it.id !in p.hidden }), ids, p.lang, p.feed, p.hidden, p.rowScroll)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
     init {
@@ -185,12 +192,8 @@ class DiscoverViewModel @Inject constructor(
                     return@collectLatest
                 }
                 search.value = SearchResults(loading = true)
-                search.value = try {
-                    SearchResults(items = catalog.search(q).items)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    SearchResults(error = e.message ?: "Search failed")
-                }
+                search.value = attempt { SearchResults(items = catalog.search(q).items) }
+                    .getOrElse { SearchResults(error = it.message ?: "Search failed") }
             }
         }
     }
@@ -225,33 +228,24 @@ class DiscoverViewModel @Inject constructor(
             // Pinned genre rows and suggestions don't wait for the main rows; until their fresh copies arrive, the old
             // ones stay on screen. Suggestions need the library and are a separate, optional request.
             launch {
-                try {
-                    loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre })
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                }
+                attempt { loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre }) }
             }
             launch {
-                if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) try {
+                if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) attempt {
                     val items = library.library.first()
                     rows.update { it.copy(suggestions = discover.suggestions(items)) }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                 }
             }
-            try {
+            attempt {
                 // coroutineScope: one failing request is caught below instead of cancelling (and crashing) the launch.
                 val loaded = coroutineScope {
                     val kinds = BrowseKind.entries.filter { it != BrowseKind.GENRE }
                         .associateWith { kind -> async { kind.load(catalog, 1, null).items } }
-                    val genres = async { runCatching { catalog.genres() }.getOrDefault(emptyList()) }
+                    val genres = async { attempt { catalog.genres() }.getOrDefault(emptyList()) }
                     DiscoverRows(kinds.mapValues { it.value.await() }, emptyMap(), emptyList(), genres.await(), loading = false)
                 }
                 rows.update { loaded.copy(genreRows = it.genreRows, suggestions = it.suggestions) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") }
-            }
+            }.onFailure { e -> rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") } }
         }
     }
 }
@@ -283,9 +277,6 @@ fun DiscoverScreen(
         }
         val r = state.rows
         val feed = state.feed
-        // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them), and
-        // hidden shows always.
-        fun fresh(list: List<Anime>?) = list.orEmpty().filter { (!feed.hideInLibrary || it.id !in state.inLibrary) && it.id !in state.hidden }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (r.error != null && r.rows.isEmpty()) {
                 item { MessageBox(r.error, Modifier.padding(top = 48.dp), "Retry", vm::refresh) }
@@ -293,7 +284,7 @@ fun DiscoverScreen(
             for (row in feed.visibleRows) {
                 val genre = row.genre
                 if (genre != null) {
-                    val list = fresh(r.genreRows[genre])
+                    val list = r.genreRows[genre].orEmpty()
                     if (list.isNotEmpty()) {
                         item(key = "hg$genre") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
                         item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
@@ -307,7 +298,7 @@ fun DiscoverScreen(
                     // The hero and "For you" load after the rows below them. Their slots always exist, so the list
                     // stays anchored at the top instead of keeping the first row in view and hiding them above it.
                     FeedSection.HERO -> {
-                        val hero = fresh(r.rows[BrowseKind.TRENDING]).filter { it.bannerUrl != null }.take(6)
+                        val hero = r.rows[BrowseKind.TRENDING].orEmpty().filter { it.bannerUrl != null }.take(6)
                         item(key = "hero") {
                             when {
                                 hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen, swipe = scroll)
@@ -343,7 +334,7 @@ fun DiscoverScreen(
                     }
                     else -> {
                         val kind = section.browseKind
-                        val list = fresh(r.rows[kind])
+                        val list = r.rows[kind].orEmpty()
                         if (r.loading && list.isEmpty()) {
                             item(key = "h$kind") { SectionHeader(kind.title) }
                             item(key = "p$kind") { PlaceholderRail() }
@@ -486,7 +477,7 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            items(s.items.filter { it.id !in state.hidden }, key = { it.id }) { anime ->
+            items(s.items, key = { it.id }) { anime ->
                 PosterCard(
                     anime,
                     state.titleLanguage,

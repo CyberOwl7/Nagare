@@ -158,7 +158,7 @@ class ShowActionsViewModel @Inject constructor(
 ) : ViewModel() {
     val state: StateFlow<ShowActionsState> = combine(
         settings.showFlags,
-        library.library.map { items -> items.associate { it.entry.anilistId to it.entry.status } },
+        library.statuses,
         combine(accounts.account, settings.settings) { a, s -> a != null && !a.needsReauth && s.syncEnabled },
     ) { flags, statuses, linked -> ShowActionsState(flags, statuses, linked) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShowActionsState())

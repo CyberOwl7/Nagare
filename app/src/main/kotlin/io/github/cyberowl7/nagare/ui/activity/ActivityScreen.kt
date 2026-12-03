@@ -57,6 +57,7 @@ import io.github.cyberowl7.nagare.core.model.TimelineEvent
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.select.selectableShow
 import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.ui.components.Artwork
@@ -115,8 +116,7 @@ class ActivityViewModel @Inject constructor(
 
     private val feedWithThumbs = activity.feed.mapLatest { feed ->
         val thumbs = feed.unfinished.mapNotNull { show ->
-            metadata.cachedEpisodes(show.anime.id).firstOrNull { it.number == show.nextEpisode }?.thumbnailUrl
-                ?.let { show.anime.id to it }
+            metadata.cachedThumbnail(show.anime.id, show.nextEpisode)?.let { show.anime.id to it }
         }.toMap()
         feed to thumbs
     }
@@ -143,10 +143,7 @@ class ActivityViewModel @Inject constructor(
         viewModelScope.launch {
             refreshing.value = true
             try {
-                activity.refresh()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                // Offline: the cached schedule is still shown.
+                attempt { activity.refresh() } // offline: the cached schedule is still shown
             } finally {
                 refreshing.value = false
             }

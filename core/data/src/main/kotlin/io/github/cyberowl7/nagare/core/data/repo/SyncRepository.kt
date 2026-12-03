@@ -14,7 +14,7 @@ import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.SyncMerge
 import androidx.room.withTransaction
-import kotlinx.coroutines.CancellationException
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -178,14 +178,12 @@ class SyncRepository @Inject constructor(
 
     /** Runs [block], recording success or the error message for the settings screen. */
     private suspend fun <T> recorded(block: suspend () -> T): T {
-        try {
-            return block().also { if (it != SyncOutcome.NotLoggedIn) accounts.recordSuccess() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            accounts.recordFailure(describe(e))
-            throw e
-        }
+        return attempt { block() }
+            .onSuccess { if (it != SyncOutcome.NotLoggedIn) accounts.recordSuccess() }
+            .getOrElse { e ->
+                accounts.recordFailure(describe(e))
+                throw e
+            }
     }
 
     /**

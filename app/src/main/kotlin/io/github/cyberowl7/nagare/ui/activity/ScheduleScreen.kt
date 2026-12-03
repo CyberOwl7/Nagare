@@ -25,7 +25,6 @@ import io.github.cyberowl7.nagare.ui.components.relativeLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -50,9 +49,9 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
-import kotlinx.coroutines.CancellationException
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -109,13 +108,10 @@ class ScheduleViewModel @Inject constructor(
         if (past.value == PastAirings.Loading || past.value is PastAirings.Loaded) return
         past.value = PastAirings.Loading
         viewModelScope.launch {
-            past.value = try {
-                val days = settings.settings.first().schedulePastDays
+            past.value = attempt {
+                val days = settings.current().schedulePastDays
                 PastAirings.Loaded(activity.pastAirings(days).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                PastAirings.Failed
-            }
+            }.getOrElse { PastAirings.Failed }
         }
     }
 

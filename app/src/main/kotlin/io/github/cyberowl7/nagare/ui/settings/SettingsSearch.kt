@@ -128,13 +128,17 @@ internal object SettingsSearch {
         val q = fold(query.trim())
         if (q.isEmpty()) return emptyList()
         return layout.flatMap { it.sections }
-            .flatMap { s -> (listOf(s.title) + s.labels).mapIndexed { i, label -> Triple(s, label, i == 0) } }
-            .filter { fold(it.second).contains(q) }
-            .sortedWith(compareBy({ !it.third }, { !fold(it.second).startsWith(q) }, { it.second.length }))
-            .map { Hit(it.first, it.second) }
+            .flatMap { s -> (listOf(s.title) + s.labels).mapIndexed { i, label -> Candidate(s, label, fold(label), i == 0) } }
+            .filter { it.folded.contains(q) }
+            .sortedWith(compareBy({ !it.heading }, { !it.folded.startsWith(q) }, { it.label.length }))
+            .map { Hit(it.section, it.label) }
             .distinct()
             .take(limit)
     }
 
-    private fun fold(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("""\p{Mn}+"""), "")
+    private class Candidate(val section: SettingsSection, val label: String, val folded: String, val heading: Boolean)
+
+    private val MARKS = Regex("""\p{Mn}+""")
+
+    private fun fold(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARKS, "")
 }

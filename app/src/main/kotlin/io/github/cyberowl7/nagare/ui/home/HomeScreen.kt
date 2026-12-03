@@ -173,10 +173,11 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     // The action card follows a back gesture (or a swipe) down, then the selection closes.
     val actionDrag = rememberDismissDrag { selection.clear(); true }
     LaunchedEffect(selection.active) { if (selection.active) actionDrag.reset() }
+    BackHandler(enabled = current == HomeTab.DISCOVER && searchOpen) { searchOpen = false }
+    BackHandler(enabled = pagesOf(current).currentPage != 0) { selectPage(current, 0) }
+    BackHandler(enabled = pagesOf(current).currentPage == 0 && current != settings.defaultTab) { select(settings.defaultTab) }
+    // Composed last, so it comes first: while shows are selected, back only closes the selection.
     DismissBack(actionDrag, enabled = selection.active)
-    BackHandler(enabled = !selection.active && current == HomeTab.DISCOVER && searchOpen) { searchOpen = false }
-    BackHandler(enabled = !selection.active && pagesOf(current).currentPage != 0) { selectPage(current, 0) }
-    BackHandler(enabled = !selection.active && pagesOf(current).currentPage == 0 && current != settings.defaultTab) { select(settings.defaultTab) }
 
     val hideOnScroll = remember {
         object : NestedScrollConnection {

@@ -13,7 +13,7 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.describe
 import io.github.cyberowl7.nagare.core.model.ListImport
-import kotlinx.coroutines.CancellationException
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -90,13 +90,9 @@ class AniListViewModel @Inject constructor(
         if (_login.value == LoginState.Working) return
         _login.value = LoginState.Working
         viewModelScope.launch {
-            _login.value = try {
+            _login.value = attempt {
                 LoginState.Done(block().name).also { _messages.value = "Logged in as ${it.name}. Syncing your list…" }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LoginState.Failed(e.message ?: "Couldn't log in")
-            }
+            }.getOrElse { LoginState.Failed(it.message ?: "Couldn't log in") }
         }
     }
 
@@ -159,11 +155,7 @@ class AniListViewModel @Inject constructor(
         busy.value = label
         viewModelScope.launch {
             _messages.value = try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                describe(e)
+                attempt { block() }.getOrElse(::describe)
             } finally {
                 busy.update { null }
             }

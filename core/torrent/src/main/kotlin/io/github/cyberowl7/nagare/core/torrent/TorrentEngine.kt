@@ -57,6 +57,7 @@ import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -674,9 +675,8 @@ class TorrentEngine(
         }
     }.getOrNull()
 
-    private fun intBytes(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
-    private fun readInt(b: ByteArray) = ((b[0].toInt() and 0xFF) shl 24) or ((b[1].toInt() and 0xFF) shl 16) or
-        ((b[2].toInt() and 0xFF) shl 8) or (b[3].toInt() and 0xFF)
+    private fun intBytes(v: Int): ByteArray = ByteBuffer.allocate(4).putInt(v).array()
+    private fun readInt(b: ByteArray) = ByteBuffer.wrap(b).int
 
     private fun loadMetadata(hash: String): TorrentInfo? {
         val file = metadataFile(hash)?.takeIf { it.isFile } ?: return null
@@ -1029,12 +1029,15 @@ class TorrentEngine(
     private fun startStats(stream: TorrentStream, openedAt: Long) {
         statsJob?.cancel()
         statsJob = scope.launch {
+            var tick = 0
             while (isActive && active === stream) {
                 runCatching {
                     val st = stream.handle.status()
                     // Whole verified pieces only: cheaper than byte-accurate progress, and all a player can read.
-                    val progress = stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
-                    val fileDone = progress.getOrNull(stream.file.index) ?: 0L
+                    // Mostly skipped once the file is complete (the call covers every file in the torrent), but
+                    // re-checked now and then in case pieces were lost.
+                    val fileDone = if (!readsFileProgress(stream.fileComplete, tick++)) stream.file.size
+                    else stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(stream.file.index) ?: 0L
                     stream.fileComplete = fileDone >= stream.file.size
                     stream.hold?.releaseIfDone()
                     if (DebugLog.enabled) logPiecesInFlight(stream)
@@ -1066,7 +1069,13 @@ class TorrentEngine(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /** Seconds between progress re-checks of a complete file. */
+        const val COMPLETE_RECHECK_TICKS = 10
+
+        /** Whether the stats tick [tick] reads the file's progress: always until complete, then every [COMPLETE_RECHECK_TICKS]. */
+        fun readsFileProgress(complete: Boolean, tick: Int): Boolean = !complete || tick % COMPLETE_RECHECK_TICKS == 0
+
         /** How long a closed torrent stays in the session in case it's reopened at once. */
         const val REOPEN_GRACE_MS = 3_000L
         const val REMOVAL_TIMEOUT_MS = 15_000L
