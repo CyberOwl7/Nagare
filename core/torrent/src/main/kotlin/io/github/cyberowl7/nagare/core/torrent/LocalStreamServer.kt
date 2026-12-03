@@ -106,7 +106,8 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 if (!path.startsWith("/stream/")) return respondStatus(output, 404, "Not Found")
                 val token = path.removePrefix("/stream/").substringBefore('/')
                 val source = sources[token] ?: return respondStatus(output, 404, "Not Found")
-                serve(source, method == "HEAD", headers["range"], output) { clientGone(s, input) }
+                val passive = headers[PASSIVE_HEADER.lowercase()] != null
+                serve(source, method == "HEAD", headers["range"], output, passive) { clientGone(s, input) }
             } catch (e: SocketException) {
                 // Client went away (seek, stop): normal.
                 DebugLog.log("server") { "client gone: ${e.message}" }
@@ -131,7 +132,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
         runCatching { s.soTimeout = 60_000 }
     }
 
-    private fun serve(source: RangeSource, headOnly: Boolean, rangeHeader: String?, out: OutputStream, gone: () -> Boolean) {
+    private fun serve(source: RangeSource, headOnly: Boolean, rangeHeader: String?, out: OutputStream, passive: Boolean, gone: () -> Boolean) {
         val total = source.length
         val range = rangeHeader?.let { parseRange(it, total) }
         if (rangeHeader != null && range == null) {
@@ -159,7 +160,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
         try {
             while (position <= end) {
                 val want = minOf(buffer.size.toLong(), end - position + 1).toInt()
-                val n = source.read(position, buffer, 0, want, gone)
+                val n = if (passive) source.peek(position, buffer, 0, want, gone) else source.read(position, buffer, 0, want, gone)
                 if (n <= 0) break
                 out.write(buffer, 0, n)
                 position += n
@@ -187,6 +188,9 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
     }
 
     companion object {
+        /** Sent by a side reader (chapters) of a stream the player is playing: see [RangeSource.peek]. */
+        const val PASSIVE_HEADER = "X-Nagare-Passive"
+
         /**
          * 127.0.0.1, not [InetAddress.getLoopbackAddress]: on Android that returns the IPv6 loopback `::1`, and the
          * player then failed every request (the URL wasn't valid, and cleartext is only allowed for 127.0.0.1).

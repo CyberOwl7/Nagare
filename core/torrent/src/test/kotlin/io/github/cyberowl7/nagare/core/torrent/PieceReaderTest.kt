@@ -135,7 +135,22 @@ class PieceReaderTest {
         r.read(800, buf, 0, 100)
         // The first read keeps the start-up deadlines; a forward step renews the next pieces' deadlines.
         assertThat(access.requests.map { it.jump }).containsExactly(false, false, true).inOrder()
-        assertThat(r.bufferedAheadBytes()).isEqualTo(300) // pieces 10, 11 and 12 are on disk from the read position
+        // From where the read ended (file 850, the end of piece 10) to the file's end: what was read isn't ahead.
+        assertThat(r.bufferedAheadBytes()).isEqualTo(150)
+    }
+
+    @Test
+    fun `a side reader's peeks don't move the read position`() {
+        val access = FakeAccess().apply { addAll(2..12) }
+        val (r, bytes) = reader(access)
+        val buf = ByteArray(100)
+        r.read(0, buf, 0, 100)
+        val n = r.peek(800, buf, 0, 100)
+        assertThat(buf.copyOf(n)).isEqualTo(bytes.copyOfRange(800, 800 + n))
+        r.read(50, buf, 0, 100)
+        // The peek asked for nothing, and the player's next read is still a step forward, not a jump.
+        assertThat(access.requests.map { it.jump }).containsExactly(false, false).inOrder()
+        assertThat(r.currentPiece).isEqualTo(3)
     }
 
     @Test(expected = IOException::class)

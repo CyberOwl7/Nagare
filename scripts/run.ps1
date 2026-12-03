@@ -896,14 +896,32 @@ function Invoke-Publish([string[]]$opts) {
     }
 
     $props = (Get-Content gradle.properties) -replace '^nagare.versionName=.*', "nagare.versionName=$Version" -replace '^nagare.versionCode=.*', "nagare.versionCode=$($code + 1)"
+    # The tree was clean when this started, so a failed step puts these files back as they were in HEAD.
+    function Invoke-ReleaseStep {
+        $ErrorActionPreference = 'Continue'
+        & $args[0] @($args | Select-Object -Skip 1)
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            $failed = Split-Path -Leaf $args[0]
+            & git reset -q HEAD -- gradle.properties CHANGELOG.md changelog.d
+            & git checkout -q HEAD -- gradle.properties CHANGELOG.md changelog.d
+            Die "$failed failed (exit code $code; see above). gradle.properties, CHANGELOG.md and changelog.d were put back; nothing was committed."
+        }
+    }
     Write-LfFile gradle.properties $props
-    Invoke-Native node scripts/changelog.js release $Version
-    Invoke-Native git add gradle.properties CHANGELOG.md changelog.d
-    Invoke-Native git commit -m "Release $Version"
+    Invoke-ReleaseStep node scripts/changelog.js release $Version
+    Invoke-ReleaseStep git add gradle.properties CHANGELOG.md changelog.d
+    Invoke-ReleaseStep git commit -m "Release $Version"
     if (-not $Local) {
         Invoke-Native git tag -a $tag -m "Nagare $Version"
         # Atomic: the tag (which starts the release workflow) is only pushed together with main.
-        Invoke-Native git push --atomic origin main $tag
+        $ErrorActionPreference = 'Continue'
+        & git push --atomic origin main $tag
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) {
+            Die "Pushing failed (see above). The release commit and tag $tag are only on this computer. Drop them with: git tag -d $tag  then: git reset --keep HEAD~1  and run this again."
+        }
         Write-Host "Tagged $tag; the release workflow builds and publishes the APKs."
         exit 0
     }

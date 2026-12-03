@@ -805,11 +805,10 @@ class TorrentEngine(
         if (!settings.preload) return
         val hash = source.infoHash.lowercase()
         val preload = synchronized(claimLock) {
-            // The episode after the current one in the same batch: fetch its start inside the torrent already streaming.
-            active?.takeIf { it.infoHash == hash }?.let { stream ->
-                scope.launch { runCatching { preloadInActive(stream, source, episode) } }
-                return
-            }
+            // The episode after the current one in the same batch: nothing to preload. Its file is skipped while another
+            // file streams, so its pieces would go to the part file, which failed to move into the file when it was
+            // played (see below). Opening it reuses the torrent, metadata and peers already there.
+            if (active?.infoHash == hash) return
             // Being opened, preloading already, or leaving the session: a preload would fight over the torrent.
             if (hash in opening || preloads.containsKey(hash) || teardowns.containsKey(hash)) return
             Preload().also { preloads[hash] = it }
@@ -866,16 +865,6 @@ class TorrentEngine(
     /** Whether a preload of [hash] should hold back: another torrent is opening, or playing and still downloading. */
     private fun preloadYields(hash: String): Boolean = synchronized(claimLock) {
         opening.any { it != hash } || active?.let { it.infoHash != hash && !it.fileComplete } == true
-    }
-
-    /** Asks for the first pieces of another file of the torrent that's streaming, after the current file's. */
-    private fun preloadInActive(stream: TorrentStream, source: StreamSource.Torrent, episode: Int?) {
-        val handle = stream.handle.takeIf { it.isValid } ?: return
-        val info = handle.torrentFile() ?: return
-        val file = selectFile(info, source, episode)?.takeIf { it.index != stream.file.index } ?: return
-        Swarm.startupPieces(info.files().fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
-            .filterNot { handle.havePiece(it) }
-            .forEach { handle.piecePriority(it, Priority.DEFAULT) }
     }
 
     /** A torrent added by [preload]. [open] claims it, under [claimLock]; after that the preload leaves it alone. */

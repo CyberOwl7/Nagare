@@ -21,6 +21,7 @@ import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamRanker
+import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.core.torrent.Swarm
 import kotlinx.coroutines.CancellationException
@@ -266,7 +267,7 @@ class PlayerViewModel @Inject constructor(
             _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
         }
         viewModelScope.launch {
-            val chapters = quietly { withTimeout(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, media.headers) } }.orEmpty()
+            val chapters = quietly { withTimeout(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, markerHeaders(media)) } }.orEmpty()
             if (chapters.isEmpty()) return@launch
             fromChapters = Chapters.skipSegments(chapters, durationMs)
             publish(Chapters.withEnds(chapters, durationMs))
@@ -280,6 +281,10 @@ class PlayerViewModel @Inject constructor(
             }
         }
     }
+
+    /** A torrent's chapter reads mustn't move the player's read position, or each read would look like a seek. */
+    private fun markerHeaders(media: MediaToPlay): Map<String, String> =
+        if (_state.value.isTorrent) media.headers + (LocalStreamServer.PASSIVE_HEADER to "1") else media.headers
 
     /** [block]'s result, or null when it fails; cancellation still cancels. */
     private suspend fun <T> quietly(block: suspend () -> T): T? = try {
