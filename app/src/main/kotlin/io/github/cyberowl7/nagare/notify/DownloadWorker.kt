@@ -28,6 +28,7 @@ import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlertSettings
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.DownloadProgress
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.player.PlaybackRequest
@@ -59,8 +60,8 @@ class DownloadWorker @AssistedInject constructor(
         val id = notificationId(request)
         // From the background, Android 12+ may refuse the foreground service; the work still runs (WorkManager
         // stops it after 10 minutes) and the next attempt goes on from the pieces already kept.
-        runCatching { setForeground(foregroundInfo(id, progressNotification(request, null))) }
-            .onFailure { if (it is CancellationException) throw it else Log.i(TAG, "Downloading without a foreground service", it) }
+        attempt { setForeground(foregroundInfo(id, progressNotification(request, null))) }
+            .onFailure { Log.i(TAG, "Downloading without a foreground service", it) }
         return try {
             withContext(Dispatchers.IO) { engine.start(s.torrent) }
             var lastShown = 0L

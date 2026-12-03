@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
+import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.sources.StreamAggregator
 import io.github.cyberowl7.nagare.core.sources.StreamResults
@@ -21,6 +22,7 @@ class StreamRepository @Inject constructor(
     private val addons: AddonRepository,
     private val aggregator: StreamAggregator,
     private val settings: SettingsRepository,
+    private val library: LibraryRepository,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) {
     private data class Key(val anilistId: Int, val episode: Int, val quick: Boolean)
@@ -54,6 +56,20 @@ class StreamRepository @Inject constructor(
         return pending.await()
     }
 
+    /**
+     * The stream auto-play starts for [episode], with the (quick) results it was picked from: the same release as
+     * [bingeGroup] when listed (e.g. the same batch torrent as the episode before), else the best ranked, preferring
+     * the one played last time. The player, its next-episode preload and the show page's preload all pick with
+     * this, so a preload fetches exactly what then plays.
+     */
+    suspend fun autoPick(anilistId: Int, episode: Int, bingeGroup: String? = null): AutoPick {
+        // Quick: start with what the fastest addons found instead of waiting for the slowest one.
+        val found = streams(anilistId, episode, quick = true)
+        val pick = found.streams.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup }
+            ?: StreamRanker.pickBest(found.streams, library.lastStreamKey(anilistId, episode))
+        return AutoPick(found, pick)
+    }
+
     /** What [streams] returned recently for [episode], without asking the addons. */
     fun cached(anilistId: Int, episode: Int): StreamResults? =
         recent[anilistId to episode]?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }?.second
@@ -78,6 +94,9 @@ class StreamRepository @Inject constructor(
         val results = aggregator.fetch(enabled, meta.mapping, ep, episode, anime.isMovie, settleMs = if (quick) QUICK_SETTLE_MS else null)
         return results.copy(streams = StreamRanker.rank(results.streams, settings.current().stream))
     }
+
+    /** [stream] is null when [results] hold nothing to play. */
+    data class AutoPick(val results: StreamResults, val stream: Stream?)
 
     private companion object {
         const val CACHE_MS = 10 * 60_000L

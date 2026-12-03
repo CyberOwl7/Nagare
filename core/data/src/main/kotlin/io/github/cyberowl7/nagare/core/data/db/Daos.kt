@@ -35,6 +35,9 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE anilistId = :anilistId ORDER BY number")
     suspend fun forAnime(anilistId: Int): List<EpisodeEntity>
 
+    @Query("SELECT thumbnailUrl FROM episodes WHERE anilistId = :anilistId AND number = :number")
+    suspend fun thumbnail(anilistId: Int, number: Int): String?
+
     @Query("DELETE FROM episodes WHERE anilistId = :anilistId")
     suspend fun deleteForAnime(anilistId: Int)
 
@@ -47,6 +50,8 @@ interface EpisodeDao {
         insert(episodes)
     }
 }
+
+data class LibraryStatusRow(val anilistId: Int, val status: String)
 
 data class LibraryRow(
     @androidx.room.Embedded val entry: LibraryEntryEntity,
@@ -76,6 +81,10 @@ interface LibraryDao {
     @Transaction
     @Query("SELECT * FROM library ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<LibraryRow>>
+
+    /** Just each show's list, without its anime row: doesn't re-run when only the anime table changes. */
+    @Query("SELECT anilistId, status FROM library")
+    fun observeStatuses(): Flow<List<LibraryStatusRow>>
 
     @Query("SELECT * FROM library WHERE anilistId = :id")
     fun observe(id: Int): Flow<LibraryEntryEntity?>

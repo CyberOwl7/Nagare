@@ -19,6 +19,7 @@ rootProject.name = "Nagare"
 include(
     ":app",
     ":core:model",
+    ":core:net",
     ":core:sources",
     ":core:anilist",
     ":core:torrent",

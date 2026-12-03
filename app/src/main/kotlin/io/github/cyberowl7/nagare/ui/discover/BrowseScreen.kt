@@ -35,6 +35,7 @@ import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.BrowseRoute
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -82,7 +83,7 @@ class BrowseViewModel @Inject constructor(
 
     val state: StateFlow<BrowseState> = combine(
         page,
-        library.library.map { items -> items.map { it.entry.anilistId }.toSet() },
+        library.statuses.map { it.keys },
         settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
         // Only a change to the hidden set re-filters the list (the flags flow emits on every settings write).
         settings.showFlags.map { it.hidden }.distinctUntilChanged(),
@@ -97,14 +98,11 @@ class BrowseViewModel @Inject constructor(
         if (!page.value.hasMore || loading?.isActive == true) return
         page.update { it.copy(loading = true, error = null) }
         loading = viewModelScope.launch {
-            try {
+            attempt {
                 val result = kind.load(catalog, nextPage, route.genre)
                 nextPage++
                 page.update { s -> s.copy(items = (s.items + result.items).distinctBy { it.id }, loading = false, hasMore = result.hasNextPage) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                page.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") }
-            }
+            }.onFailure { e -> page.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") } }
         }
     }
 }

@@ -19,24 +19,40 @@ Review fixes:
   (`readsFileProgress`, tested in `FileProgressRecheckTest`).
 - `PlayerActivity.seekTo` no longer seeks to a negative position on media shorter than 500 ms.
 
-Found but not done (larger, or they change behaviour):
-- Share `SettingsRepository.settings` (`stateIn`). Skipped because `current()` right after a setter could then read a stale value.
-- A shared cancellation-safe catch (`quietly` in core/model) to replace about 30 hand-written
-  `CancellationException` rethrows. Bare `runCatching` around suspend calls swallows cancellation at
-  `PlayerViewModel` (stream pick, ~line 420) and `DetailsViewModel` (~line 169).
+Structural follow-ups (done in this branch, second pass):
+- `attempt {}` (core/model `Attempt.kt`): `runCatching` that rethrows cancellation. It replaces the hand-written
+  rethrows in view models, repositories and `AnimeMappingClient.kitsuOrNull`, and the bare `runCatching` calls that
+  swallowed cancellation (Details preload and init, the player's candidate load and next-episode preload).
+  `PlayerViewModel.quietly` is gone (`attempt { withTimeoutOrNull(...) }`). Sites with their own cancellation
+  handling stay as they were (`NetworkSpeedTracker`, `DismissBack`, `PlaybackCoordinator.open`, `TorrentEngine`,
+  `StreamAggregator`, `MetadataRepository`, the workers' main bodies).
+- `StreamRepository.autoPick(id, episode, bingeGroup?)`: the one auto-play pick (quick results, then the same binge
+  group, then `StreamRanker.pickBest` with the last-played key). Used by the player's resolve, its next-episode
+  preload and next/previous, and the show page's preload.
+- New module `core:net`: `Call.await`, `HttpException`, `USER_AGENT`, `getString` and the lenient `JsonObject`
+  readers, shared by core:sources and core:anilist (each kept its own copy before).
+- `LibraryRepository.statuses` (`LibraryDao.observeStatuses`, id and status only, no anime relation) for Discover,
+  Browse and the show actions. `MetadataRepository.cachedThumbnail` (one row) for the Activity feed.
+- HomeScreen: the selection's `DismissBack` is composed last instead of guarding every other back handler.
+  DiscoverViewModel filters hidden and in-library shows once, in its `combine`.
+- `AniListClient.byIds`: no own `Semaphore(4)`; `RequestPacer` paces AniList.
+- `PlaybackCoordinator.torrentsAllowed(s, ahead)`: one network gate for prepare, warmUp and preload. The Preload
+  setting is checked by the engine only.
+- `PlayerViewModel`: `Published` (generation, request, markers asked) and `LastPosition` replace the parallel
+  fields and the `published?.first` checks.
+- `run.ps1`: `Invoke-NativeLenient` for the native calls that toggled `$ErrorActionPreference` by hand around a
+  plain call (winget, `gh auth login`, `adb ... am start`, `gradlew --stop`, both `git push --atomic`). Calls that
+  capture or pipe output keep their own handling.
+
+Still not done:
+- `TorrentEngine` ownership (one owner map with a sealed `Owner`, and a shared `claimFor` reset). The claim paths are
+  race-sensitive, and the engine's tests need native libtorrent, which this container can't run. The reset steps
+  also differ in order: `stream()` awaits the file priorities before setting piece priorities, and `download()`
+  runs under `claimLock`, where it can't suspend. Do this with device or emulator testing.
+- Sharing `SettingsRepository.settings` (`stateIn`): `current()` right after a setter could read the old value.
+- Sharing the full `library` flow (`shareIn`): after `statuses`, only Library and the one-shot "For you" read it.
 - Two rate formatters with different units: `NetworkSpeed.formatRate` (decimal) and app `formatRate` (binary).
-- `Call.await` and the JSON accessors are duplicated between core/anilist and core/sources. The User-Agent could be
-  set by an OkHttp interceptor.
-- The "quick streams + lastStreamKey ranking" pick is copied in 4 places (DetailsViewModel, PlayerViewModel). Make
-  it one `StreamRepository.pickFor`.
-- The library flow is collected about 5 times and re-runs on every anime-table write. Share it, and give Discover,
-  Browse and Selection an id/status-only query. ActivityScreen loads every episode of a show to get one
-  thumbnail per show (N+1).
-- `TorrentEngine`: an owner map (`Owner` sealed class) and a `claimFor` reset instead of per-consumer handle resets.
-  `PlayerViewModel`: a per-media `MediaSession` object.
-- HomeScreen: compose the selection `DismissBack` last instead of the `!selection.active` guards. Filter hidden
-  shows once in DiscoverViewModel. `run.ps1`: an `Invoke-NativeCode` helper for about 15 hand-written
-  ErrorActionPreference toggles.
-- AniList `Semaphore(4)` duplicates `RequestPacer`. The torrent-allowed gate drifts between prepare, warmUp and preload.
+  Unifying them changes the numbers shown.
+- A User-Agent interceptor (AniList requests send none). That changes requests, so it's left for a separate change.
 - Seasons prequel and sequel walks could run concurrently. Details could start its episode metadata request
   alongside `details()` when the show is already cached.

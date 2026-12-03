@@ -3,6 +3,7 @@ package io.github.cyberowl7.nagare.player
 import android.content.Context
 import android.net.ConnectivityManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
@@ -61,7 +62,7 @@ class PlaybackCoordinator @Inject constructor(
             }
             is StreamSource.Torrent -> {
                 val s = settings.current()
-                if (s.wifiOnly && isMetered()) {
+                if (!torrentsAllowed(s, ahead = false)) {
                     if (wasStreaming) StreamingService.stop(context)
                     throw IOException("Torrent streaming is set to Wi-Fi only, and this connection is metered")
                 }
@@ -110,21 +111,28 @@ class PlaybackCoordinator @Inject constructor(
     /** Starts the torrent session early (on a show page), so DHT already knows peers when playback starts. */
     suspend fun warmUp() {
         val s = settings.current()
-        if (s.wifiOnly && isMetered()) return
+        if (!torrentsAllowed(s, ahead = false)) return
         engine.warmUp(s.torrent)
     }
 
     /**
      * Fetches the start of [request]'s torrent ahead of time (the episode a show page would play next, or the next
-     * episode near the end of this one), so it starts at once when played. Unmetered networks only.
+     * episode near the end of this one), so it starts at once when played. Unmetered networks only; the engine
+     * checks the Preload setting itself.
      */
     suspend fun preload(request: PlaybackRequest) {
         val source = request.source as? StreamSource.Torrent ?: return
         val s = settings.current()
-        if (!s.torrent.preload || isMetered()) return
+        if (!torrentsAllowed(s, ahead = true)) return
         withContext(Dispatchers.IO) { engine.start(s.torrent) }
         engine.preload(source, request.episode, request.title)
     }
+
+    /**
+     * Whether torrents may use this network: on a metered one only when the Wi-Fi-only setting is off, and never
+     * for downloading [ahead] of time (preloads), which nobody asked for yet.
+     */
+    private fun torrentsAllowed(s: AppSettings, ahead: Boolean): Boolean = !isMetered() || (!ahead && !s.wifiOnly)
 
     /** Closes the current torrent stream, if any; true if there was one. */
     private fun closeCurrent(): Boolean {

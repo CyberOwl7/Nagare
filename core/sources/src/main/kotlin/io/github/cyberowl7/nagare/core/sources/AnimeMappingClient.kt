@@ -2,13 +2,15 @@ package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.IdMapping
+import io.github.cyberowl7.nagare.core.model.attempt
+import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.getString
+import io.github.cyberowl7.nagare.core.net.intLike
+import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -103,13 +105,8 @@ class AnimeMappingClient(
         return AnimeMetadata(mapping, episodes, logoUrl = logo, fanartUrl = image("Fanart"))
     }
 
-    private suspend fun kitsuOrNull(externalSite: String, externalId: Int): Int? = try {
-        kitsuIdFor(externalSite, externalId)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
+    private suspend fun kitsuOrNull(externalSite: String, externalId: Int): Int? =
+        attempt { kitsuIdFor(externalSite, externalId) }.getOrNull()
 
     internal suspend fun kitsuIdFor(externalSite: String, externalId: Int): Int? {
         val url = kitsuBase.newBuilder().addPathSegment("mappings")
@@ -125,9 +122,4 @@ class AnimeMappingClient(
     }
 
     private suspend fun get(url: HttpUrl): String = http.getString(url)
-}
-
-private fun JsonObject.intLike(key: String): Int? {
-    val p = this[key] as? JsonPrimitive ?: return null
-    return p.intOrNull ?: p.contentOrNull?.toIntOrNull()
 }

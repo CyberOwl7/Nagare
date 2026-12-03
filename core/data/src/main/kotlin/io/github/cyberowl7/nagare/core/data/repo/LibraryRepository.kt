@@ -46,6 +46,11 @@ class LibraryRepository @Inject constructor(
         rows.map { LibraryItem(it.entry.toModel(), it.anime?.toModel()) }
     }
 
+    /** Each listed show's status, by AniList id; lighter than [library] when only membership or status matters. */
+    val statuses: Flow<Map<Int, ListStatus>> = libraryDao.observeStatuses().map { rows ->
+        rows.associate { it.anilistId to (ListStatus.parse(it.status) ?: ListStatus.CURRENT) }
+    }
+
     fun entry(anilistId: Int): Flow<LibraryEntry?> = libraryDao.observe(anilistId).map { it?.toModel() }
 
     fun episodeProgress(anilistId: Int): Flow<Map<Int, EpisodeProgress>> =

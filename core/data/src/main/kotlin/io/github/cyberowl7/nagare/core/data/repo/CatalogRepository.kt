@@ -7,6 +7,7 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeDetails
 import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.SeasonChain
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.ConcurrentHashMap
@@ -45,12 +46,7 @@ class CatalogRepository @Inject constructor(
 
     /** The seasons around [start], following AniList's prequel/sequel links (cached details make repeats cheap). */
     suspend fun seasons(start: AnimeDetails): SeasonChain = SeasonChain.build(start) { id ->
-        try {
-            details(id)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            null
-        }
+        attempt { details(id) }.getOrNull()
     }
 
     /** Refreshes airing schedules and episode counts of [ids] (e.g. the library) in a few batched requests. */

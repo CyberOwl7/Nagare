@@ -22,8 +22,8 @@ import io.github.cyberowl7.nagare.core.model.NetworkOutlook
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.SeasonChain
 import io.github.cyberowl7.nagare.core.model.Stream
-import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.player.PlaybackCoordinator
@@ -129,9 +129,9 @@ class DetailsViewModel @Inject constructor(
 
     init {
         // Start the torrent session now, so DHT knows peers by the time an episode is picked.
-        viewModelScope.launch { runCatching { coordinator.warmUp() } }
+        viewModelScope.launch { attempt { coordinator.warmUp() } }
         viewModelScope.launch {
-            val fresh = runCatching { catalog.details(animeId) }
+            val fresh = attempt { catalog.details(animeId) }
             if (fresh.isFailure && catalog.cached(animeId) == null) {
                 local.update { it.copy(loadError = fresh.exceptionOrNull()?.message ?: "Couldn't load this anime") }
                 return@launch
@@ -140,7 +140,7 @@ class DetailsViewModel @Inject constructor(
                 local.update { it.copy(details = details) }
                 // Seasons take a few requests (one per season); the page doesn't wait for them.
                 launch {
-                    runCatching { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
+                    attempt { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
                 }
             }
             loadEpisodes()
@@ -156,7 +156,7 @@ class DetailsViewModel @Inject constructor(
     }
 
     private suspend fun loadEpisodes() {
-        val meta = runCatching { metadata.metadata(animeId) }.getOrNull()
+        val meta = attempt { metadata.metadata(animeId) }.getOrNull()
         local.update { it.copy(episodes = meta?.episodes ?: emptyList()) }
         artwork.backdrop(meta?.mapping)?.let { url -> local.update { it.copy(backdrop = url) } }
     }
@@ -166,13 +166,12 @@ class DetailsViewModel @Inject constructor(
      * soon as it's tapped. Picks exactly what the player's auto-pick will (same results, same rule).
      */
     private fun preloadNextUp() = viewModelScope.launch {
-        runCatching {
-            if (!settings.current().autoPickStream || addons.enabledAddons().isEmpty()) return@runCatching
+        attempt {
+            if (!settings.current().autoPickStream || addons.enabledAddons().isEmpty()) return@attempt
             val s = state.first { it.anime != null }
-            val anime = s.anime ?: return@runCatching
-            val episode = s.nextEpisode ?: return@runCatching
-            val found = streams.streams(animeId, episode, quick = true)
-            val pick = StreamRanker.pickBest(found.streams, library.lastStreamKey(animeId, episode)) ?: return@runCatching
+            val anime = s.anime ?: return@attempt
+            val episode = s.nextEpisode ?: return@attempt
+            val pick = streams.autoPick(animeId, episode).stream ?: return@attempt
             val title = s.playbackTitle(anime, episode)
             coordinator.preload(PlaybackRequest.from(anime.id, episode, title, pick))
         }
@@ -205,7 +204,7 @@ class DetailsViewModel @Inject constructor(
         local.update { it.copy(sheet = StreamSheet(episode)) }
         streamJob = viewModelScope.launch {
             val last = library.lastStreamKey(animeId, episode)
-            val sheet = try {
+            val sheet = attempt {
                 if (addons.enabledAddons().isEmpty()) {
                     StreamSheet(episode, loading = false, noAddons = true)
                 } else {
@@ -214,10 +213,7 @@ class DetailsViewModel @Inject constructor(
                     val ordered = r.streams.sortedByDescending { it.key == last }
                     StreamSheet(episode, loading = false, streams = ordered, failures = r.failures, lastStreamKey = last)
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                StreamSheet(episode, loading = false, error = e.message ?: "Couldn't load streams")
-            }
+            }.getOrElse { StreamSheet(episode, loading = false, error = it.message ?: "Couldn't load streams") }
             local.update { if (it.sheet?.episode == episode) it.copy(sheet = sheet) else it }
         }
     }
@@ -288,7 +284,7 @@ class DetailsViewModel @Inject constructor(
     private fun withAnime(block: suspend (Anime) -> Unit) {
         viewModelScope.launch {
             val anime = state.map { it.anime }.filterNotNull().first()
-            runCatching { block(anime) }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
+            attempt { block(anime) }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
         }
     }
 

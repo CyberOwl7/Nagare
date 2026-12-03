@@ -50,6 +50,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.RemoteActivity
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.WatchEventType
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.Pill
@@ -121,10 +122,7 @@ class HistoryViewModel @Inject constructor(
         viewModelScope.launch {
             loading.value = true
             remote.value = try {
-                history.remote()?.let { Result.success(it) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Result.failure(e)
+                attempt { history.remote() }.fold({ it?.let { r -> Result.success(r) } }, { Result.failure(it) })
             } finally {
                 loading.value = false
             }

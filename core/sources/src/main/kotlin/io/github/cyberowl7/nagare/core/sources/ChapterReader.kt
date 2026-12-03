@@ -2,6 +2,8 @@ package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.MkvChapters
+import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.await
 import okhttp3.OkHttpClient
 import okhttp3.Request
 

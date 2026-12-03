@@ -12,7 +12,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
-import kotlinx.coroutines.CancellationException
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -53,7 +53,7 @@ class ReleaseRepository @Inject constructor(
         val flags = settings.showFlags.first()
         val ids = libraryDao.getAll().filter { it.toModel().status in s.alerts.statuses }.map { it.anilistId } + flags.remind
         // Fresh schedules; offline, the cached ones still produce "aired" alerts from their airing times.
-        runCatching { catalog.refreshAll(ids.distinct()) }.onFailure { if (it is CancellationException) throw it }
+        attempt { catalog.refreshAll(ids.distinct()) }
         val listed = libraryDao.observeAll().first().mapNotNull { row -> row.anime?.let { row.entry.toModel() to it.toModel() } }
         // "Remind me" shows outside the library (or in a list without alerts) count as in one that has them.
         val remindStatus = s.alerts.statuses.firstOrNull() ?: ListStatus.CURRENT
@@ -80,12 +80,9 @@ class ReleaseRepository @Inject constructor(
                 plan.streamChecks.map { check ->
                     async {
                         permits.withPermit {
-                            val found = try {
+                            val found = attempt {
                                 withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                null
-                            }
+                            }.getOrNull()
                             found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
                                 ?.let { ReleaseAlert.Streamable(check.anime, check.episode, it) }
                         }

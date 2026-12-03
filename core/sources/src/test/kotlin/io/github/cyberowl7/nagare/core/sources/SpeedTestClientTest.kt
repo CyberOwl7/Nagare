@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.sources
 
 import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.net.HttpException
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer

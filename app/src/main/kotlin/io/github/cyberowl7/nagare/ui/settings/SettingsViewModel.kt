@@ -20,10 +20,10 @@ import android.net.Uri
 import io.github.cyberowl7.nagare.BuildConfig
 import io.github.cyberowl7.nagare.core.data.backup.BackupException
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
-import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import coil3.SingletonImageLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -163,11 +163,9 @@ class SettingsViewModel @Inject constructor(
         if (_backupBusy.value) return@launch
         _backupBusy.value = true
         try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            _messages.value = (e as? BackupException)?.message ?: "Backup failed: ${e.message ?: e.javaClass.simpleName}"
+            attempt { block() }.onFailure { e ->
+                _messages.value = (e as? BackupException)?.message ?: "Backup failed: ${e.message ?: e.javaClass.simpleName}"
+            }
         } finally {
             _backupBusy.value = false
             _canUndoRestore.value = backups.canUndo()
@@ -210,14 +208,11 @@ class AddonsViewModel @Inject constructor(
         if (url.isBlank()) return
         local.value = local.value.copy(adding = true, error = null)
         viewModelScope.launch {
-            local.value = try {
+            local.value = attempt {
                 repo.add(url)
                 onDone()
                 local.value.copy(adding = false)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                local.value.copy(adding = false, error = e.message ?: "Couldn't add this addon")
-            }
+            }.getOrElse { local.value.copy(adding = false, error = it.message ?: "Couldn't add this addon") }
         }
     }
 
