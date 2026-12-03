@@ -8,7 +8,7 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 case "$(uname -s)" in
   Linux) OS=linux ;;
   Darwin) OS=mac ;;
-  *) die "Unsupported OS for this script; on Windows run scripts\setup-sdk.cmd" ;;
+  *) die "Unsupported OS for this script; on Windows double-click scripts\Build Nagare.cmd (it sets up the SDK)" ;;
 esac
 
 if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then

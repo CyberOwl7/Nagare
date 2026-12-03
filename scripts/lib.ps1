@@ -1,6 +1,6 @@
 # Shared helpers for the Windows scripts. Dot-sourced, not run.
-# Start the scripts by double-clicking the .cmd files next to them ("Build Nagare (debug).cmd" etc.); those run them
-# with Windows PowerShell and bypass the execution policy for that run only. Works with PowerShell 7 too.
+# Start the scripts by double-clicking the four .cmd files next to them ("Build Nagare.cmd" etc.); those run them
+# with Windows PowerShell 5.1 and bypass the execution policy for that run only. Works with PowerShell 7 too.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # Windows PowerShell's progress bar makes Invoke-WebRequest very slow
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
@@ -36,6 +36,17 @@ function Test-Native {
     $ErrorActionPreference = 'Continue'
     & $exe @rest *> $null
     return $LASTEXITCODE -eq 0
+}
+
+# Runs another script of this folder in a separate PowerShell, so its failure (Die exits) comes back here; its exit
+# code goes to $ChildExit. Called as a statement, not captured, so its output and questions reach the console. The
+# child inherits this run's settings (JAVA_HOME, the NAGARE_* key variables) and doesn't pull from GitHub again.
+function Invoke-Child([string]$file, [string[]]$fileArgs = @()) {
+    $env:NAGARE_PULLED = '1'
+    $ErrorActionPreference = 'Continue'
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $file) @fileArgs
+    $script:ChildExit = $LASTEXITCODE
+    Remove-Item Env:NAGARE_PULLED -ErrorAction SilentlyContinue
 }
 
 function Read-Secret([string]$prompt) {
@@ -302,9 +313,8 @@ function Copy-ToDist([string]$variant) {
     $id = Get-ChildItem -Recurse "app\build\generated\source\buildConfig\$variant" -Filter BuildConfig.java -ErrorAction SilentlyContinue |
         Select-String -Pattern 'BUILD_ID = "([^"]*)"' | Select-Object -First 1 | ForEach-Object { $_.Matches[0].Groups[1].Value }
     if (-not $id) { $id = 'unknown' }
-    Write-Host "`nNagare $version (build $id)"
-    Write-Host "APKs in $Root\dist:"
-    Get-ChildItem "dist\nagare-$version-*-$variant.apk" | ForEach-Object { Write-Host "  $($_.Name)" }
+    Write-Host "`nNagare $version (build $id), $variant APK:"
+    Get-ChildItem "dist\nagare-$version-*-$variant.apk" | ForEach-Object { Write-Host "  $($_.FullName)" -ForegroundColor Green }
 }
 
 # --- Release key -----------------------------------------------------------------------------------------------
@@ -314,14 +324,15 @@ $DefaultKeystore = Join-Path $KeyDir 'nagare-release.jks'
 $PasswordFile = Join-Path $KeyDir 'nagare-release.password.txt'  # outside the repository; never committed
 
 # Finds the release key and its passwords, checks that they open it, and passes them to Gradle through the
-# NAGARE_* environment variables of this run. The key defaults to %USERPROFILE%\.android\nagare-release.jks (made by
-# "Make new release key.cmd"); the NAGARE_KEYSTORE, NAGARE_KEYSTORE_PASSWORD, NAGARE_KEY_ALIAS and NAGARE_KEY_PASSWORD
-# environment variables override it. The password file holds the store password on line 1 and, only if it differs,
-# the key password on line 2.
+# NAGARE_* environment variables of this run. The key defaults to %USERPROFILE%\.android\nagare-release.jks; without
+# it, New-ReleaseKey offers to create one. The NAGARE_KEYSTORE, NAGARE_KEYSTORE_PASSWORD, NAGARE_KEY_ALIAS and
+# NAGARE_KEY_PASSWORD environment variables override it. The password file holds the store password on line 1 and,
+# only if it differs, the key password on line 2.
 function Resolve-ReleaseSigning {
     $jks = if ($env:NAGARE_KEYSTORE) { $env:NAGARE_KEYSTORE } else { $DefaultKeystore }
     if (-not (Test-Path $jks)) {
-        Die "Release key not found at $jks. Double-click 'Make new release key.cmd' once to create it (or copy your existing .jks there), then run this again."
+        if ($env:NAGARE_KEYSTORE -or -not (Test-Interactive)) { Die "Release key not found at $jks." }
+        New-ReleaseKey
     }
     $jks = (Resolve-Path $jks).Path
     $alias = if ($env:NAGARE_KEY_ALIAS) { $env:NAGARE_KEY_ALIAS } else { 'nagare' }
@@ -383,6 +394,67 @@ function Resolve-ReleaseSigning {
     $env:NAGARE_KEYSTORE_PASSWORD = $password
     $env:NAGARE_KEY_ALIAS = $alias
     $env:NAGARE_KEY_PASSWORD = $keyPassword
+}
+
+# Creates the release key at $DefaultKeystore with a random password saved next to it, after a warning and only when
+# the user agrees. Never replaces an existing key: a phone only accepts updates signed with the key it has.
+function New-ReleaseKey {
+    if (Test-Path $DefaultKeystore) { Die "A release key already exists at $DefaultKeystore; it is never replaced." }
+    Note "No release key found at $DefaultKeystore."
+    Write-Host 'Release builds must be signed with the same key every time: phones only install an update signed with'
+    Write-Host 'the key of the version they have. If you have the key somewhere (a backup, another PC), answer N and copy'
+    Write-Host "nagare-release.jks and nagare-release.password.txt into $KeyDir instead."
+    $answer = Read-Host 'Create a NEW release key now? (y/N)'
+    if ($answer -notmatch '^[yY]') { Die "No release key. Copy yours to $DefaultKeystore, or run this again and answer y to create one." }
+    New-Item -ItemType Directory -Force $KeyDir | Out-Null
+    # Random password of letters and digits, so it is safe in every shell and in GitHub secrets.
+    $chars = [char[]]((48..57) + (65..90) + (97..122))
+    $bytes = New-Object byte[] 24
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $password = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
+    $keytool = Get-JdkTool keytool
+    $ErrorActionPreference = 'Continue'  # keytool writes progress and warnings to stderr
+    $out = & $keytool -genkeypair -v -keystore $DefaultKeystore -alias nagare -keyalg RSA -keysize 4096 -validity 10000 `
+        -storetype PKCS12 -storepass $password -keypass $password -dname 'CN=Nagare' 2>&1 | Out-String
+    $gen = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($gen -ne 0 -or -not (Test-Path $DefaultKeystore)) { Write-Host $out; Die 'keytool could not create the key (see above).' }
+    if (-not (Test-Native $keytool -list -keystore $DefaultKeystore -storepass $password -alias nagare)) {
+        Die "The new key doesn't open with its own password; something is wrong with keytool. Delete $DefaultKeystore and run this again."
+    }
+    Set-Content -Path $PasswordFile -Value $password -NoNewline
+    Write-Host "`nNew release key created: $DefaultKeystore" -ForegroundColor Green
+    Write-Host "Its password is in $PasswordFile."
+    Note 'BACK UP BOTH FILES NOW (cloud drive + USB stick). If the key is lost, installed apps can never be updated.'
+    Write-Host 'Releases built by GitHub Actions (scripts/release.sh without --local) need it as repository secrets too:'
+    Write-Host '  NAGARE_KEYSTORE_BASE64 = the .jks as base64 (PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes("<the .jks>")))'
+    Write-Host '  NAGARE_KEYSTORE_PASSWORD and NAGARE_KEY_PASSWORD = the password file''s text; NAGARE_KEY_ALIAS = nagare'
+}
+
+# --- GitHub CLI ------------------------------------------------------------------------------------------------
+
+# Makes sure the GitHub CLI (gh) is installed and logged in: offers to install it with winget and runs gh auth login.
+function Require-Gh {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue) -and (Test-Interactive) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+        $answer = Read-Host 'The GitHub CLI (gh) is needed to publish. Install it now with winget? (Y/n)'
+        if ($answer -notmatch '^[nN]') {
+            $ErrorActionPreference = 'Continue'
+            & winget install --id GitHub.cli -e --accept-package-agreements --accept-source-agreements
+            $ErrorActionPreference = 'Stop'
+            # winget updates the PATH of new windows only; add it to this one's.
+            $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+        }
+    }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Die "The GitHub CLI (gh) is needed to publish. Install it with 'winget install GitHub.cli', then run this again." }
+    if (-not (Test-Native gh auth status)) {
+        if (Test-Interactive) {
+            Note 'The GitHub CLI is not logged in to GitHub yet. Logging in now (Enter takes its suggested answers):'
+            $ErrorActionPreference = 'Continue'
+            & gh auth login
+            $ErrorActionPreference = 'Stop'
+        }
+        if (-not (Test-Native gh auth status)) { Die "The GitHub CLI isn't logged in. Run 'gh auth login', then run this again." }
+    }
 }
 
 # --- Phone -----------------------------------------------------------------------------------------------------

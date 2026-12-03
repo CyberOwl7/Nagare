@@ -1,6 +1,7 @@
 @echo off
 setlocal
-rem Double-click to build Nagare (release, signed with your release key) and install it on a phone connected over USB, or send it over Wi-Fi.
+rem Double-click to build Nagare: asks Release or Debug (Enter = Release), builds the APK into dist\, then installs it
+rem on a phone connected over USB or offers to send it over Wi-Fi. "Build Nagare.cmd debug" (or release) skips the question.
 cd /d "%~dp0.."
 rem Gets the latest commits from GitHub first, then runs this file again so its new version is used. All in one
 rem block: cmd reads a batch file as it goes, and the pull may change this file.
@@ -10,7 +11,7 @@ if not defined NAGARE_PULLED (
   call "%~f0" %*
   exit /b
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build-release.ps1" %*
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (echo. & echo Build failed, see the messages above.)
 echo.
