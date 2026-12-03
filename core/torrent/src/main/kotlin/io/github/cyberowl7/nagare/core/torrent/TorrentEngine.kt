@@ -167,18 +167,14 @@ class TorrentEngine(
     private val metadataWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val readers = ConcurrentHashMap<String, PieceReader>()
     private val removalWaiters = ConcurrentHashMap<String, RemovalWaiter>()
-    private val teardowns = ConcurrentHashMap<String, Teardown>()
-    private val preloads = ConcurrentHashMap<String, Preload>()
-    /** Torrents [download] is fetching whole. [open] claims one the user starts watching. */
-    private val downloads = ConcurrentHashMap<String, Download>()
-    /** Torrents [open] is opening right now; no preload may start on them (it would later remove the stream). */
-    private val opening = HashSet<String>()
-    /** Bumped whenever [opening] or [active] changes, so a [download] yields to a stream (and resumes) at once. */
-    private val streamChanges = MutableStateFlow(0L)
     /**
-     * Guards handing a preloaded torrent over to [open], so the preload never touches it afterwards, and the
-     * hand-offs between [opening], [active] and [teardowns], so [preload] never sees a torrent in none of them.
+     * Who has each torrent in the session: at most one [Owner] per torrent, so an owner that has been displaced
+     * (a preload or download that [open] took over, a teardown called off) knows it and leaves the torrent alone.
+     * Guarded by [claimLock]; changed only through [claim] and [release].
      */
+    private val owners = HashMap<String, Owner>()
+    /** Bumped on every change of [owners], so a [download] yields to a stream (and resumes) at once. */
+    private val streamChanges = MutableStateFlow(0L)
     private val claimLock = Any()
     private var settings = TorrentSettings()
     private var statsJob: Job? = null
@@ -186,8 +182,9 @@ class TorrentEngine(
     private val _stats = MutableStateFlow<StreamStats?>(null)
     val stats: StateFlow<StreamStats?> = _stats.asStateFlow()
 
-    @Volatile
-    private var active: TorrentStream? = null
+    /** The torrent streaming now, if any. */
+    private val active: TorrentStream?
+        get() = synchronized(claimLock) { owners.values.firstNotNullOfOrNull { (it as? Owner.Streaming)?.stream } }
 
     /** Rate limits (KiB/s) of the network in use, over [TorrentSettings]' own; null keeps the setting's. */
     @Volatile
@@ -427,21 +424,20 @@ class TorrentEngine(
         start()
         active?.let { close(it) }
         val hash = source.infoHash.lowercase()
-        // Keeps new preloads off this torrent until it's the active stream (see preload()).
-        synchronized(claimLock) { opening += hash; streamChanges.update { it + 1 } }
+        // Takes the torrent over from whoever has it: a preload or background download of it stops touching it,
+        // and no new one starts on it until the stream is gone.
+        val opening = Owner.Opening()
+        val displaced = claim(hash, opening)
         try {
             _stats.value = StreamStats(StreamStats.State.FETCHING_METADATA)
             // Reopening a torrent that was just closed (Retry, the next episode of a batch) takes over its handle, or
             // waits until libtorrent has finished removing it, so the two never share files mid-removal.
-            reclaimOrAwaitTeardown(hash)
+            if (displaced is Teardown) displaced.reclaimOrAwait()
             val dir = File(saveDir, hash).apply { mkdirs() }
             dir.setLastModified(System.currentTimeMillis())
 
             // A preloaded torrent is taken over as it is: metadata known, the first pieces maybe already on disk.
-            val preloaded = synchronized(claimLock) {
-                downloads.remove(hash)?.claimed = true // a background download of it: the stream takes it over
-                preloads.remove(hash)?.also { it.claimed = true }
-            }
+            val preloaded = displaced as? Preload
 
             val handle = existingHandle(hash) ?: try {
                 addTorrent(source, displayName, metadataTimeoutMs)
@@ -476,7 +472,7 @@ class TorrentEngine(
                 throw failOpen(e, "Torrent has no playable file")
             }
         } finally {
-            synchronized(claimLock) { opening -= hash; streamChanges.update { it + 1 } }
+            release(hash, opening)
         }
     }
 
@@ -553,7 +549,7 @@ class TorrentEngine(
                 "${System.currentTimeMillis() - openedAt} ms since asked"
         }
         val stream = TorrentStream(hash, file, url, reader, handle, alertKey, hold)
-        synchronized(claimLock) { active = stream; streamChanges.update { it + 1 } }
+        claim(hash, Owner.Streaming(stream))
         currentRate = 0
         startStats(stream, openedAt)
         return stream
@@ -738,20 +734,25 @@ class TorrentEngine(
     ): Boolean = withContext(Dispatchers.IO) {
         start()
         val hash = source.infoHash.lowercase()
-        val download = synchronized(claimLock) {
-            if (active?.infoHash == hash || hash in opening || downloads.containsKey(hash)) return@withContext false
-            // A preload of the same torrent: the download takes it over.
-            preloads.remove(hash)?.let { it.claimed = true; it.job?.cancel() }
-            Download().also { downloads[hash] = it }
+        val download = Download()
+        val displaced = synchronized(claimLock) {
+            when (owners[hash]) {
+                is Owner.Opening, is Owner.Streaming, is Download -> return@withContext false
+                else -> claim(hash, download) // a preload of it is taken over, a closed one called back
+            }
         }
         try {
-            reclaimOrAwaitTeardown(hash)
+            when (displaced) {
+                is Preload -> displaced.job?.cancel()
+                is Teardown -> displaced.reclaimOrAwait()
+                else -> {}
+            }
             val dir = File(saveDir, hash).apply { mkdirs() }
             val handle = existingHandle(hash) ?: addTorrent(source, displayName, metadataTimeoutMs)
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             synchronized(claimLock) {
-                if (download.claimed) return@withContext false
+                if (!owns(hash, download)) return@withContext false
                 handle.prioritizeFiles(onlyFile(info.files().numFiles(), file.index))
                 handle.prioritizePieces(wholeFile(info, file.index)) // a preload of this file wanted only its start
                 handle.setDownloadLimit(0) // a held-back preload's
@@ -760,7 +761,7 @@ class TorrentEngine(
                 handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
             }
             var paused: Boolean? = null
-            while (!download.claimed) {
+            while (owns(hash, download)) {
                 val seen = streamChanges.value
                 val yielding = yieldsToStream(hash)
                 if (yielding != paused) {
@@ -780,20 +781,17 @@ class TorrentEngine(
             false
         } finally {
             // Kept either way: an unfinished download resumes from its pieces next time.
-            val owned = synchronized(claimLock) { !download.claimed && downloads.remove(hash, download) }
-            if (owned) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true) }
+            if (release(hash, download)) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true) }
         }
     }
 
     /** True while a torrent other than [hash] is opening or streaming. */
     private fun yieldsToStream(hash: String): Boolean = synchronized(claimLock) {
-        active?.let { it.infoHash != hash } == true || opening.any { it != hash }
+        owners.any { (h, o) -> h != hash && (o is Owner.Opening || o is Owner.Streaming) }
     }
 
-    /** A torrent [download] is fetching; [open] claims it, under [claimLock]. */
-    private class Download {
-        @Volatile var claimed = false
-    }
+    /** A torrent [download] is fetching whole. [open] takes it over when the user starts watching it. */
+    private class Download : Owner
 
     /**
      * Fetches the start of an episode the user is likely to play next (the next episode on a show page, or near
@@ -804,17 +802,17 @@ class TorrentEngine(
     fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?) {
         if (!settings.preload) return
         val hash = source.infoHash.lowercase()
-        val preload = synchronized(claimLock) {
+        val preload = Preload()
+        synchronized(claimLock) {
             // The episode after the current one in the same batch: nothing to preload. Its file is skipped while another
             // file streams, so its pieces would go to the part file, which failed to move into the file when it was
             // played (see below). Opening it reuses the torrent, metadata and peers already there.
-            if (active?.infoHash == hash) return
-            // Being opened, preloading already, or leaving the session: a preload would fight over the torrent.
-            if (hash in opening || preloads.containsKey(hash) || teardowns.containsKey(hash)) return
-            Preload().also { preloads[hash] = it }
+            // Being opened, preloading or downloading already, or leaving the session: it would fight over the torrent.
+            if (owners.containsKey(hash)) return
+            claim(hash, preload)
         }
         // Make room: the oldest preload goes.
-        preloads.values.filter { it !== preload }.sortedBy { it.createdAt }.dropLast(MAX_PRELOADS - 1).forEach { it.job?.cancel() }
+        synchronized(claimLock) { owners.values.filterIsInstance<Preload>() }.filter { it !== preload }.sortedBy { it.createdAt }.dropLast(MAX_PRELOADS - 1).forEach { it.job?.cancel() }
         preload.job = scope.launch {
             try {
                 start()
@@ -828,12 +826,12 @@ class TorrentEngine(
                 // the file failed ("End of file"): the file stayed skipped and the stream read zeros (owner's log).
                 val files = onlyFile(storage.numFiles(), file.index)
                 synchronized(claimLock) {
-                    if (preload.claimed) return@launch
+                    if (!owns(hash, preload)) return@launch
                     handle.prioritizeFiles(files)
                 }
                 awaitFilePriorities(handle, files)
                 synchronized(claimLock) {
-                    if (preload.claimed) return@launch
+                    if (!owns(hash, preload)) return@launch
                     handle.prioritizePieces(Array(info.numPieces()) { if (it in pieces) Priority.DEFAULT else Priority.IGNORE })
                     handle.resume()
                 }
@@ -843,7 +841,7 @@ class TorrentEngine(
                 var holding: Boolean? = null
                 while (System.nanoTime() < until) {
                     synchronized(claimLock) {
-                        if (preload.claimed) return@launch
+                        if (!owns(hash, preload)) return@launch
                         val hold = preloadYields(hash)
                         if (hold != holding) {
                             handle.setDownloadLimit(if (hold) PRELOAD_HELD_BYTES_PER_SEC else 0)
@@ -856,23 +854,40 @@ class TorrentEngine(
             } catch (_: Exception) {
                 // A preload that fails (no peers, cancelled) just isn't there; open() starts from scratch.
             } finally {
-                val owned = synchronized(claimLock) { !preload.claimed && preloads.remove(hash, preload) }
-                if (owned) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles) }
+                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles) }
             }
         }
     }
 
     /** Whether a preload of [hash] should hold back: another torrent is opening, or playing and still downloading. */
     private fun preloadYields(hash: String): Boolean = synchronized(claimLock) {
-        opening.any { it != hash } || active?.let { it.infoHash != hash && !it.fileComplete } == true
+        owners.any { (h, o) -> h != hash && (o is Owner.Opening || o is Owner.Streaming && !o.stream.fileComplete) }
     }
 
-    /** A torrent added by [preload]. [open] claims it, under [claimLock]; after that the preload leaves it alone. */
-    private class Preload {
+    /** A torrent added by [preload]. Once [open] or [download] takes it over, the preload leaves it alone. */
+    private class Preload : Owner {
         val createdAt = System.nanoTime()
-        @Volatile var claimed = false
         @Volatile var job: Job? = null
     }
+
+    /** What has a torrent in the session; see [owners]. */
+    private sealed interface Owner {
+        /** [open] is opening it. */
+        class Opening : Owner
+        class Streaming(val stream: TorrentStream) : Owner
+    }
+
+    /** Makes [owner] the owner of [hash] and returns the one it displaced, which from now on leaves it alone. */
+    private fun claim(hash: String, owner: Owner): Owner? = synchronized(claimLock) {
+        owners.put(hash, owner).also { streamChanges.update { it + 1 } }
+    }
+
+    /** Gives up [hash] if [owner] still has it; false when another owner has taken it over. */
+    private fun release(hash: String, owner: Owner): Boolean = synchronized(claimLock) {
+        owners.remove(hash, owner).also { if (it) streamChanges.update { v -> v + 1 } }
+    }
+
+    private fun owns(hash: String, owner: Owner): Boolean = synchronized(claimLock) { owners[hash] === owner }
 
     /**
      * Stops streaming [stream]; deletes its data unless files are kept. The torrent leaves the session after a short
@@ -882,10 +897,14 @@ class TorrentEngine(
     fun close(stream: TorrentStream) {
         DebugLog.log("torrent") { "close ${stream.infoHash}" }
         val teardown = Teardown(stream.infoHash, settings.keepFiles)
-        // In one step, so a preload never finds the torrent neither streaming nor leaving, and takes it over.
-        val wasActive = synchronized(claimLock) {
-            teardowns.put(stream.infoHash, teardown)?.reclaim() // superseded; the new one removes the torrent
-            (active === stream).also { if (it) { active = null; streamChanges.update { v -> v + 1 } } }
+        // In one step, so a preload never finds the torrent neither streaming nor leaving, and takes it over. A
+        // stream closed again after its torrent was reopened (or taken over) leaves the torrent to its new owner.
+        val (owned, wasActive) = synchronized(claimLock) {
+            val owner = owners[stream.infoHash]
+            val streaming = owner is Owner.Streaming && owner.stream === stream
+            val owned = streaming || owner == null || owner is Teardown
+            if (owned) (claim(stream.infoHash, teardown) as? Teardown)?.reclaim() // superseded; the new one removes it
+            owned to streaming
         }
         if (wasActive) {
             statsJob?.cancel()
@@ -894,15 +913,16 @@ class TorrentEngine(
         server.unregister(stream.url)
         stream.reader.close()
         readers.remove(stream.alertKey, stream.reader)
-        teardown.start()
+        if (owned) teardown.start()
     }
 
     fun stop() {
         active?.let { close(it) }
-        preloads.values.toList().forEach { it.job?.cancel() }
-        runBlocking { preloads.values.toList().forEach { it.job?.join() } }
+        val preloads = synchronized(claimLock) { owners.values.filterIsInstance<Preload>() }
+        preloads.forEach { it.job?.cancel() }
+        runBlocking { preloads.forEach { it.job?.join() } }
         // Finish pending removals now, while the session can still carry them out.
-        val pending = teardowns.values.toList()
+        val pending = synchronized(claimLock) { owners.values.filterIsInstance<Teardown>() }
         pending.forEach { it.now.complete(Unit) }
         runBlocking { pending.forEach { it.job?.join() } }
         server.stop()
@@ -916,7 +936,7 @@ class TorrentEngine(
      * A closed torrent waiting to leave the session. [reclaim] and the removal race for [claimed]: whoever takes it
      * first wins, so a reopened torrent is either reused whole or fully removed first, never half of each.
      */
-    private inner class Teardown(val hash: String, val keepFiles: Boolean) {
+    private inner class Teardown(val hash: String, val keepFiles: Boolean) : Owner {
         private val claimed = AtomicBoolean(false)
         val now = CompletableDeferred<Unit>()
         var job: Job? = null
@@ -927,18 +947,18 @@ class TorrentEngine(
                 withTimeoutOrNull(REOPEN_GRACE_MS) { now.await() }
                 if (claimed.compareAndSet(false, true)) {
                     withContext(NonCancellable) { removeTorrent(hash, keepFiles) }
-                    teardowns.remove(hash, this@Teardown)
+                    release(hash, this@Teardown)
                 }
             }
         }
 
         /** Takes the torrent back before its removal starts. False when the removal already began. */
         fun reclaim(): Boolean = claimed.compareAndSet(false, true).also { if (it) job?.cancel() }
-    }
 
-    private suspend fun reclaimOrAwaitTeardown(hash: String) {
-        val teardown = teardowns.remove(hash) ?: return
-        if (!teardown.reclaim()) teardown.job?.join()
+        /** Takes the torrent back, or waits until its removal, already begun, is done. */
+        suspend fun reclaimOrAwait() {
+            if (!reclaim()) job?.join()
+        }
     }
 
     /** Removes [hash] from the session and waits until libtorrent is done with it (and its files, unless kept). */
@@ -979,14 +999,13 @@ class TorrentEngine(
         }
     }
 
-    /** Deletes everything except the active stream and torrents still leaving the session. */
+    /** Deletes everything except torrents in use: opening, streaming, preloading, downloading or leaving the session. */
     fun clearCache() {
         val inUse = inUseHashes()
         saveDir.listFiles()?.filter { it.name !in inUse }?.forEach { it.deleteRecursively() }
     }
 
-    /** The active torrent, preloaded ones and closed ones still waiting to leave the session. */
-    private fun inUseHashes(): Set<String> = teardowns.keys + preloads.keys + downloads.keys + setOfNotNull(active?.infoHash)
+    private fun inUseHashes(): Set<String> = synchronized(claimLock) { owners.keys.toSet() }
 
     fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
 
