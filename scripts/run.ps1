@@ -718,7 +718,7 @@ function Invoke-SendApk([string[]]$opts) {
 # If the push or the upload fails, run it again: it finds the unfinished release (its [local-build] tag at HEAD, not
 # pushed, or pushed without a complete GitHub Release) and finishes that one (gh release upload --clobber into an
 # existing release) instead of making a new tag.
-# With -Ci: bumps, commits, tags and pushes; GitHub Actions then builds and publishes the APKs.
+# With -Ci: the same checks of main, then bumps, commits, tags and pushes; GitHub Actions builds and publishes the APKs.
 function Invoke-Publish([string[]]$opts) {
     $Version = ''; $Local = $true
     foreach ($w in $opts) {
@@ -733,10 +733,9 @@ function Invoke-Publish([string[]]$opts) {
     $branch = "$(Invoke-Native git rev-parse --abbrev-ref HEAD)".Trim()
     if ($branch -ne 'main') { Die "Releases are made from main (this is $branch). Switch with 'git checkout main', then run this again." }
     if (Invoke-Native git status --porcelain) { Die 'There are uncommitted changes. Commit or stash them first, then run this again.' }
-    if ($Local) {
-        Update-FromGitHub (@('publish') + @(if ($fromArgument) { $Version }))
-        Invoke-Native git fetch -q origin main
-    }
+    Update-FromGitHub (@('publish') + @(if ($fromArgument) { $Version }) + @(if (-not $Local) { '-Ci' }))
+    Invoke-Native git fetch -q origin main
+    $originMain = "$(Invoke-Native git rev-parse origin/main)".Trim()
     $remoteTags = @(Invoke-Native git ls-remote --tags --refs origin | ForEach-Object { "$_" -replace '^.*refs/tags/', '' })
     $taken = @(@(Invoke-Native git tag -l 'v*') + $remoteTags | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
     $current = Get-Version
@@ -815,7 +814,6 @@ function Invoke-Publish([string[]]$opts) {
     # commit ahead of GitHub's main) or pushed without a complete GitHub Release.
     if ($Local) {
         $tag = "v$current"
-        $originMain = "$(Invoke-Native git rev-parse origin/main)".Trim()
         $resume = ''
         $tagMessage = @(Invoke-Native git tag -l '--format=%(contents)' $tag) -join ' '
         $marked = $tagMessage -match '\[local-build\]'
@@ -848,9 +846,9 @@ function Invoke-Publish([string[]]$opts) {
             Publish-GitHubRelease $tag $current $apks
             exit 0
         }
-        if ($head -ne $originMain) {
-            Die "main here differs from GitHub's main (commits that aren't on GitHub, or it couldn't be updated; see above). Push your commits or run 'git pull --ff-only', then run this again."
-        }
+    }
+    if ($head -ne $originMain) {
+        Die "main here differs from GitHub's main (commits that aren't on GitHub, or it couldn't be updated; see above). Push your commits or run 'git pull --ff-only', then run this again."
     }
 
     # The version: a patch bump of the newest known one, or what was typed or passed. Existing tags are refused.
@@ -901,7 +899,8 @@ function Invoke-Publish([string[]]$opts) {
     Invoke-Native git commit -m "Release $Version"
     if (-not $Local) {
         Invoke-Native git tag -a $tag -m "Nagare $Version"
-        Invoke-Native git push origin main $tag
+        # Atomic: the tag (which starts the release workflow) is only pushed together with main.
+        Invoke-Native git push --atomic origin main $tag
         Write-Host "Tagged $tag; the release workflow builds and publishes the APKs."
         exit 0
     }
@@ -940,7 +939,7 @@ switch ($command) {
     'new-key' { Require-Java; New-ReleaseKey }
     'pull' { Update-FromGitHub }  # for the .cmd launchers, which re-run themselves afterwards
     default {
-        Get-Content $PSCommandPath | Select-Object -Skip 2 | Where-Object { $_ -match '^#' } | Select-Object -First 22 | ForEach-Object { $_ -replace '^# ?', '' }
+        Get-Content $PSCommandPath | Select-Object -Skip 2 | Where-Object { $_ -match '^#' } | Select-Object -First 23 | ForEach-Object { $_ -replace '^# ?', '' }
         if ($command -and $command -notin 'help', '-h', '--help', '/?') { Die "Unknown command '$command'." }
     }
 }

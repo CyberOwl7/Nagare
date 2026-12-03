@@ -24,7 +24,7 @@ OPENSSL_OPTS="no-deprecated no-shared no-makedepend no-static-engine no-stdio no
   no-zlib-dynamic -fno-strict-aliasing -fvisibility=hidden -O3"
 
 [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || die "Builds on Linux x86_64 only (the NDK's host tools)."
-for tool in git curl unzip tar make perl c++ cmake; do command -v "$tool" >/dev/null 2>&1 || die "$tool is required."; done
+for tool in git curl unzip tar make perl c++ cmake strings; do command -v "$tool" >/dev/null 2>&1 || die "$tool is required."; done
 
 WORK="${NAGARE_LT4J_WORK:-$HOME/.cache/nagare-lt4j}"
 JOBS="$(nproc)"
