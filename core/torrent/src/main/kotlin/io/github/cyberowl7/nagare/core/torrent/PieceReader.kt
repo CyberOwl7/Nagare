@@ -122,15 +122,24 @@ class PieceReader(
         lock.withLock { pieceArrived.signalAll() }
     }
 
-    override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
+    override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int =
+        readAt(position, buffer, offset, length, cancelled, passive = false)
+
+    /** A side reader's read (chapters): it waits for its piece but leaves the player's position and priorities alone. */
+    override fun peek(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int =
+        readAt(position, buffer, offset, length, cancelled, passive = true)
+
+    private fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean, passive: Boolean): Int {
         if (closed) throw IOException("Stream closed")
         if (position >= this.length) return -1
         val piece = pieceAt(position)
-        if (DebugLog.enabled && position != lastReadEnd) DebugLog.log("reader") { "$fileName: read jumps to $position (piece $piece)" }
-        requestAround(piece)
+        if (!passive) {
+            if (DebugLog.enabled && position != lastReadEnd) DebugLog.log("reader") { "$fileName: read jumps to $position (piece $piece)" }
+            requestAround(piece)
+        }
         val waitStart = System.nanoTime()
         try {
-            awaitPiece(piece, cancelled)
+            awaitPiece(piece, cancelled, passive)
         } catch (e: IOException) {
             DebugLog.log("reader") { "$fileName: no piece $piece after ${(System.nanoTime() - waitStart) / 1_000_000} ms: ${e.message}" }
             throw e
@@ -146,7 +155,7 @@ class PieceReader(
         val f = openFile()
         synchronized(f) {
             f.seek(position)
-            return f.read(buffer, offset, n).also { if (it > 0) lastReadEnd = position + it }
+            return f.read(buffer, offset, n).also { if (it > 0 && !passive) lastReadEnd = position + it }
         }
     }
 
@@ -240,7 +249,7 @@ class PieceReader(
         return p
     }
 
-    private fun awaitPiece(piece: Int, cancelled: () -> Boolean) {
+    private fun awaitPiece(piece: Int, cancelled: () -> Boolean, passive: Boolean = false) {
         val start = System.nanoTime()
         val deadline = start + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
         var checkedAt = start - CANCEL_CHECK_NS
@@ -255,7 +264,7 @@ class PieceReader(
             // overflowed, say).
             if (access.recheckPiece(piece)) return access.settle()
             // Stuck, typically on a few last blocks asked of slow peers: every peer is put on it.
-            if (!focused && System.nanoTime() - start >= FOCUS_AFTER_NS) {
+            if (!passive && !focused && System.nanoTime() - start >= FOCUS_AFTER_NS) {
                 focused = true
                 access.focus(missing(piece..urgentEnd(piece)), "waited ${(System.nanoTime() - start) / 1_000_000} ms for piece $piece")
             }
@@ -295,15 +304,17 @@ class PieceReader(
         return RandomAccessFile(file, "r").also { raf = it }
     }
 
-    /** Bytes available contiguously from the current read position (how much is buffered ahead). */
+    /** Bytes available contiguously from where the player's last read ended (how much is buffered ahead). */
     fun bufferedAheadBytes(): Long {
-        val start = lastPiece.takeIf { it >= 0 } ?: firstPiece
+        val from = lastReadEnd.coerceIn(0, length)
+        val start = pieceAt(from)
         // Capped at the largest read-ahead: once the file is complete, the scan (run every second) would otherwise
         // walk every piece of it.
         val limit = minOf(lastPieceOfFile.toLong(), start + Swarm.MAX_READ_AHEAD_BYTES / pieceLength).toInt()
         var p = start
         while (p <= limit && access.havePiece(p)) p++
-        return ((p - start).toLong() * pieceLength).coerceAtMost(length)
+        val end = minOf(length, p.toLong() * pieceLength - fileOffset)
+        return (end - from).coerceAtLeast(0)
     }
 
     private companion object {

@@ -105,6 +105,9 @@ class SyncRepository @Inject constructor(
      */
     suspend fun downloadFromAniList(mode: ListImport.Mode): ImportResult {
         if (mode == ListImport.Mode.MERGE) {
+            // Checked first: logged out, sync() would import a followed public list instead.
+            val account = accounts.account.first()
+            if (account == null || account.needsReauth) throw AniListAuthException("Log in to AniList first")
             val before = libraryDao.getAll().associate { it.anilistId to it.toModel() }
             if (sync() !is SyncOutcome.Done) throw AniListAuthException("Log in to AniList first")
             val after = libraryDao.getAll().associate { it.anilistId to it.toModel() }
@@ -192,7 +195,8 @@ class SyncRepository @Inject constructor(
     private suspend fun push(rejected: MutableSet<Int>, holdNeverSynced: Boolean): Int {
         var count = 0
         for (op in syncDao.pending()) {
-            if (op.anilistId in rejected) continue
+            // Given up on: kept as a tombstone, so the pull doesn't queue the same refused save again.
+            if (op.anilistId in rejected || op.operation == PendingSyncEntity.REJECTED) continue
             try {
                 when (op.operation) {
                     PendingSyncEntity.SAVE -> {
@@ -226,8 +230,11 @@ class SyncRepository @Inject constructor(
                 // AniList refused this one change, and would every time: it mustn't hold up the rest of the outbox.
                 rejected += op.anilistId
                 val alreadyGone = op.operation == PendingSyncEntity.DELETE && status == 404
-                if (alreadyGone || op.attempts + 1 >= MAX_ATTEMPTS) {
+                if (alreadyGone || op.operation == PendingSyncEntity.DELETE && op.attempts + 1 >= MAX_ATTEMPTS) {
                     syncDao.complete(op.anilistId, op.createdAt)
+                } else if (op.attempts + 1 >= MAX_ATTEMPTS) {
+                    // Retried only once the entry is edited again (the edit replaces this row).
+                    syncDao.upsert(op.copy(operation = PendingSyncEntity.REJECTED, attempts = op.attempts + 1, lastError = e.message))
                 } else {
                     syncDao.markFailed(op.anilistId, e.message)
                 }

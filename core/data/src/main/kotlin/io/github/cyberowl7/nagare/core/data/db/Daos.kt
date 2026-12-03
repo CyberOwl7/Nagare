@@ -128,7 +128,7 @@ interface SyncDao {
     @Query("SELECT * FROM pending_sync ORDER BY createdAt")
     suspend fun pending(): List<PendingSyncEntity>
 
-    @Query("SELECT COUNT(*) FROM pending_sync")
+    @Query("SELECT COUNT(*) FROM pending_sync WHERE operation != '${PendingSyncEntity.REJECTED}'")
     fun observeCount(): Flow<Int>
 
     @Query("SELECT anilistId FROM pending_sync")

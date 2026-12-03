@@ -17,6 +17,14 @@ interface RangeSource : Closeable {
     @Throws(IOException::class)
     fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean = { false }): Int
 
+    /**
+     * Like [read], for a side reader (chapters, say) reading the same file as the player: it mustn't move the read
+     * position the source fetches around.
+     */
+    @Throws(IOException::class)
+    fun peek(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean = { false }): Int =
+        read(position, buffer, offset, length, cancelled)
+
     companion object {
         fun mimeTypeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
             "mkv" -> "video/x-matroska"

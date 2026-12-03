@@ -903,7 +903,13 @@ function Invoke-Publish([string[]]$opts) {
     if (-not $Local) {
         Invoke-Native git tag -a $tag -m "Nagare $Version"
         # Atomic: the tag (which starts the release workflow) is only pushed together with main.
-        Invoke-Native git push --atomic origin main $tag
+        $ErrorActionPreference = 'Continue'
+        & git push --atomic origin main $tag
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) {
+            Die "Pushing failed (see above). The release commit and tag $tag are only on this computer. Drop them with: git tag -d $tag  then: git reset --keep HEAD~1  and run this again."
+        }
         Write-Host "Tagged $tag; the release workflow builds and publishes the APKs."
         exit 0
     }

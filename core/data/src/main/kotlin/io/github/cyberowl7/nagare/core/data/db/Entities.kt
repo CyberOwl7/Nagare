@@ -169,6 +169,8 @@ data class PendingSyncEntity(
     companion object {
         const val SAVE = "SAVE"
         const val DELETE = "DELETE"
+        /** A save the tracker refused too often: not pushed or counted as pending, but keeps the pull from queueing it again. */
+        const val REJECTED = "REJECTED"
     }
 }
 

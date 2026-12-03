@@ -286,9 +286,28 @@ class SyncRepositoryTest {
         val left = db.syncDao().pending().single()
         assertThat(left.anilistId).isEqualTo(1)
         assertThat(left.attempts).isEqualTo(1)
-        // Refused every time: dropped after a few syncs, not retried forever.
+        // Refused every time: given up on after a few syncs, not retried forever, also by later pulls.
         repeat(4) { sync.sync() }
-        assertThat(db.syncDao().pending()).isEmpty()
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+        val requests = server.requestCount
+        repeat(2) { sync.sync() }
+        assertThat(server.requestCount - requests).isEqualTo(2) // only the pulls; the refused save isn't sent again
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+        // Edited again: the new change is pushed.
+        refuse = null
+        library.setProgress(show, 3)
+        sync.sync()
+        assertThat(remote[1]!!.third).isEqualTo(3)
+    }
+
+    @Test
+    fun `downloading needs a login and leaves the library alone without one`() = runBlocking {
+        login()
+        accounts.markNeedsReauth()
+        accounts.setFollowedUser("someone")
+        remote[2] = Triple(101, "CURRENT", 4)
+        assertThrows(AniListAuthException::class.java) { runBlocking { sync.downloadFromAniList(ListImport.Mode.MERGE) } }
+        assertThat(db.libraryDao().get(2)).isNull() // the followed list wasn't imported
     }
 
     @Test
