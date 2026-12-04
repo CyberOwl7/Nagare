@@ -42,13 +42,14 @@ check(nativeTag == libs.versions.libtorrent4j.get()) {
 }
 
 // libtorrent's desktop native library for the build machine's OS, so unit tests can run the engine against a real
-// local seeder. On other platforms there is none and that test is skipped.
+// local seeder. On other platforms there is none and that test is skipped. Not on Windows: Nagare runs only on
+// Android, and upstream's Windows build behaves differently there (a v1 seeder unreachable, the threaded disk engine
+// reporting pieces as in the file before they are), which blocked releases built on Windows.
 data class DesktopNative(val jar: Provider<MinimalExternalModuleDependency>, val entry: String)
 
 val hostOs: String = System.getProperty("os.name").lowercase()
 val hostArch: String = System.getProperty("os.arch").lowercase()
 val desktopNativeLib: DesktopNative? = when {
-    "windows" in hostOs && hostArch in setOf("amd64", "x86_64") -> DesktopNative(libs.libtorrent4j.windows, "lib/x86_64/libtorrent4j.dll")
     "linux" in hostOs && hostArch in setOf("amd64", "x86_64") -> DesktopNative(libs.libtorrent4j.linux, "lib/x86_64/libtorrent4j.so")
     ("mac" in hostOs || "darwin" in hostOs) && hostArch == "aarch64" -> DesktopNative(libs.libtorrent4j.macos, "lib/arm64/libtorrent4j.dylib")
     else -> null
