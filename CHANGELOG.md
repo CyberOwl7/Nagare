@@ -3,6 +3,39 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.4 - 2026-12-04
+
+### Changed
+- Releases publish only the arm64-v8a APK (64-bit ARM phones); 32-bit, x86 and universal APKs are no longer built.
+- "Artwork downloads at once" applies at once, without restarting the app, and artwork already downloaded no longer waits behind new downloads.
+- Windows: the `scripts` folder has four double-click files: `Build Nagare.cmd` (asks Release or Debug, Enter = Release), `Rebuild Nagare (all).cmd`, `Send APK to phone.cmd` (offers to build an APK first if there is none) and `Publish release.cmd`, which now builds the release on this PC, suggests the next version, checks the GitHub CLI, `main` and the release key first, and finishes an unfinished release when run again. A missing release key is created by the release build after a warning. Removed: the separate debug/release build files, `Pick branch and build`, `Make new release key`, `Run tests`, `Run all checks (like CI)`, `Set up Android SDK` and the GitHub-builds-it `Publish release` (now `scripts/run.ps1 publish X.Y.Z -Ci`). The first double-click of an old build file after updating gets the new files and then closes; use the new ones. To undo, revert this branch's merge commit.
+- The ambient backdrop blurs frames off the main thread, so it no longer loads the UI thread during playback.
+- Settings search and a few library reads do less work.
+- Scripts: `run.ps1 publish` suggests gradle.properties' version as is when it is newer than every tag (PRs bump it ahead of a release), instead of skipping past it; otherwise a patch bump of the newest tag. CI parses `scripts/run.ps1` on ubuntu before anything else runs. (Revert: `git revert` the commit "Scripts: publish suggests the unreleased gradle.properties version"; `run.ps1`, `ci.yml` and README only.)
+- Scripts: one runner, `scripts/run.ps1` (`build`, `rebuild`, `test`, `publish`, `send-apk`, `setup-sdk`, `new-key`), works on Windows, Linux and macOS; `scripts/` has five entry points as `.cmd` (double-click) and `.sh`: `Build Nagare`, `Rebuild Nagare (all)` (now also runs the unit tests), `Test Nagare` (new), `Publish release` and `Send APK to phone` (now rebuilds an APK older than the latest changes). Linux/macOS need PowerShell 7 (`pwsh`). Removed: `build-debug.sh`, `build-release.sh`, `rebuild.sh`, `run.sh`, `install-release.sh`, `send-apk.sh`, `test.sh`, `check.sh`, `setup-sdk.sh`, `make-keystore.sh` (now `run.ps1 new-key`), `release.sh` (now `run.ps1 publish [X.Y.Z] [-Ci]`) and the separate `.ps1` files.
+
+### Fixed
+- The schedule no longer fetches past releases as soon as it opens, and no longer jumps away from the closest airing when they arrive.
+- Coming back to the schedule from a show keeps your place instead of jumping to the latest past release.
+- With many shows or a long "Past releases" window, the schedule now leaves out the oldest past releases instead of the most recent ones.
+- Searches typed over and artwork scrolled away no longer hold up the next requests, and cached responses are no longer slowed by request limits.
+- Artwork no longer fills the app's network cache, so other cached data is kept longer.
+- A background download whose torrent finds no peers now fails and retries later instead of looking cancelled.
+- A torrent error now stays on the player's overlay instead of vanishing after a second.
+- A finished download bigger than the cache limit is no longer deleted as soon as it completes.
+- Seeking in a torrent no longer stalls when the old connection reads on for a moment.
+- A torrent stream that fails while opening no longer leaves its reader and local URL behind.
+- Streaming: preloading the next episode of the batch that's playing no longer fetches it into libtorrent's part file, which could make that episode play zeros; opening it reuses the torrent instead.
+- Streaming: reading a torrent episode's chapters no longer makes every player read look like a seek (deadlines cleared, the player's window dropped), so playback doesn't stall while chapters load.
+- Streaming: the buffered-ahead figure counts from where playback is, not from the start of the current piece, so it no longer shows a full piece as buffered at its end.
+- AniList: "Download from AniList" (Merge) while logged out or needing a new login says so without first importing a followed public list.
+- AniList: a change AniList keeps refusing is given up on for good (until it's edited again), instead of being queued again by every later sync.
+- Scripts: `run.ps1 publish -Ci` says how to drop the local release commit and tag when the push fails, and `publish` puts gradle.properties, CHANGELOG.md and changelog.d back when rolling the changelog or the release commit fails.
+- Leaving a show page or the player no longer leaves some background lookups running.
+- Retrying a torrent episode could have its files removed by a late close of the previous attempt.
+- Clearing the cache while a torrent was opening could delete its files.
+- Scripts: `run.ps1 publish -Ci` now pulls and checks that main matches GitHub's before tagging, and pushes main and the tag atomically, so a rejected push of main can no longer start a release build of a tag that isn't on main. `run.ps1 help` shows its full usage again (the last line was cut off). `build-libtorrent4j.sh` checks for `strings` up front instead of failing after the build. (Revert: `git revert` this branch's commit; scripts and `release.yml` only.)
+
 ## 0.7.1 - 2026-12-01
 
 ## 0.7.0 - 2026-12-01
