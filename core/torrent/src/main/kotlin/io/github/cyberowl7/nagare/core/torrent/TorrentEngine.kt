@@ -138,6 +138,10 @@ class TorrentStream internal constructor(
     /** The whole file is downloaded, so it needs no more bandwidth (a preload may have it then). */
     @Volatile
     internal var fileComplete: Boolean = false
+
+    /** The torrent error libtorrent reported, if any; the stats keep showing it. */
+    @Volatile
+    internal var error: String? = null
 }
 
 /**
@@ -242,6 +246,7 @@ class TorrentEngine(
                     metadataWaiters.remove(hash)?.completeExceptionally(IOException(alert.message()))
                     val stream = active
                     if (stream != null && (stream.alertKey == hash || stream.infoHash == hash)) {
+                        stream.error = alert.message()
                         _stats.value = StreamStats(StreamStats.State.ERROR, error = alert.message())
                     }
                 }
@@ -530,18 +535,25 @@ class TorrentEngine(
         // pieces already on disk are read in, so that none finishing in between is missed.
         val alertKey = handle.infoHash().toHex()
         readers[alertKey] = reader
-        access.load()
-        // A preloaded episode already has them. A deadline also raises the piece to top priority.
-        val missingStartup = startup.filterNot(access::havePiece)
-        val hold = PieceHold(handle, reader.firstPiece..reader.lastPieceOfFile, access::havePiece)
-        hold.hold(missingStartup, "start-up")
-        access.hold = hold
-        // Deadlines (top priority) only on what the player reads first, the file's first piece and its end: the
-        // rest of the hold follows in file order. With all of them top priority, the first piece shared the swarm
-        // with a dozen others and took 5.6 s (owner's log).
-        val firstReads = setOf(reader.firstPiece, reader.lastPieceOfFile, reader.lastPieceOfFile - 1)
-        missingStartup.filter { it in firstReads }.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
-        val url = server.register(reader)
+        val (hold, url) = try {
+            access.load()
+            // A preloaded episode already has them. A deadline also raises the piece to top priority.
+            val missingStartup = startup.filterNot(access::havePiece)
+            val pieceHold = PieceHold(handle, reader.firstPiece..reader.lastPieceOfFile, access::havePiece)
+            pieceHold.hold(missingStartup, "start-up")
+            access.hold = pieceHold
+            // Deadlines (top priority) only on what the player reads first, the file's first piece and its end: the
+            // rest of the hold follows in file order. With all of them top priority, the first piece shared the swarm
+            // with a dozen others and took 5.6 s (owner's log).
+            val firstReads = setOf(reader.firstPiece, reader.lastPieceOfFile, reader.lastPieceOfFile - 1)
+            missingStartup.filter { it in firstReads }.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
+            pieceHold to server.register(reader)
+        } catch (e: Throwable) {
+            // The caller removes the torrent; nothing may keep serving or reporting pieces to this reader.
+            readers.remove(alertKey, reader)
+            reader.close()
+            throw e
+        }
         DebugLog.log("torrent") {
             "open $hash: file ${file.index} \"${file.name}\", ${file.size} bytes at offset ${storage.fileOffset(file.index)}; " +
                 "${info.numPieces()} pieces of ${info.pieceLength()} bytes, this file's ${reader.firstPiece}..${reader.lastPieceOfFile}, " +
@@ -748,7 +760,12 @@ class TorrentEngine(
                 else -> {}
             }
             val dir = File(saveDir, hash).apply { mkdirs() }
-            val handle = existingHandle(hash) ?: addTorrent(source, displayName, metadataTimeoutMs)
+            val handle = existingHandle(hash) ?: try {
+                addTorrent(source, displayName, metadataTimeoutMs)
+            } catch (e: TimeoutCancellationException) {
+                // A failure, not a cancellation: the caller retries later.
+                throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
+            }
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             synchronized(claimLock) {
@@ -781,7 +798,8 @@ class TorrentEngine(
             false
         } finally {
             // Kept either way: an unfinished download resumes from its pieces next time.
-            if (release(hash, download)) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true) }
+            // The cache trim spares it: a file bigger than the cache limit would otherwise go as soon as it's done.
+            if (release(hash, download)) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true, spare = true) }
         }
     }
 
@@ -962,7 +980,7 @@ class TorrentEngine(
     }
 
     /** Removes [hash] from the session and waits until libtorrent is done with it (and its files, unless kept). */
-    private suspend fun removeTorrent(hash: String, keepFiles: Boolean) {
+    private suspend fun removeTorrent(hash: String, keepFiles: Boolean, spare: Boolean = false) {
         val session = sessionOrNull?.takeIf { it.isRunning }
         val handle = session?.let { findHandle(hash) }
         if (session != null && handle != null) {
@@ -980,7 +998,7 @@ class TorrentEngine(
             withTimeoutOrNull(REMOVAL_TIMEOUT_MS) { waiter.done.await() }
             removalWaiters.remove(key, waiter)
         }
-        if (keepFiles) trimCache() else File(saveDir, hash).deleteRecursively()
+        if (keepFiles) trimCache(if (spare) setOf(hash) else emptySet()) else File(saveDir, hash).deleteRecursively()
     }
 
     private class RemovalWaiter(val deletingFiles: Boolean) {
@@ -988,8 +1006,8 @@ class TorrentEngine(
     }
 
     /** Deletes the oldest kept torrents until the cache fits [TorrentSettings.cacheLimitBytes]. */
-    fun trimCache() {
-        val inUse = inUseHashes()
+    fun trimCache(keep: Set<String> = emptySet()) {
+        val inUse = inUseHashes() + keep
         val dirs = saveDir.listFiles()?.filter { it.isDirectory && it.name !in inUse } ?: return
         val sizes = dirs.associateWith { dir -> dir.walkBottomUp().filter(File::isFile).sumOf(File::length) }
         var total = sizes.values.sum()
@@ -1051,6 +1069,8 @@ class TorrentEngine(
             var tick = 0
             while (isActive && active === stream) {
                 runCatching {
+                    // A reported error stays on screen instead of being replaced by the next tick's state.
+                    stream.error?.let { _stats.value = StreamStats(StreamStats.State.ERROR, error = it); return@runCatching }
                     val st = stream.handle.status()
                     // Whole verified pieces only: cheaper than byte-accurate progress, and all a player can read.
                     // Mostly skipped once the file is complete (the call covers every file in the torrent), but

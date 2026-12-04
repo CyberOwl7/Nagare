@@ -6,6 +6,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.BitSet
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -108,6 +110,14 @@ class PieceReader(
     @Volatile
     private var lastReadEnd = -1L
 
+    /**
+     * The connections that have read, by the [read] callers' `cancelled` callback ([LocalStreamServer] passes one per
+     * request), and the newest of them. After a seek the old connection may read on for a moment: only the newest
+     * moves the read position and the priorities, or its reads would look like a jump back.
+     */
+    private val connections: MutableSet<Any> = Collections.newSetFromMap(WeakHashMap())
+    private var newestConnection: Any? = null
+
     /** The piece most recently read; the engine reports buffer health ahead of it. */
     val currentPiece: Int get() = lastPiece
 
@@ -133,13 +143,14 @@ class PieceReader(
         if (closed) throw IOException("Stream closed")
         if (position >= this.length) return -1
         val piece = pieceAt(position)
-        if (!passive) {
+        val leads = !passive && isNewestConnection(cancelled)
+        if (leads) {
             if (DebugLog.enabled && position != lastReadEnd) DebugLog.log("reader") { "$fileName: read jumps to $position (piece $piece)" }
             requestAround(piece)
         }
         val waitStart = System.nanoTime()
         try {
-            awaitPiece(piece, cancelled, passive)
+            awaitPiece(piece, cancelled, passive = !leads)
         } catch (e: IOException) {
             DebugLog.log("reader") { "$fileName: no piece $piece after ${(System.nanoTime() - waitStart) / 1_000_000} ms: ${e.message}" }
             throw e
@@ -155,7 +166,7 @@ class PieceReader(
         val f = openFile()
         synchronized(f) {
             f.seek(position)
-            return f.read(buffer, offset, n).also { if (it > 0 && !passive) lastReadEnd = position + it }
+            return f.read(buffer, offset, n).also { if (it > 0 && leads) lastReadEnd = position + it }
         }
     }
 
@@ -235,6 +246,11 @@ class PieceReader(
         // not the whole window again (a 192 MB window is hundreds of pieces).
         access.prioritize(urgent, if (raise) missing(maxOf(urgentEnd, requestedUpTo) + 1..end) else emptyList(), jump = false)
         requestedUpTo = maxOf(end, requestedUpTo)
+    }
+
+    private fun isNewestConnection(connection: Any): Boolean = synchronized(connections) {
+        if (connections.add(connection)) newestConnection = connection
+        newestConnection === connection
     }
 
     private fun missing(pieces: Iterable<Int>): List<Int> = pieces.filterNot(access::havePiece)
