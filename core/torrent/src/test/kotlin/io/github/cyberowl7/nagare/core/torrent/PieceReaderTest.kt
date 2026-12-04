@@ -59,6 +59,21 @@ class PieceReaderTest {
     }
 
     @Test
+    fun `a read on a connection replaced by a newer one leaves the priorities alone`() {
+        val access = FakeAccess().apply { have += (2..12).toList() }
+        val (r, _) = reader(access)
+        val buf = ByteArray(10)
+        val old = { false }
+        val new = { false }
+        r.read(0, buf, 0, 10, old)
+        r.read(800, buf, 0, 10, new) // the player seeked: a new connection
+        val before = access.requests.size
+        r.read(10, buf, 0, 10, old) // the old connection reads on for a moment
+        assertThat(access.requests.size).isEqualTo(before)
+        assertThat(r.currentPiece).isEqualTo(r.pieceAt(800))
+    }
+
+    @Test
     fun `debug mode checks a served piece against its hash and logs one that doesn't match`() {
         val lines = CopyOnWriteArrayList<String>()
         DebugLog.sink = DebugLog.Sink { tag, message -> lines += "$tag: $message" }
