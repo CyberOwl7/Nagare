@@ -13,3 +13,10 @@
 - Continue watching and the show page's play button use the "Count as watched" threshold from Settings on a rewatch.
 - The notification's, headset's and picture-in-picture seek buttons follow a seek step changed during playback.
 - Restoring a damaged or oversized backup stops at 512 MB instead of filling the storage.
+- A background download that gives up just as an episode is opened no longer stops that episode's playback.
+- A torrent whose adding finished after Nagare gave up on it leaves the session instead of downloading on its own.
+- Automatic downloads wait as long as the torrent is busy instead of giving up after four tries, and no longer flash
+  a download notification each time they find it busy.
+- After the update, an episode's "ready to watch" notification still replaces its "is out" one from before.
+- Watches, cars and other media controllers show a changed seek step at once.
+- A backup is refused when making it if it would be too large to restore, not only when restoring it.

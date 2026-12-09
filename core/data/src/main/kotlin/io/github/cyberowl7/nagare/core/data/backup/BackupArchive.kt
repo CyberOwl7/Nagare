@@ -56,8 +56,12 @@ object BackupArchive {
     fun isValidName(name: String) = name != MANIFEST && NAME.matches(name)
 
     /** Writes [files] (name in the archive → file) to [out] after a manifest that lists them with their checksums. */
-    fun write(out: OutputStream, manifest: BackupManifest, files: Map<String, File>) {
+    fun write(out: OutputStream, manifest: BackupManifest, files: Map<String, File>, maxBytes: Long = MAX_UNPACKED_BYTES) {
         files.keys.forEach { require(isValidName(it)) { "Bad backup entry name: $it" } }
+        // A backup [read] would refuse is no backup: say so now, not when it's needed.
+        if (files.values.sumOf { it.length() } > maxBytes) {
+            throw BackupException("Your data is too large to back up (over ${maxBytes shr 20} MB)")
+        }
         val listed = manifest.copy(format = FORMAT, app = APP, files = files.mapValues { (_, f) -> sha256(f) })
         ZipOutputStream(BufferedOutputStream(out)).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST))

@@ -117,4 +117,15 @@ class ReleaseAlertsTest {
         assertThat(downloading.enabled).isTrue()
         assertThat(ReleaseAlerts.plan(shows, emptySet(), known, emptySet(), now, downloading).streamChecks.map { it.episode }).containsExactly(5)
     }
+
+    @Test
+    fun `with every list status unticked only reminded shows alert`() {
+        fun finale(id: Int) = Anime(id, AnimeTitle(romaji = "A$id"), status = AiringStatus.FINISHED, episodes = 12)
+        val shows = listOf(entry(1, 11) to finale(1), entry(2, 11) to finale(2))
+        val known = mapOf(1 to AiredSnapshot(11, 0), 2 to AiredSnapshot(11, 0))
+        val (s, quiet) = ReleaseAlerts.forReminders(settings.copy(statuses = emptySet()), listed = setOf(1, 2), reminded = setOf(1))
+        val plan = ReleaseAlerts.plan(shows, quiet, known, emptySet(), now, s)
+        assertThat(plan.alerts.map { it.key }).containsExactly("aired:1:12")
+        assertThat(ReleaseAlerts.forReminders(settings, setOf(1, 2), setOf(1))).isEqualTo(settings to emptySet<Int>())
+    }
 }

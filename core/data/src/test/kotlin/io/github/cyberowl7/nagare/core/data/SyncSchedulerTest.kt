@@ -53,5 +53,10 @@ class SyncSchedulerTest {
         assertThat(ActivityRepository.sameForFeed(start, listOf(a[0].copy(positionMs = 4_000)))).isFalse()
         val nearEnd = listOf(a[0].copy(positionMs = 1_150_000, durationMs = 1_380_000))
         assertThat(ActivityRepository.sameForFeed(nearEnd, listOf(nearEnd[0].copy(positionMs = 1_190_000)))).isFalse()
+        // By the user's threshold: 941 s and 959 s of 1000 s lie on either side of 95 %, not of 85 %.
+        val late = listOf(a[0].copy(positionMs = 941_000, durationMs = 1_000_000))
+        val later = listOf(late[0].copy(positionMs = 959_000))
+        assertThat(ActivityRepository.sameForFeed(late, later)).isTrue()
+        assertThat(ActivityRepository.sameForFeed(late, later, threshold = 0.95f)).isFalse()
     }
 }

@@ -625,6 +625,7 @@ class TorrentEngine(
         displayName: String?,
         waiter: CompletableDeferred<Unit>,
     ): TorrentHandle {
+        var addPending = false
         try {
             // Already in the session (its metadata may have arrived since the caller looked): don't add it twice.
             val present = findHandle(hash)
@@ -649,9 +650,11 @@ class TorrentEngine(
                 // Not DEFAULT_DONT_DOWNLOAD: a torrent that wants nothing counts as finished and drops its seeds.
                 // Files are prioritized right after metadata arrives instead.
                 session.swig().async_add_torrent(params.swig())
+                addPending = true
             }
             waiter.await()
         } catch (e: Exception) {
+            if (addPending && findHandle(hash) == null) dropLateAdd(hash)
             metadataWaiters.remove(hash, waiter)
             // Anyone who joined this add hears at once: they take the wait over, or fail with the same error.
             if (e is CancellationException) waiter.cancel(e) else waiter.completeExceptionally(e)
@@ -661,6 +664,23 @@ class TorrentEngine(
         val handle = findHandle(hash) ?: throw IOException("Torrent vanished from the session")
         saveMetadata(hash, handle)
         return handle
+    }
+
+    /**
+     * An add of [hash] given up on before libtorrent finished it: the owner's clean-up found nothing to remove. Once
+     * the torrent lands, it leaves the session like a closed one, unless someone owns it by then.
+     */
+    private fun dropLateAdd(hash: String) {
+        scope.launch {
+            withTimeoutOrNull(LATE_ADD_TIMEOUT_MS) { while (findHandle(hash) == null) delay(50) } ?: return@launch
+            val teardown = Teardown(hash, settings.keepFiles || haveFile(hash).isFile)
+            synchronized(claimLock) {
+                if (owners.containsKey(hash)) return@launch
+                claim(hash, teardown)
+            }
+            DebugLog.log("torrent") { "late add $hash leaves the session" }
+            teardown.start()
+        }
     }
 
     /** The metadata is known without waiting: release [waiter], and anyone who joined it. */
@@ -774,8 +794,9 @@ class TorrentEngine(
             val handle = existingHandle(hash) ?: try {
                 addTorrent(source, displayName, metadataTimeoutMs)
             } catch (e: Exception) {
-                // A preload's add that this joined goes too; nobody else may wait on it.
-                metadataWaiters.remove(hash)?.cancel()
+                // A preload's add that this joined goes too; nobody else may wait on it. Unless a stream took the
+                // torrent over meanwhile: the wait is its own then.
+                synchronized(claimLock) { if (owns(hash, download)) metadataWaiters.remove(hash) else null }?.cancel()
                 // A timeout is a failure, not a cancellation: the caller retries later.
                 if (e is TimeoutCancellationException) {
                     throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
@@ -818,6 +839,12 @@ class TorrentEngine(
             // The cache trim spares it: a file bigger than the cache limit would otherwise go as soon as it's done.
             if (release(hash, download)) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true, spare = true) }
         }
+    }
+
+    /** Whether [download] of [source] would return at once: the torrent is opening, streaming or downloading. */
+    fun downloadBusy(source: StreamSource.Torrent): Boolean {
+        val hash = source.validHash ?: return false
+        return synchronized(claimLock) { owners[hash].let { it is Owner.Opening || it is Owner.Streaming || it is Download } }
     }
 
     /** True while a torrent other than [hash] is opening or streaming. */
@@ -1139,6 +1166,8 @@ class TorrentEngine(
 
         /** How long a closed torrent stays in the session in case it's reopened at once. */
         const val REOPEN_GRACE_MS = 3_000L
+        /** How long an add given up on may take to land in the session before it's no longer watched for. */
+        const val LATE_ADD_TIMEOUT_MS = 10_000L
         const val REMOVAL_TIMEOUT_MS = 15_000L
         /** How long a preloaded torrent waits to be played before it leaves the session. */
         const val PRELOAD_TTL_MS = 10 * 60_000L

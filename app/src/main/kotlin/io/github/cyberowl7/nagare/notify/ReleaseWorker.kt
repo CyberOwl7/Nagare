@@ -137,6 +137,9 @@ object ReleaseNotifier {
         // tag and id together, so one show's never replaces another's (an id built from both overflowed).
         val tag = "release-${alert.anime.id}" + if (alert is ReleaseAlert.Reminder) "-reminder" else ""
         postNotification(context, tag, alert.episode, builder.build())
+        // Up to 0.7.5 the slot was an id with no tag: take that one down too, so "ready" still replaces an "out"
+        // posted before the update. Remove after the next release.
+        if (alert !is ReleaseAlert.Reminder) NotificationManagerCompat.from(context).cancel(alert.anime.id * 1000 + alert.episode % 1000)
     }
 
     /** Opens the show page of [animeId] and, given an [episode], plays it. */
