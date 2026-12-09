@@ -73,6 +73,8 @@ data class DetailsState(
     val autoPick: Boolean = true,
     /** Release notifications are off for this show. */
     val alertsMuted: Boolean = false,
+    /** How much of an episode counts as watched (Settings). */
+    val completionThreshold: Float = ProgressRules.DEFAULT_COMPLETION_THRESHOLD,
 ) {
     /** The episode the big play button starts. */
     val nextEpisode: Int?
@@ -80,7 +82,7 @@ data class DetailsState(
             val a = anime ?: return null
             // The same rule as Continue watching: an abandoned episode behind the list's progress isn't resumed.
             val watched = ProgressRules.watchedUpTo(entry, progress.values)
-            ProgressRules.inProgress(entry, progress.values, watched)?.let { return it.episode }
+            ProgressRules.inProgress(entry, progress.values, watched, completionThreshold)?.let { return it.episode }
             return ProgressRules.nextEpisode(watched, a.availableEpisodes) ?: if (watched > 0) 1 else null
         }
 
@@ -122,9 +124,12 @@ class DetailsViewModel @Inject constructor(
         catalog.observe(animeId),
         library.entry(animeId),
         library.episodeProgress(animeId),
-        combine(settings.settings, settings.mutedAlerts) { s, muted -> Triple(s.titleLanguage, s.autoPickStream, route.id in muted) },
-    ) { l, anime, entry, progress, (lang, autoPick, muted) ->
-        l.copy(anime = anime ?: l.anime, entry = entry, progress = progress, titleLanguage = lang, autoPick = autoPick, alertsMuted = muted)
+        combine(settings.settings, settings.mutedAlerts) { s, muted -> s to (route.id in muted) },
+    ) { l, anime, entry, progress, (s, muted) ->
+        l.copy(
+            anime = anime ?: l.anime, entry = entry, progress = progress, titleLanguage = s.titleLanguage,
+            autoPick = s.autoPickStream, alertsMuted = muted, completionThreshold = s.completionThreshold,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsState())
 
     init {

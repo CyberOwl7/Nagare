@@ -46,6 +46,7 @@ object ActivityBuilder {
      * @param library list entries with their anime (null when its details aren't cached yet)
      * @param history episode progress, any order (the recent part of the history is enough)
      * @param anime details for anime that appear only in [history]
+     * @param completionThreshold how much of an episode counts as watched (Settings)
      */
     fun build(
         library: List<Pair<LibraryEntry, Anime?>>,
@@ -54,6 +55,7 @@ object ActivityBuilder {
         nowMs: Long,
         zone: ZoneId,
         timelineDays: Int = 60,
+        completionThreshold: Float = ProgressRules.DEFAULT_COMPLETION_THRESHOLD,
     ): ActivityFeed {
         val entries = library.associate { it.first.anilistId to it.first }
         val animeById = anime + library.mapNotNull { (e, a) -> a?.let { e.anilistId to it } }
@@ -66,7 +68,7 @@ object ActivityBuilder {
             val entry = entries[id]
             val rows = historyById[id].orEmpty()
             val watched = ProgressRules.watchedUpTo(entry, rows)
-            val partial = ProgressRules.inProgress(entry, rows, watched)
+            val partial = ProgressRules.inProgress(entry, rows, watched, completionThreshold)
             val behind = ((show.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
             if (partial == null && behind == 0) return@mapNotNull null
             UnfinishedShow(

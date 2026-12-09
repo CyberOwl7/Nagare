@@ -100,8 +100,12 @@ object StreamParser {
         return trailingGroupRegex.find(base)?.groupValues?.get(1)
     }
 
+    /** A comma with one or two digits after it ends the number: a decimal comma ("1,45 GB"), not a thousands one. */
+    private val decimalComma = Regex("""[\d.]*,\d{1,2}""")
+
     fun parseSize(number: String, unit: String): Long? {
-        val value = number.replace(",", "").toDoubleOrNull() ?: return null
+        val plain = if (decimalComma.matches(number)) number.replace(".", "").replace(',', '.') else number.replace(",", "")
+        val value = plain.toDoubleOrNull() ?: return null
         val multiplier = when (unit.uppercase().replace("I", "")) {
             "KB" -> 1L shl 10
             "MB" -> 1L shl 20

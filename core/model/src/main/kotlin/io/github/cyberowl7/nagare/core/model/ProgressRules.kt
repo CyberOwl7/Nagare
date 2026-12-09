@@ -60,17 +60,19 @@ object ProgressRules {
 
     /**
      * The episode past [watchedUpTo] that was stopped partway, most recent first; null when there's none. On a
-     * rewatch, an episode is partway when its position says so (rows from the first time sit at their end).
+     * rewatch, an episode is partway when its position says so (rows from the first time sit at their end), by the
+     * user's completion [threshold].
      */
     fun inProgress(
         entry: LibraryEntry?,
         history: Collection<EpisodeProgress>,
         watchedUpTo: Int = watchedUpTo(entry, history),
+        threshold: Float = DEFAULT_COMPLETION_THRESHOLD,
     ): EpisodeProgress? {
         val repeating = entry?.status == ListStatus.REPEATING
         return history.filter { row ->
             row.positionMs > 0 && row.episode > watchedUpTo &&
-                if (repeating) !isFinished(row.positionMs, row.durationMs) else !row.watched
+                if (repeating) !isFinished(row.positionMs, row.durationMs, threshold) else !row.watched
         }.maxByOrNull { it.updatedAt }
     }
 

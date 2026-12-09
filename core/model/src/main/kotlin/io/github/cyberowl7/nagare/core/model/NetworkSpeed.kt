@@ -184,8 +184,8 @@ object NetworkSpeeds {
         val limit = downloadLimitKiBps?.takeIf { it > 0 }?.let { it * 1024L }
         val expected = listOfNotNull(swarm, line, limit).minOrNull()
             ?: return StreamOutlook(StreamOutlook.Verdict.UNKNOWN, null, needed)
-        if (swarm == null && limit == null) {
-            // Only the line is known: it can rule a stream out, not in.
+        if (swarm == null) {
+            // Only the line or the limit is known: they can rule a stream out, not in.
             val verdict = if (expected < needed * 0.9) StreamOutlook.Verdict.TOO_SLOW else StreamOutlook.Verdict.UNKNOWN
             return StreamOutlook(verdict, null, needed)
         }

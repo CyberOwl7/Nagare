@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.anilist.AiredEpisode
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import java.time.ZoneId
 import javax.inject.Inject
@@ -28,16 +31,23 @@ class ActivityRepository @Inject constructor(
     private val animeDao: AnimeDao,
     private val catalog: CatalogRepository,
     private val aniList: AniListClient,
+    private val settings: SettingsRepository,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
-    val feed: Flow<ActivityFeed> = combine(libraryDao.observeAll(), progressDao.observeRecent().distinctUntilChanged(::sameForFeed)) { rows, history -> rows to history }
-        .mapLatest { (rows, history) ->
-            val library = rows.map { it.entry.toModel() to it.anime?.toModel() }
-            val known = rows.map { it.entry.anilistId }.toSet()
-            val historyOnly = history.map { it.anilistId }.filter { it !in known }.distinct()
-            val anime = historyOnly.chunked(500).flatMap { animeDao.getAll(it) }.associate { it.id to it.toModel() }
-            ActivityBuilder.build(library, history.map { it.toModel() }, anime, System.currentTimeMillis(), ZoneId.systemDefault())
-        }
+    val feed: Flow<ActivityFeed> = settings.settings.map { it.completionThreshold }.distinctUntilChanged().flatMapLatest { threshold ->
+        val history = progressDao.observeRecent().distinctUntilChanged { a, b -> sameForFeed(a, b, threshold) }
+        combine(libraryDao.observeAll(), history) { rows, recent -> rows to recent }
+            .mapLatest { (rows, recent) ->
+                val library = rows.map { it.entry.toModel() to it.anime?.toModel() }
+                val known = rows.map { it.entry.anilistId }.toSet()
+                val historyOnly = recent.map { it.anilistId }.filter { it !in known }.distinct()
+                val anime = historyOnly.chunked(500).flatMap { animeDao.getAll(it) }.associate { it.id to it.toModel() }
+                ActivityBuilder.build(
+                    library, recent.map { it.toModel() }, anime, System.currentTimeMillis(), ZoneId.systemDefault(),
+                    completionThreshold = threshold,
+                )
+            }
+    }
 
     /** Fetches fresh airing times and episode counts for every show the feed could show. */
     suspend fun refresh() {
@@ -66,15 +76,19 @@ class ActivityRepository @Inject constructor(
 
         /**
          * Whether two history snapshots show the same feed, to the minute; what decides whether an episode is in
-         * progress or finished (a position at all, the duration) is compared exactly.
+         * progress or finished (a position at all, the duration, the user's completion [threshold]) is compared exactly.
          */
-        fun sameForFeed(a: List<EpisodeProgressEntity>, b: List<EpisodeProgressEntity>): Boolean =
+        fun sameForFeed(
+            a: List<EpisodeProgressEntity>,
+            b: List<EpisodeProgressEntity>,
+            threshold: Float = ProgressRules.DEFAULT_COMPLETION_THRESHOLD,
+        ): Boolean =
             a.size == b.size && a.indices.all { i ->
                 val x = a[i]
                 val y = b[i]
                 x.anilistId == y.anilistId && x.episode == y.episode && x.watched == y.watched &&
                     x.durationMs == y.durationMs && (x.positionMs > 0) == (y.positionMs > 0) &&
-                    ProgressRules.isFinished(x.positionMs, x.durationMs) == ProgressRules.isFinished(y.positionMs, y.durationMs) &&
+                    ProgressRules.isFinished(x.positionMs, x.durationMs, threshold) == ProgressRules.isFinished(y.positionMs, y.durationMs, threshold) &&
                     x.positionMs / FEED_STEP_MS == y.positionMs / FEED_STEP_MS && x.updatedAt / FEED_STEP_MS == y.updatedAt / FEED_STEP_MS
             }
     }
