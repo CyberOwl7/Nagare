@@ -113,6 +113,9 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 DebugLog.log("server") { "client gone: ${e.message}" }
             } catch (e: IOException) {
                 DebugLog.log("server") { "request failed: ${e.message}" }
+            } catch (_: InterruptedException) {
+                // The server stopped while this waited for a piece.
+                Thread.currentThread().interrupt()
             }
         }
     }

@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -153,10 +154,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     /** The picture-in-picture window's buttons ([PipControls]). */
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val p = player ?: return
+            if (player == null) return
             when (intent.getIntExtra(PipControls.EXTRA, 0)) {
-                PipControls.REWIND -> p.seekBack()
-                PipControls.FORWARD -> p.seekForward()
+                PipControls.REWIND -> seekBy(-seekStepMs())
+                PipControls.FORWARD -> seekBy(seekStepMs())
                 PipControls.TOGGLE -> togglePlay()
             }
         }
@@ -359,7 +360,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         })
         playerView.player = p
         player = p
-        playerSession = PlayerSession(this, p, onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
+        playerSession = PlayerSession(this, sessionPlayer(p), onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
+    }
+
+    /** The seek step as set now; the player's own increments are fixed when it's built. */
+    private fun seekStepMs(): Long = settings.seekStepSeconds * 1000L
+
+    /** The player as the media session (notification, headset, watch) sees it: its seeks follow [seekStepMs]. */
+    private fun sessionPlayer(p: Player): Player = object : ForwardingPlayer(p) {
+        override fun getSeekBackIncrement(): Long = seekStepMs()
+        override fun getSeekForwardIncrement(): Long = seekStepMs()
+        override fun seekBack() = seekBy(-seekStepMs())
+        override fun seekForward() = seekBy(seekStepMs())
     }
 
     /** The notification's title and picture for what's loaded (the art may arrive after the stream). */

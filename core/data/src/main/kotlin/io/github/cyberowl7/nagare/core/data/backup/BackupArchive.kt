@@ -46,6 +46,9 @@ object BackupArchive {
     const val MANIFEST = "manifest.json"
     private const val MAX_MANIFEST_BYTES = 1 shl 20
 
+    /** Most a backup may unpack to; a damaged or hostile zip could otherwise fill the storage. */
+    const val MAX_UNPACKED_BYTES = 512L shl 20
+
     /** Plain file names only: an entry can never land outside the folder it's read into. */
     private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
@@ -71,12 +74,14 @@ object BackupArchive {
     /**
      * Unpacks the archive in [input] into [dir] (emptied first) and checks it whole: a manifest from Nagare, a format
      * and database this version can read ([maxDatabaseVersion]), and every listed file present with its checksum.
-     * Files the manifest doesn't list are dropped. Throws [BackupException] otherwise.
+     * Files the manifest doesn't list are dropped. Throws [BackupException] otherwise, also when the files come to
+     * more than [maxBytes].
      */
-    fun read(input: InputStream, dir: File, maxDatabaseVersion: Int): BackupManifest {
+    fun read(input: InputStream, dir: File, maxDatabaseVersion: Int, maxBytes: Long = MAX_UNPACKED_BYTES): BackupManifest {
         dir.deleteRecursively()
         if (!dir.mkdirs()) throw IOException("Couldn't create $dir")
         var manifest: BackupManifest? = null
+        var unpacked = 0L
         try {
             ZipInputStream(BufferedInputStream(input)).use { zip ->
                 while (true) {
@@ -84,14 +89,16 @@ object BackupArchive {
                     when {
                         entry.isDirectory -> Unit
                         entry.name == MANIFEST -> manifest = parse(zip.readLimited(MAX_MANIFEST_BYTES))
-                        isValidName(entry.name) -> File(dir, entry.name).outputStream().use { zip.copyTo(it) }
+                        isValidName(entry.name) -> File(dir, entry.name).outputStream().use { unpacked += zip.copyLimited(it, maxBytes - unpacked) }
                         else -> Unit // not something this format writes: ignored
                     }
                 }
             }
         } catch (e: BackupException) {
+            dir.deleteRecursively()
             throw e
         } catch (e: IOException) {
+            dir.deleteRecursively()
             throw BackupException("This file isn't a Nagare backup, or it's damaged (${e.message})")
         }
         val m = manifest ?: throw BackupException("This file isn't a Nagare backup")
@@ -111,6 +118,19 @@ object BackupArchive {
         json.decodeFromString(BackupManifest.serializer(), bytes.decodeToString())
     } catch (e: Exception) {
         throw BackupException("This backup's manifest can't be read")
+    }
+
+    /** Copies the rest of this stream to [out] and returns how many bytes that was; throws past [max]. */
+    private fun InputStream.copyLimited(out: OutputStream, max: Long): Long {
+        val buf = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val n = read(buf)
+            if (n < 0) return total
+            total += n
+            if (total > max) throw BackupException("This backup is too large to restore")
+            out.write(buf, 0, n)
+        }
     }
 
     private fun InputStream.readLimited(max: Int): ByteArray {

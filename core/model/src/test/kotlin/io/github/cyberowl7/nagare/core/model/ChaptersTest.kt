@@ -85,6 +85,13 @@ class ChaptersTest {
         assertThat(MkvChapters.locate(ByteArray(0))).isEqualTo(MkvChapters.Location.None)
     }
 
+    @Test
+    fun `an EBML header of unknown size or longer than the head is no matroska`() {
+        val ebmlId = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
+        assertThat(MkvChapters.locate(ebmlId + byteArrayOf(0xFF.toByte(), 0x42))).isEqualTo(MkvChapters.Location.None)
+        assertThat(MkvChapters.locate(ebmlId + byteArrayOf(0x88.toByte(), 0x42))).isEqualTo(MkvChapters.Location.None)
+    }
+
     // --- a tiny EBML writer ---
 
     private fun mkv(chaptersFirst: Boolean): ByteArray {

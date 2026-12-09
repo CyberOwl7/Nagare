@@ -21,9 +21,10 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - UI: real artwork and backdrop gradients, pager swipe feel, pull-to-refresh, floating bars over content, the
     Compact and Comfy scales, swipe-to-mark on the new `SwipeToDismissBox`, the cold-start navigation fix
   - release notifications in the background (Doze can delay WorkManager)
-- **Scripts** (`scripts/run.ps1` and its `.cmd`/`.sh` entry points) haven't been run on Windows by hand; the
-  `windows-scripts` CI job runs `Build Nagare.cmd debug` and `run.ps1 test` (5.1). Linux/macOS runs through pwsh
-  are untested beyond CI's `setup-sdk` and `Test Nagare.sh`. The interactive parts haven't run anywhere: the Release/Debug
+- **Scripts** (`scripts/run.ps1` and its `.cmd`/`.sh` entry points) haven't been run on Windows by hand. The
+  `windows-scripts` CI job (`Build Nagare.cmd debug`, 5.1 `run.ps1 test`) and the `check` job's pwsh parse check of
+  `run.ps1` describe the workflow, not a result: GitHub Actions hasn't run since 2026-11-26 and is now disabled, so
+  `run.ps1` has never been parsed or run by CI. Linux/macOS runs through pwsh are untested. The interactive parts haven't run anywhere: the Release/Debug
   prompt, phone install, the Wi-Fi send prompt, creating a missing release key, release-key password prompts, the
   winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
   push or upload).
@@ -34,22 +35,28 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   before the first frame?), spoiler blur and zebra stripes, the Activity scroll bar's drag feel, pacing's effect on
   Discover's first load, the schedule scrolling to the newest past release once loaded, `airedBetween` against the
   real AniList API (MockWebServer only). Android 14 leaves the player by back gesture with the system animation
-  (the override works from 15).
+  (the override works from 15). The launcher icon returning to the player (`singleTop`), `PinningCacheEvictor` under
+  real playback, the player lock's touch handling over the video, tooltips' long press next to the player's
+  touch-and-hold gesture.
+- **Background kill:** a paused direct stream in the background has no foreground service (the media notification's
+  service leaves the foreground when paused), so Android may kill the process; the player then restores its saved
+  request and, with the pinned cache, resumes from disk.
 - **No tests for:** `PlayerViewModel` (saved request, next-lookup cancel), parallel release checks, the aggregator's
   buffered-answer read, the accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start
-  paths, `markSynced` and the import's `saveKeepingSync` (need a device or a Room test setup).
+  paths, `markSynced` and the import's `saveKeepingSync`, `ActivityRepository.pastAirings`, the Continue watching cap
+  (inline in ActivityScreen) (need a device or a Room test setup).
 - **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers
   behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, a downloads screen, subtitle delay, zoom panning,
   MP4 chapters. The AniList login WebView can't be pulled down to close (Back or its button does); a playing torrent
   shows two notifications (streaming + media), which could merge.
-- **Cleanups worth a branch:** one torrent `owners` map with a sealed `Owner` type (in place of `opening`/`active`/
-  `preloads`/`downloads`/`teardowns` and their `claimed` flags; `inUseHashes` leaves out `opening`); a coordinator
-  `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one `configure(handle, role, file)` for every
-  `TorrentEngine` hand-off; one `StreamRepository.autoPick(...)` for the four copies; let the quick stream fetch join
-  the full one; `shareIn(WhileSubscribed)` for the cold `feed`/`library` flows; Activity thumbnails' N+1 episode
-  queries; a cancellation-safe `attempt {}` for ~30 hand-written catch/rethrow sites (~10 bare `runCatching` in
-  coroutines swallow cancellation); one shared `Call.await` and JSON helpers for `core:anilist` and `core:sources`;
-  `watchForSlowStreams` polls `settings.current()` every second.
+- **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
+  `configure(handle, role, file)` for every `TorrentEngine` hand-off; let the quick stream fetch join the full one;
+  `shareIn(WhileSubscribed)` for the cold `feed`/`library` flows and `stateIn` for `SettingsRepository.settings`
+  (`current()` right after a setter can read the old value); Activity thumbnails' N+1 episode queries;
+  `watchForSlowStreams` polls `settings.current()` every second; two rate formatters with different units
+  (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes the numbers shown); a
+  User-Agent interceptor (AniList requests send none); concurrent prequel/sequel walks in Seasons, and Details
+  starting its episode metadata request alongside `details()` when the show is cached.
 
 ## Decisions (agreed with the owner)
 
@@ -67,6 +74,13 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - Lint `PictureInPictureIssue`: auto-enter is enabled only while playing (`pipParams(autoEnter = isPlaying)`).
   - Lint `DiscouragedApi` (`sensorLandscape`): ignored on large screens from Android 16, which is fine.
   - Clearing a score isn't sent: nothing in the app clears one, and sending 0 could wipe a score set on the website.
+- `MainActivity` is `singleTop`, not `singleTask`: `singleTask` cleared the player when the launcher icon was tapped
+  after going home. Side effect: a release notification or `stremio://` link opened while the player is up opens the
+  start screen over it (Back returns to the player).
+- A failed or cancelled `open()` deletes only data that open alone fetched: files stay when the directory already
+  held data, the torrent was a background download, or Keep files is on.
+- Info hashes must be 40 hex chars (`StreamSource.isInfoHash`): other addon streams are skipped (base32 isn't
+  converted) and the engine refuses them.
 
 ## UI and player
 
@@ -89,14 +103,25 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   titles; Android < 12 can't blur, so a solid colour covers them.
 - Schedule: past releases (AniList `airingSchedules`, newest first so a page cap drops the oldest) load once their
   row is scrolled into view, and the list scrolls to the newest only when they load while it's shown.
+- Direct (HTTP) streams go through `MediaCache`, whose `PinningCacheEvictor` never evicts the playing episode's URL;
+  after a process death the saved concrete request is restored, so the player skips the stream search.
+- Player lock (`PlayerChrome.locked` → `LockedOverlay`, eats every touch and key but volume) and keep screen on
+  (`AppSettings.keepScreenOn`) sit in the player's top bar. Icon-only buttons show their name on a long press
+  (`ui/components/Hint`, a `TooltipBox`).
+- `AmbientFrames.capture` blurs on `Dispatchers.Default` under a `Mutex` (a cancelled capture shared its arrays with
+  the next); the bitmaps stay on the main thread, where `release()` recycles them.
+- `SettingsSearchTest` reads `item(key = …)` from SettingsScreen.kt's source: keys must stay string literals.
 
 ## Network
 
 - `RequestPacer` (core:data) paces every host: AniList's API per minute (default 30), every other host per second
   (default 8), each with a ~5 s burst. Requests book slots in order and wait outside the lock; a cancelled one hands
-  its slot back. Fresh HTTP-cache hits skip it; a 429 blocks the host for its Retry-After.
+  its slot back (waiters poll `Call.isCanceled()` every 100 ms). Fresh HTTP-cache hits skip it, found by an
+  `only-if-cached` probe for GETs; a 429 blocks the host for its Retry-After.
 - Coil shares the app client without its HTTP cache (Coil has its own) and with its own OkHttp `Dispatcher` for
-  "Artwork downloads at once", set live from Settings.
+  "Artwork downloads at once", set live from Settings. It holds a slot only until the headers arrive, so bodies
+  stream in parallel and cached artwork never waits. Shared HTTP helpers (`Call.await`, `HttpException`,
+  `USER_AGENT`, lenient JSON readers) live in `core:net`.
 
 ## Torrent engine (core:torrent)
 
@@ -114,10 +139,17 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   (`filesDir/torrent-metadata/`, max 300) is written with `allow_missing_piece_layer`, and re-added params need
   `setInfo_hashes(ti.info_hashes())`, or libtorrent reports "mismatching info-hash". Tests seed hybrid torrents
   and open them by v1 hash, as addons do (`seedBatch(v1Only = true)` for v1).
+- **Ownership:** one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`, `Preload`,
+  `Download`, `Teardown`). `claim` returns the displaced owner, which from then on sees it no longer owns the
+  torrent; `active` and `inUseHashes` derive from the map.
 - **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page and near an episode's end; at most 2,
-  10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` claims a preload under
-  `claimLock`; concurrent adds of one hash share a metadata waiter (`joinOrAdd`). Each preload costs one
-  stream-list request per show page (cached 10 min).
+  10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` and `download()` claim a
+  preload under `claimLock` and join its add (concurrent adds of one hash share a metadata waiter, `joinOrAdd`)
+  rather than cancel it. Another file of the torrent that's streaming is never preloaded: its pieces went to the
+  part file while the file was skipped. Each preload costs one stream-list request per show page (cached 10 min).
+- **Side readers** (chapter reads) send `LocalStreamServer.PASSIVE_HEADER` (`X-Nagare-Passive`) and read through
+  `RangeSource.peek`: the `PieceReader` neither moves its read position nor re-prioritizes. After a file completes,
+  the stats loop still re-reads `fileProgress` every 10 s, so lost pieces are noticed.
 - Background downloads (`DownloadWorker`) yield to any stream and are claimed by `open()`. The streaming service's
   `stop()` only sets `stopWanted` while a `startForegroundService` is undelivered (stopping then crashes the app);
   it stops itself once the counted starts arrive.
@@ -134,10 +166,14 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   import/follow by user name without login. Tokens are checked with `viewer(token)` before saving. External
   `nagare://` logins must follow a login started in the last 30 minutes. User guide: `docs/guides/anilist.md`.
 - Never-synced entries merge by progress, even with a pending local edit; a pending DELETE isn't undone by a pull.
-  Per-entry rejections (status < 500) are dropped after `MAX_ATTEMPTS = 5`; a DELETE getting 404 counts as done.
+  A SAVE refused (4xx) `MAX_ATTEMPTS = 5` times becomes a `REJECTED` tombstone row (skipped by push, not counted as
+  pending; a later edit replaces it), and in a pull AniList's entry wins over it. Outages (5xx, no status,
+  IOException) only record `lastError`. A DELETE getting 404 counts as done. `savePlayback` runs under a mutex and
+  drops a save older than the row.
 - `SaveMediaListEntry` takes `scoreRaw` (out of 100); `score` is read in the user's format.
 - `ProgressRules.watchedUpTo` / `inProgress` are the one rule for "how far watched"; a rewatch counts only the
-  list's progress.
+  list's progress. `StreamRepository.autoPick` is the one auto-play pick. `attempt {}` (core/model `Attempt.kt`) is
+  `runCatching` that rethrows cancellation: use it in coroutines instead of a bare `runCatching`.
 - `Call.await(read)` reads the body inside OkHttp's callback; reading on the caller's dispatcher put HTTP/1.1 body
   reads on Main (`NetworkOnMainThreadException` on a device, not caught by Robolectric).
 - SQLite before 3.32 (API 26–30) allows 999 variables: `CatalogRepository.cache` reads in chunks of 500.
@@ -174,7 +210,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `OptIn` is `androidx.annotation.OptIn`; Material 3 opt-ins need `@kotlin.OptIn(...)`.
 - **Maven Central rate-limits big Robolectric jars (429).** A session-only `gradle -I <script>` putting
   `https://maven-central.storage-download.googleapis.com/maven2/` first works; name it (`gcsMirror`) and move it
-  with `repos.remove(r); repos.add(0, r)`, since `repos.maven {}` already appends it.
+  with `repos.remove(r); repos.add(0, r)`, since `repos.maven {}` already appends it. Put it first in project repos
+  too (in `afterEvaluate`, only where a project has repos: buildSrc declares `mavenCentral()`), add
+  `gradlePluginPortal()` to `pluginManagement` only where the mirror is its only repo (buildSrc), never ahead of
+  `google()` (the portal redirects to Central and its 429 stops resolution), and set `robolectric.dependency.repo.url`
+  to the mirror on Test tasks. A fresh cloud container has no Android SDK: `run.ps1 setup-sdk` first.
 - **Scripts:** one runner, `scripts/run.ps1 <command>`, kept Windows PowerShell 5.1-compatible (no `??`, ternary or
   `$IsWindows`; use `$OnWindows`). `.cmd` files run it via `pwsh` (else `powershell`) `-ExecutionPolicy Bypass` and
   pause unless `CI` or `NAGARE_NO_PAUSE` is set; `.sh` files `exec pwsh`. Build commands first pull the
@@ -182,6 +222,8 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   pulling, `.ps1` only when HEAD moved); the Wi-Fi sender is
   `scripts/serve-apk.js`. Call native programs through `Invoke-Native`: PowerShell 5.1
   with `$ErrorActionPreference = 'Stop'` makes their stderr fatal, and `&` ignores exit codes. SDK setup prefers the
-  new `android` CLI; a pinned classic sdkmanager is the last resort.
+  new `android` CLI; a pinned classic sdkmanager is the last resort. `publish` suggests gradle.properties' version
+  when it is newer than every tag, else a patch bump of the newest tag; a failed release step restores
+  gradle.properties, CHANGELOG.md and changelog.d from HEAD (`Invoke-ReleaseStep`).
 - **Line endings:** `.bat`, `.cmd` and `.ps1` are CRLF on checkout, so the index must hold LF. Check with
   `git ls-files --eol | grep i/crlf` (expect nothing).

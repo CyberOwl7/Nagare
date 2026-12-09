@@ -67,9 +67,13 @@ class ReleaseRepository @Inject constructor(
         val prefs = store.data.first()
         val snapshots = decodeSnapshots(prefs[K.snapshots])
         val posted = prefs[K.posted].orEmpty()
+        // With every list status unticked, "Remind me" shows still alert: they go in as watching, the rest stay quiet.
+        val noStatuses = s.alerts.statuses.isEmpty()
+        val alertSettings = if (noStatuses) s.alerts.copy(statuses = setOf(remindStatus)) else s.alerts
+        val quiet = if (noStatuses) listed.map { it.first.anilistId }.toSet() - flags.remind else emptySet()
         // Ignored shows get no alerts, whatever else says so.
-        val muted = flags.muted - flags.remind + flags.ignored
-        val plan = ReleaseAlerts.plan(shows, muted, snapshots, posted, nowSec, s.alerts)
+        val muted = flags.muted - flags.remind + flags.ignored + quiet
+        val plan = ReleaseAlerts.plan(shows, muted, snapshots, posted, nowSec, alertSettings)
 
         val alerts = plan.alerts.toMutableList()
         if (plan.streamChecks.isNotEmpty() && addons.enabledAddons().isNotEmpty()) {

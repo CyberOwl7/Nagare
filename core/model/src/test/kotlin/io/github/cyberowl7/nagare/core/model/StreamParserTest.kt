@@ -63,6 +63,8 @@ class StreamParserTest {
     @Test
     fun `parses sizes in all units`() {
         assertThat(StreamParser.parseSize("1,024", "MB")).isEqualTo(1024L shl 20)
+        assertThat(StreamParser.parseSize("1,5", "GB")).isEqualTo(3L shl 29)
+        assertThat(StreamParser.parseSize("1.234,5", "MB")).isEqualTo((1234.5 * (1L shl 20)).toLong())
         assertThat(StreamParser.parseSize("2", "GiB")).isEqualTo(2L shl 30)
         assertThat(StreamParser.parseSize("x", "GB")).isNull()
     }

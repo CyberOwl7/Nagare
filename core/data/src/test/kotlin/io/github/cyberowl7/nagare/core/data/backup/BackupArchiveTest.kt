@@ -83,4 +83,13 @@ class BackupArchiveTest {
         assertThat(tmp.root.resolve("escape.db").exists()).isFalse()
         assertThat(dir.list()!!.toList()).isEmpty()
     }
+
+    @Test
+    fun `a backup that unpacks too large is refused and nothing is left`() {
+        val dir = tmp.newFolder("big")
+        val big = zip("""{"format":1,"app":"nagare","databaseVersion":1}""", mapOf("nagare.db" to "x".repeat(2_000)))
+        val e = assertThrows(BackupException::class.java) { BackupArchive.read(ByteArrayInputStream(big), dir, 3, maxBytes = 1_000) }
+        assertThat(e.message).contains("too large")
+        assertThat(dir.exists()).isFalse()
+    }
 }

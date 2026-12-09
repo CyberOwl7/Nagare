@@ -746,9 +746,9 @@ class TorrentEngine(
      * whole file fastest. From the moment another torrent starts opening until its stream closes, the download
      * pauses so the stream gets the bandwidth, and it resumes as soon as the stream is gone.
      *
-     * Returns true once the file is complete, false when there was nothing to do: the torrent is streaming or
-     * already downloading, or the user started watching it meanwhile ([open] takes the torrent over). Throws when
-     * no peers send the metadata in time.
+     * Returns true once the file is complete, false when it can't go on now: the torrent is streaming or already
+     * downloading, or the user started watching it meanwhile ([open] takes the torrent over); try again later.
+     * Throws when no peers send the metadata in time.
      */
     suspend fun download(
         source: StreamSource.Torrent,
@@ -767,18 +767,22 @@ class TorrentEngine(
             }
         }
         try {
-            when (displaced) {
-                is Preload -> displaced.job?.cancel()
-                is Teardown -> displaced.reclaimOrAwait()
-                else -> {}
-            }
+            if (displaced is Teardown) displaced.reclaimOrAwait()
             val dir = File(saveDir, hash).apply { mkdirs() }
+            // A preload's add still under way is joined, not cancelled: cancelled, the torrent lands in the session
+            // after this gave up on it, with nobody to remove it.
             val handle = existingHandle(hash) ?: try {
                 addTorrent(source, displayName, metadataTimeoutMs)
-            } catch (e: TimeoutCancellationException) {
-                // A failure, not a cancellation: the caller retries later.
-                throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
+            } catch (e: Exception) {
+                // A preload's add that this joined goes too; nobody else may wait on it.
+                metadataWaiters.remove(hash)?.cancel()
+                // A timeout is a failure, not a cancellation: the caller retries later.
+                if (e is TimeoutCancellationException) {
+                    throw IOException("No metadata after ${metadataTimeoutMs / 1000}s: torrent has no reachable peers", e)
+                }
+                throw e
             }
+            (displaced as? Preload)?.job?.cancel()
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             synchronized(claimLock) {
@@ -1036,7 +1040,12 @@ class TorrentEngine(
         saveDir.listFiles()?.filter { it.name !in inUse }?.forEach { it.deleteRecursively() }
     }
 
-    private fun inUseHashes(): Set<String> = synchronized(claimLock) { owners.keys.toSet() }
+    /** Torrents whose files stay: owned, or still in the session (an owner that just let go is removing it). */
+    private fun inUseHashes(): Set<String> {
+        val owned = synchronized(claimLock) { owners.keys.toSet() }
+        if (sessionOrNull?.isRunning != true) return owned
+        return owned + saveDir.list().orEmpty().filter { findHandle(it) != null }
+    }
 
     fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
 

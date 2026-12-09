@@ -78,6 +78,9 @@ class NetworkSpeedTest {
         // Without a seeder count only a line too slow for it is certain.
         assertThat(outlook(null, gigabit).verdict).isEqualTo(Verdict.UNKNOWN)
         assertThat(outlook(null, Capacity(300_000, null, Capacity.Basis.TEST)).verdict).isEqualTo(Verdict.TOO_SLOW)
+        assertThat(outlook(null, gigabit, limit = 5000).verdict).isEqualTo(Verdict.UNKNOWN)
+        assertThat(outlook(null, gigabit, limit = 5000).expectedBytesPerSec).isNull()
+        assertThat(outlook(null, gigabit, limit = 512).verdict).isEqualTo(Verdict.TOO_SLOW)
         assertThat(outlook(200, Capacity(null, null, Capacity.Basis.NONE)).verdict).isEqualTo(Verdict.SMOOTH)
     }
 

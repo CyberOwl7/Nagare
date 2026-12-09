@@ -117,7 +117,7 @@ class SyncRepositoryTest {
         library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
         sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
         accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
-        activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList)
+        activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings)
     }
 
     @After fun tearDown() {

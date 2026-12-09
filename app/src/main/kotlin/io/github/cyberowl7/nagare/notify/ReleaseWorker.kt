@@ -133,9 +133,10 @@ object ReleaseNotifier {
         if (alert !is ReleaseAlert.Reminder) {
             builder.addAction(0, context.getString(R.string.play), pending(context, alert.anime.id, alert.episode, requestCode = alert.key.hashCode() + 1))
         }
-        // "Ready" replaces "out" for the same episode; reminders have their own slot.
-        val id = alert.anime.id * 1000 + alert.episode % 1000 + if (alert is ReleaseAlert.Reminder) 500_000_000 else 0
-        postNotification(context, null, id, builder.build())
+        // "Ready" replaces "out" for the same episode; reminders have their own slot. A notification is known by its
+        // tag and id together, so one show's never replaces another's (an id built from both overflowed).
+        val tag = "release-${alert.anime.id}" + if (alert is ReleaseAlert.Reminder) "-reminder" else ""
+        postNotification(context, tag, alert.episode, builder.build())
     }
 
     /** Opens the show page of [animeId] and, given an [episode], plays it. */

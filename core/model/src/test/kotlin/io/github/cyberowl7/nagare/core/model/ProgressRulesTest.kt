@@ -49,4 +49,12 @@ class ProgressRulesTest {
         assertThat(airing.availableEpisodes).isEqualTo(7)
         assertThat(Anime(2, AnimeTitle("m"), format = AnimeFormat.MOVIE).availableEpisodes).isEqualTo(1)
     }
+
+    @Test
+    fun `a rewatched episode is partway by the user's completion threshold`() {
+        val rewatch = entry(ListStatus.REPEATING, 2)
+        val row = EpisodeProgress(1, 3, positionMs = 900, durationMs = 1000, watched = true, updatedAt = 1)
+        assertThat(ProgressRules.inProgress(rewatch, listOf(row), watchedUpTo = 2)).isNull()
+        assertThat(ProgressRules.inProgress(rewatch, listOf(row), watchedUpTo = 2, threshold = 0.95f)).isEqualTo(row)
+    }
 }

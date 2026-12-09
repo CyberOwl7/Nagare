@@ -46,7 +46,7 @@ object MkvChapters {
     fun locate(head: ByteArray): Location {
         val r = Reader(head)
         val ebml = r.element() ?: return Location.None
-        if (ebml.id != EBML) return Location.None
+        if (ebml.id != EBML || ebml.unknownSize || ebml.end > head.size) return Location.None
         r.pos = ebml.end.toInt()
         val segment = r.element() ?: return Location.None
         if (segment.id != SEGMENT) return Location.None

@@ -78,8 +78,12 @@ class DownloadWorker @AssistedInject constructor(
             if (done) {
                 library.rememberStream(request.anilistId, request.episode, request.streamKey)
                 notifyDone(request)
+                Result.success()
+            } else {
+                // The torrent is busy (streaming, or another of its episodes downloading) or a stream took it over:
+                // try again later instead of dropping the episode.
+                if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
             }
-            Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
