@@ -57,6 +57,9 @@ class DownloadWorker @AssistedInject constructor(
         val source = request.source as? StreamSource.Torrent ?: return Result.success()
         val s = settings.current()
         if (!s.alerts.autoDownload) return Result.success()
+        // The torrent is busy (streaming, or another of its episodes downloading): try again later, before a
+        // notification goes up only to go away at once.
+        if (engine.downloadBusy(source)) return Result.retry()
         val id = notificationId(request)
         // From the background, Android 12+ may refuse the foreground service; the work still runs (WorkManager
         // stops it after 10 minutes) and the next attempt goes on from the pieces already kept.
@@ -80,9 +83,9 @@ class DownloadWorker @AssistedInject constructor(
                 notifyDone(request)
                 Result.success()
             } else {
-                // The torrent is busy (streaming, or another of its episodes downloading) or a stream took it over:
-                // try again later instead of dropping the episode.
-                if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+                // The torrent became busy or a stream took it over: try again later instead of dropping the episode.
+                // Not a failure, so not capped by MAX_ATTEMPTS (WorkManager's backoff stops growing at 5 hours).
+                Result.retry()
             }
         } catch (e: CancellationException) {
             throw e

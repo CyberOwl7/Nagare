@@ -150,6 +150,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     private val chrome = PlayerChrome()
     private var playerSession: PlayerSession? = null
+    private var sessionPlayer: SessionPlayer? = null
 
     /** The picture-in-picture window's buttons ([PipControls]). */
     private val pipReceiver = object : BroadcastReceiver() {
@@ -238,7 +239,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             applyLook(settings)
             launch {
                 settingsRepository.settings.collect {
+                    val stepChanged = it.seekStepSeconds != settings.seekStepSeconds
                     settings = it
+                    if (stepChanged) sessionPlayer?.stepChanged()
                     applyLook(it)
                     backToPip.isEnabled = it.pipOnBack
                     playerSession?.update(it, vm.state.value.hasNextEpisode)
@@ -360,18 +363,40 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         })
         playerView.player = p
         player = p
-        playerSession = PlayerSession(this, sessionPlayer(p), onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
+        sessionPlayer = SessionPlayer(p)
+        playerSession = PlayerSession(this, sessionPlayer!!, onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
     }
 
     /** The seek step as set now; the player's own increments are fixed when it's built. */
     private fun seekStepMs(): Long = settings.seekStepSeconds * 1000L
 
     /** The player as the media session (notification, headset, watch) sees it: its seeks follow [seekStepMs]. */
-    private fun sessionPlayer(p: Player): Player = object : ForwardingPlayer(p) {
+    private inner class SessionPlayer(p: Player) : ForwardingPlayer(p) {
+        private val listeners = mutableSetOf<Player.Listener>()
+
+        override fun addListener(listener: Player.Listener) {
+            super.addListener(listener)
+            listeners += listener
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            super.removeListener(listener)
+            listeners -= listener
+        }
+
         override fun getSeekBackIncrement(): Long = seekStepMs()
         override fun getSeekForwardIncrement(): Long = seekStepMs()
         override fun seekBack() = seekBy(-seekStepMs())
         override fun seekForward() = seekBy(seekStepMs())
+
+        /** Tells the session's controllers the new step; the wrapped player never reports a change. */
+        fun stepChanged() {
+            val step = seekStepMs()
+            listeners.toList().forEach {
+                it.onSeekBackIncrementChanged(step)
+                it.onSeekForwardIncrementChanged(step)
+            }
+        }
     }
 
     /** The notification's title and picture for what's loaded (the art may arrive after the stream). */
@@ -886,6 +911,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         runCatching { unregisterReceiver(pipReceiver) }
         playerSession?.release()
         playerSession = null
+        sessionPlayer = null
         player?.release()
         player = null
         super.onDestroy()

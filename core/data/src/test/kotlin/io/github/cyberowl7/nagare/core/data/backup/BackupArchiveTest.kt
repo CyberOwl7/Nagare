@@ -92,4 +92,13 @@ class BackupArchiveTest {
         assertThat(e.message).contains("too large")
         assertThat(dir.exists()).isFalse()
     }
+
+    @Test
+    fun `data too large to restore isn't written`() {
+        val db = tmp.newFile("big.db").apply { writeText("x".repeat(2_000)) }
+        val e = assertThrows(BackupException::class.java) {
+            BackupArchive.write(ByteArrayOutputStream(), BackupManifest(databaseVersion = 1, appVersion = "1.0"), mapOf("nagare.db" to db), maxBytes = 1_000)
+        }
+        assertThat(e.message).contains("too large")
+    }
 }

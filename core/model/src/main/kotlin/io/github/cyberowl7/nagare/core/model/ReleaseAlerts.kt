@@ -81,6 +81,14 @@ object ReleaseAlerts {
     }
 
     /**
+     * The settings for a check and the shows to keep quiet in it. With every list status unticked, "Remind me" shows
+     * still alert: they go in as watching (the status [reminded] entries get), and the other [listed] shows stay quiet.
+     */
+    fun forReminders(settings: ReleaseAlertSettings, listed: Set<Int>, reminded: Set<Int>): Pair<ReleaseAlertSettings, Set<Int>> =
+        if (settings.statuses.isNotEmpty()) settings to emptySet()
+        else settings.copy(statuses = setOf(ListStatus.CURRENT)) to (listed - reminded)
+
+    /**
      * @param shows library entries with their cached anime
      * @param muted anime the user silenced on their show page
      * @param snapshots what the previous run knew; shows seen for the first time are recorded without alerts, so

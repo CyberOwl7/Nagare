@@ -393,6 +393,17 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a preloaded episode is taken over by a background download, even while its metadata is still coming`() = runBlocking {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        // Downloaded right away: the preload's add is still waiting for metadata, and download() joins it.
+        e.preload(source, episode = 2, displayName = "Show")
+        assertThat(e.download(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        assertThat(e.downloadBusy(source)).isFalse()
+    }
+
+    @Test
     fun `a background download keeps the whole episode, which then plays without peers`() = runBlocking {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")
