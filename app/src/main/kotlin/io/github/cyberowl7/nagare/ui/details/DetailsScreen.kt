@@ -690,10 +690,9 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
                 stream.tags.forEach { Badge(it.label) }
             }
         }
-        Hint("Open in another player", Modifier.offset(x = 8.dp)) {
-            IconButton(onClick = onExternal, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
-            }
+        // No hold-for-name hint: one per stream in a long list costs more than it tells.
+        IconButton(onClick = onExternal, modifier = Modifier.offset(x = 8.dp).size(40.dp)) {
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
         }
     }
 }

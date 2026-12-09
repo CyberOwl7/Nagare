@@ -519,8 +519,7 @@ fun SettingsScreen(
                 ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
                 SwitchRow(
                     "Keep downloaded episodes", s.torrent.keepFiles,
-                    hint = if (s.alerts.autoDownload) "Always on while new episodes download automatically"
-                    else "Watched episodes stay until the cache limit is reached",
+                    hint = "Watched episodes stay until the cache limit is reached (background downloads always do)",
                 ) { v ->
                     vm.update { setKeepFiles(v) }
                 }

@@ -331,23 +331,20 @@ fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean,
     PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
 )
 
-/** Back, title, and the player's actions; those that don't fit go into the More panel. */
+/** Back, title, and the player's [menu] (see [playerMenu]); those that don't fit go into the More panel. */
 @Composable
 fun TopBar(
     title: String,
     subtitle: String?,
-    hasChapters: Boolean,
-    hasSources: Boolean,
-    keepScreenOn: Boolean,
+    menu: List<PlayerMenuAction>,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    val all = playerMenu(hasChapters, hasSources, keepScreenOn, actions)
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
-        val shown = if (all.size <= fit) all else all.take(fit - 1)
-        val overflow = all.drop(shown.size)
+        val shown = if (menu.size <= fit) menu else menu.take(fit - 1)
+        val overflow = menu.drop(shown.size)
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {

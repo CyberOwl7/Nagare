@@ -9,6 +9,9 @@ sealed interface StreamSource {
         val trackers: List<String> = emptyList(),
         val fileNameHint: String? = null,
     ) : StreamSource {
+        /** [infoHash] as the engine names torrents (lowercase hex); null when it isn't a v1 hash the engine can open. */
+        val validHash: String? get() = infoHash.lowercase().takeIf(StreamSource::isInfoHash)
+
         fun magnetUri(displayName: String? = null): String = buildString {
             append("magnet:?xt=urn:btih:").append(infoHash.lowercase())
             if (!displayName.isNullOrBlank()) append("&dn=").append(urlEncode(displayName))

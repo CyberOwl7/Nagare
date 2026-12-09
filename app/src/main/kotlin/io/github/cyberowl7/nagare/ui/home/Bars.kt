@@ -304,4 +304,4 @@ private val BAR_PADDING = 6.dp
 private val COMPACT_TAB_PADDING = 10.dp
 private val COMPACT_BAR_PADDING = 4.dp
 /** A header button's size: as tall as a compact tab. */
-private val COMPACT_ITEM = TAB_ICON + 16.dp
+internal val COMPACT_ITEM = TAB_ICON + 16.dp

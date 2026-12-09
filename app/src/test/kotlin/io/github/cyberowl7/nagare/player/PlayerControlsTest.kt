@@ -83,7 +83,7 @@ class PlayerControlsTest {
             NagareTheme {
                 Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim()) {
-                        TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", hasChapters = true, hasSources = true, keepScreenOn = false, actions = noop)
+                        TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", menu = playerMenu(hasChapters = true, hasSources = true, keepScreenOn = false, actions = noop), actions = noop)
                     }
                     CenterControls(chrome, noop, Modifier.align(Alignment.Center))
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {

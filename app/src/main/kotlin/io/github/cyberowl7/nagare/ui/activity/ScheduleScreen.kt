@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -339,12 +341,14 @@ private fun AiringRow(
         }
         // Alerts are about what's still to come.
         if (!past) {
-            HintIconButton(
-                if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                if (muted) "Alerts off" else "Alerts on",
-                onToggleMuted,
-                tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-            )
+            // No hold-for-name hint: one per airing in a long list costs more than it tells.
+            IconButton(onClick = onToggleMuted) {
+                Icon(
+                    if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                    contentDescription = if (muted) "Alerts off" else "Alerts on",
+                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
