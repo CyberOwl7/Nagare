@@ -22,7 +22,7 @@ Player resume, lock and keep-screen-on buttons, History sync button, hold-for-na
 - **History sync**: `HistoryActions` in the Activity header while the History page shows (account linked only);
   runs `SyncRepository.sync()` directly, toasts the outcome, then reloads AniList's side.
 - **Hold for name**: `ui/components/Hint` (Material 3 `TooltipBox`) around icon-only buttons: `BarButton`, the pill
-  tab bars when icons only (main tabs, Library's lists), player top bar, seek ring and panels, and the app's other
+  tab bars when icons only (main tabs, Library's lists), player top bar and panels, and the app's other
   `IconButton`s.
 
 ## Untested on a device
