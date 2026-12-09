@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.discover
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -122,7 +120,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(state.title) },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
         )
         when {
             state.items.isEmpty() && state.error != null -> MessageBox(state.error!!, actionLabel = "Retry", onAction = vm::loadMore)

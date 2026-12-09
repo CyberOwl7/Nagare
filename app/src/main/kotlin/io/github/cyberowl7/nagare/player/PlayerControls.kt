@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -324,40 +324,39 @@ fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean,
     PlayerMenuAction("Save frame", Icons.Filled.PhotoCamera) { actions.screenshot() },
     PlayerMenuAction("Sources", Icons.Filled.Layers) { actions.open(Panel.SOURCES) }.takeIf { hasSources },
     PlayerMenuAction("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
-    if (keepScreenOn) PlayerMenuAction("Screen stays on", Icons.Filled.LightMode) { actions.toggleKeepScreenOn() }
-    else PlayerMenuAction("Screen sleeps when paused", Icons.Filled.Bedtime) { actions.toggleKeepScreenOn() },
+    PlayerMenuAction(
+        if (keepScreenOn) "Screen stays on" else "Screen sleeps when paused",
+        if (keepScreenOn) Icons.Filled.LightMode else Icons.Filled.Bedtime,
+    ) { actions.toggleKeepScreenOn() },
     PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
 )
 
-/** Back, title, and the player's actions; those that don't fit go into the More panel. */
+/** Back, title, and the player's [menu] (see [playerMenu]); those that don't fit go into the More panel. */
 @Composable
 fun TopBar(
     title: String,
     subtitle: String?,
-    hasChapters: Boolean,
-    hasSources: Boolean,
-    keepScreenOn: Boolean,
+    menu: List<PlayerMenuAction>,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    val all = playerMenu(hasChapters, hasSources, keepScreenOn, actions)
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
-        val shown = if (all.size <= fit) all else all.take(fit - 1)
-        val overflow = all.drop(shown.size)
+        val shown = if (menu.size <= fit) menu else menu.take(fit - 1)
+        val overflow = menu.drop(shown.size)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Hint("Back") { IconButton(onClick = actions::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = OnVideo) } }
+            HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
                 Text(title, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrEmpty()) {
                     Text(subtitle, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            shown.forEach { a -> Hint(a.label) { IconButton(onClick = a.run) { Icon(a.icon, a.label, tint = OnVideo) } } }
+            shown.forEach { a -> HintIconButton(a.icon, a.label, a.run, tint = OnVideo) }
             // The rest in a panel over the video (not a separate window: that would bring the system bars back).
             if (overflow.isNotEmpty()) {
-                Hint("More") { IconButton(onClick = { actions.open(Panel.MORE) }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) } }
+                HintIconButton(Icons.Filled.MoreVert, "More", { actions.open(Panel.MORE) }, tint = OnVideo)
             }
         }
     }
@@ -693,7 +692,7 @@ fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifi
         AnimatedVisibility(chrome.unlockShown, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
-                    Modifier.size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).clip(CircleShape)
+                    Modifier.size(72.dp).background(Scrim, CircleShape).clip(CircleShape)
                         .clickable(onClickLabel = "Unlock") { actions.unlock() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -703,7 +702,7 @@ fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifi
                     "Screen locked · tap to unlock",
                     color = OnVideo,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 8.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(top = 8.dp).background(Scrim, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }

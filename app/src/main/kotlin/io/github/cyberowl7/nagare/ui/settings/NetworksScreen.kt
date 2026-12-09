@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,8 +17,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,7 +53,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Networks & speed") },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
         )
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             val current = state.current

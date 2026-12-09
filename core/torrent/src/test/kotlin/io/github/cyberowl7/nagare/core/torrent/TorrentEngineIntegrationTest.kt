@@ -415,6 +415,32 @@ class TorrentEngineIntegrationTest {
         val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
         assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
         second.close(stream)
+
+        // Kept from before: it stays after playing, although "keep files" is off (the default).
+        val left = System.currentTimeMillis() + 20_000
+        while (stream.handle.isValid && System.currentTimeMillis() < left) Thread.sleep(100)
+        assertThat(stream.handle.isValid).isFalse()
+        assertSameBytes(File(cache, "${source.infoHash}/Show/${seeded.ep2.name}").readBytes(), seeded.ep2.readBytes())
+    }
+
+    @Test
+    fun `files a killed process left behind are not taken for kept ones`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        // The start of the episode, as a stream cut off by the process dying leaves it: no piece list beside it.
+        File(cache, "${seeded.hash}/Show/${seeded.ep2.name}").apply {
+            parentFile.mkdirs()
+            writeBytes(seeded.ep2.readBytes().copyOf(200_000))
+        }
+        val e = engine(seeded, cache)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+        val deadline = System.currentTimeMillis() + 20_000
+        while ((stream.handle.isValid || File(cache, stream.infoHash).exists()) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        assertThat(File(cache, stream.infoHash).exists()).isFalse()
     }
 
     @Test

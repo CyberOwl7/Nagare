@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -21,8 +21,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -86,7 +84,7 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         TopAppBar(
             title = { Text("Log in to AniList") },
-            navigationIcon = { Hint("Cancel") { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Cancel") } } },
+            navigationIcon = { HintIconButton(Icons.Filled.Close, "Cancel", onDone) },
         )
         if (progress in 1..99 && login !is LoginState.Working) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
         Box(Modifier.fillMaxSize()) {

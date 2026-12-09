@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -35,8 +35,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -90,13 +88,9 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("AniList") },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
             actions = {
-                Hint("Guide") {
-                    IconButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }) {
-                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Guide")
-                    }
-                }
+                HintIconButton(Icons.AutoMirrored.Outlined.HelpOutline, "Guide", { openInBrowser(context, ANILIST_GUIDE_URL) })
             },
         )
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
@@ -400,7 +394,7 @@ private fun CopyRow(value: String) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-        Hint("Copy $value") { IconButton(onClick = { copy(context, value) }) { Icon(Icons.Outlined.ContentCopy, "Copy $value") } }
+        HintIconButton(Icons.Outlined.ContentCopy, "Copy $value", { copy(context, value) })
     }
 }
 

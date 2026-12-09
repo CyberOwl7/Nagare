@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.discover
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +36,6 @@ import io.github.cyberowl7.nagare.ui.components.SlideSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -414,14 +413,10 @@ private fun FeedEditor(
                         modifier = Modifier.weight(1f),
                         color = if (row.visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Hint("Move up") { IconButton(onClick = { onChange { it.move(row.key, -1) } }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") } }
-                    Hint("Move down") {
-                        IconButton(onClick = { onChange { it.move(row.key, 1) } }, enabled = i < feed.rows.lastIndex) {
-                            Icon(Icons.Filled.KeyboardArrowDown, "Move down")
-                        }
-                    }
+                    HintIconButton(Icons.Filled.KeyboardArrowUp, "Move up", { onChange { it.move(row.key, -1) } }, enabled = i > 0)
+                    HintIconButton(Icons.Filled.KeyboardArrowDown, "Move down", { onChange { it.move(row.key, 1) } }, enabled = i < feed.rows.lastIndex)
                     if (row.genre != null) {
-                        Hint("Remove") { IconButton(onClick = { onChange { it.removeGenre(row.genre!!) } }) { Icon(Icons.Filled.Close, "Remove") } }
+                        HintIconButton(Icons.Filled.Close, "Remove", { onChange { it.removeGenre(row.genre!!) } })
                     }
                 }
             }
@@ -453,7 +448,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         placeholder = { Text("Search anime") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
-            if (query.isNotEmpty()) Hint("Clear") { IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") } }
+            if (query.isNotEmpty()) HintIconButton(Icons.Filled.Close, "Clear", { onChange("") })
         },
         singleLine = true,
         shape = CircleShape,

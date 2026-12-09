@@ -167,10 +167,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         override fun handleOnBackPressed() = back()
     }
 
-    /** Locked: Back does nothing but show the unlock button. Added after [backToPip], so it goes first. */
+    /**
+     * Locked: Back does nothing but show the unlock button. Added after [backToPip], so it goes first; switched in
+     * [lock] and [unlock] themselves, so a Back right after locking is caught too.
+     */
     private val lockedBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = showUnlock()
     }
+
     private var unlockJob: Job? = null
 
     /** The video track was turned off for sound-only playback in the background. */
@@ -626,6 +630,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun toggleKeepScreenOn() {
         val on = !settings.keepScreenOn
+        // At once, so a second tap before the save comes back flips it back.
         settings = settings.copy(keepScreenOn = on)
         updateKeepScreenOn()
         save { setKeepScreenOn(on) }
@@ -754,6 +759,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         player?.setPlaybackSpeed(speed)
         chrome.speed = speed
     }
+
+    /** The top bar's actions, also listed in the More panel. */
+    private fun menu(state: PlayerUiState) = playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this)
 
     private fun save(block: suspend SettingsRepository.() -> Unit) {
         lifecycleScope.launch { settingsRepository.block() }
@@ -969,9 +977,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                         TopBar(
                             title = state.title,
                             subtitle = state.current?.let { PlayerViewModel.describe(it) },
-                            hasChapters = state.chapters.isNotEmpty(),
-                            hasSources = state.candidates.size > 1,
-                            keepScreenOn = settings.keepScreenOn,
+                            menu = menu(state),
                             actions = this@PlayerActivity,
                         )
                     }
@@ -1069,7 +1075,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     if (stream.key != state.currentKey) vm.switchTo(stream)
                 }
                 // Each opens its own panel or acts; picture in picture closes this first (panels aren't drawn in PiP).
-                Panel.MORE -> morePanel(playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this@PlayerActivity).map { a ->
+                Panel.MORE -> morePanel(menu(state).map { a ->
                     a.copy(run = { close(); a.run() })
                 })
                 Panel.NONE -> Unit
@@ -1207,6 +1213,8 @@ internal class PinningCacheEvictor(private val maxBytes: Long) : CacheEvictor {
         if (a.lastTouchTimestamp != b.lastTouchTimestamp) a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp) else a.compareTo(b)
     }
     private var size = 0L
+    /** Bytes cached per key, so eviction stops at once when only the pinned episode is left. */
+    private val bytesByKey = HashMap<String, Long>()
 
     override fun requiresCacheSpanTouches() = true
     override fun onCacheInitialized() = Unit
@@ -1216,24 +1224,36 @@ internal class PinningCacheEvictor(private val maxBytes: Long) : CacheEvictor {
     }
 
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        spans.add(span)
-        size += span.length
+        track(span)
         evict(cache, 0)
     }
 
-    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        spans.remove(span)
-        size -= span.length
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) = untrack(span)
+
+    /** A read: the span moves up in the order. Evicts too, so what was unpinned goes even while nothing is written. */
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+        untrack(oldSpan)
+        track(newSpan)
+        evict(cache, 0)
     }
 
-    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        onSpanRemoved(cache, oldSpan)
-        onSpanAdded(cache, newSpan)
+    private fun track(span: CacheSpan) {
+        spans.add(span)
+        size += span.length
+        bytesByKey.merge(span.key, span.length) { a, b -> a + b }
+    }
+
+    private fun untrack(span: CacheSpan) {
+        spans.remove(span)
+        size -= span.length
+        bytesByKey.computeIfPresent(span.key) { _, bytes -> (bytes - span.length).takeIf { it > 0 } }
     }
 
     private fun evict(cache: Cache, required: Long) {
         while (size + required > maxBytes) {
             val keep = pinned
+            // Only the pinned episode is left: nothing to evict, without walking its spans.
+            if (keep != null && size <= (bytesByKey[keep] ?: 0)) return
             val oldest = spans.firstOrNull { it.key != keep } ?: return
             cache.removeSpan(oldest)
         }

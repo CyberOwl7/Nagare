@@ -412,8 +412,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             torrent = TorrentSettings(
                 maxConnections = p[K.maxConnections] ?: d.torrent.maxConnections,
                 uploadLimitKiBps = p[K.uploadLimit] ?: d.torrent.uploadLimitKiBps,
-                // Background downloads must survive being played: kept while they're on, whatever the switch says.
-                keepFiles = (p[K.keepFiles] ?: d.torrent.keepFiles) || (p[K.alertAutoDownload] ?: d.alerts.autoDownload),
+                keepFiles = p[K.keepFiles] ?: d.torrent.keepFiles,
                 cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
                 preload = p[K.preload] ?: d.torrent.preload,
@@ -589,7 +588,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setAlertGroupsOnly(v: Boolean) = store.edit { it[K.alertGroupsOnly] = v }
     suspend fun setAlertStatuses(v: Set<ListStatus>) = store.edit { it[K.alertStatuses] = v.joinToString(",") { s -> s.name } }
     suspend fun setAlertInterval(minutes: Int) = store.edit { it[K.alertInterval] = minutes.coerceIn(15, 24 * 60) }
-    /** Background downloads keep what they fetch, so turning them on also keeps played files (the cache limit applies). */
+    /**
+     * Turning background downloads on also turns on keeping played files (the cache limit applies). The engine keeps
+     * what was downloaded in the background either way.
+     */
     suspend fun setAutoDownload(v: Boolean) = store.edit {
         it[K.alertAutoDownload] = v
         if (v) it[K.keepFiles] = true

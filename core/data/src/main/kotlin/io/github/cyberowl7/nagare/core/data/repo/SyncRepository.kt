@@ -291,6 +291,23 @@ class SyncRepository @Inject constructor(
 private const val MAX_ATTEMPTS = 5
 
 /** A short, readable reason for a failed sync or import. */
+/** What a sync did, in a line for a message. */
+fun SyncOutcome.message(): String = when (this) {
+    is SyncOutcome.Done -> "Synced: $pushed sent, $pulled updated from AniList"
+    is SyncOutcome.Imported -> result.message()
+    SyncOutcome.NotLoggedIn -> "Log in to AniList first"
+}
+
+/** What an import or download changed, in a line for a message. */
+fun ImportResult.message(): String = when {
+    changed == 0 -> "$total shows from $userName; your library already matched"
+    else -> listOfNotNull(
+        "$added added".takeIf { added > 0 },
+        "$updated updated".takeIf { updated > 0 },
+        "$removed removed".takeIf { removed > 0 },
+    ).joinToString(", ", prefix = "From $userName: ")
+}
+
 fun describe(e: Throwable): String = when (e) {
     is AniListAuthException -> "AniList rejected the login. Log in again."
     is AniListRateLimitException -> "AniList is rate-limiting requests; it will retry in a minute"

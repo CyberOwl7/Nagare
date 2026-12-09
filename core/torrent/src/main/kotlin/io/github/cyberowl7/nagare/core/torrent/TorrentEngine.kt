@@ -134,6 +134,8 @@ class TorrentStream internal constructor(
     internal val alertKey: String = infoHash,
     /** Keeps the swarm on the pieces the player waits for: the start-up pieces, a seek's target, a stuck piece. */
     internal val hold: PieceHold? = null,
+    /** Data that was on disk before this stream (a background download, a kept episode): stays when it closes. */
+    internal val keptBefore: Boolean = false,
 ) {
     /** The whole file is downloaded, so it needs no more bandwidth (a preload may have it then). */
     @Volatile
@@ -426,8 +428,7 @@ class TorrentEngine(
         resumeAt: Double?,
     ): TorrentStream {
         val openedAt = System.currentTimeMillis()
-        val hash = source.infoHash.lowercase()
-        if (!StreamSource.isInfoHash(hash)) throw failOpen(IOException("Not a torrent info hash: $hash"), "")
+        val hash = source.validHash ?: throw failOpen(IOException("Not a torrent info hash: ${source.infoHash}"), "")
         start()
         active?.let { close(it) }
         // Takes the torrent over from whoever has it: a preload or background download of it stops touching it,
@@ -439,10 +440,17 @@ class TorrentEngine(
             // Reopening a torrent that was just closed (Retry, the next episode of a batch) takes over its handle, or
             // waits until libtorrent has finished removing it, so the two never share files mid-removal.
             if (displaced is Teardown) displaced.reclaimOrAwait()
-            // Data kept from before (a background download, a kept episode) stays if this open fails or is called off.
-            val keepOnFailure = settings.keepFiles || displaced is Download ||
-                File(saveDir, hash).walkBottomUp().any { it.isFile }
-            val dir = File(saveDir, hash).apply { mkdirs() }
+            // Data kept from before (a background download, a kept episode) stays, whatever "keep files" says: if this
+            // open fails or is called off, and when the stream closes. Kept data has its piece list beside it, written
+            // whenever a torrent leaves with its files kept; what a killed process left behind has none.
+            val dir = File(saveDir, hash)
+            val keptBefore = when (displaced) {
+                is Download -> true
+                is Teardown -> displaced.keepFiles
+                else -> haveFile(hash).isFile
+            }
+            val keepOnFailure = settings.keepFiles || keptBefore
+            dir.mkdirs()
             dir.setLastModified(System.currentTimeMillis())
 
             // A preloaded torrent is taken over as it is: metadata known, the first pieces maybe already on disk.
@@ -470,7 +478,7 @@ class TorrentEngine(
             preloaded?.job?.cancel()
 
             return try {
-                stream(handle, dir, hash, source, episode, openedAt, resumeAt)
+                stream(handle, dir, hash, source, episode, openedAt, resumeAt, keptBefore)
             } catch (e: Exception) {
                 // Metadata arrived, but there's nothing to play in it: don't leave the whole torrent downloading.
                 withContext(NonCancellable) { removeTorrent(hash, keepFiles = keepOnFailure) }
@@ -501,6 +509,7 @@ class TorrentEngine(
         episode: Int?,
         openedAt: Long,
         resumeAt: Double?,
+        keptBefore: Boolean,
     ): TorrentStream {
         val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
         val storage = info.files()
@@ -564,7 +573,7 @@ class TorrentEngine(
                 "${(reader.firstPiece..reader.lastPieceOfFile).count(access::havePiece)} already on disk; start-up pieces $startup; " +
                 "${System.currentTimeMillis() - openedAt} ms since asked"
         }
-        val stream = TorrentStream(hash, file, url, reader, handle, alertKey, hold)
+        val stream = TorrentStream(hash, file, url, reader, handle, alertKey, hold, keptBefore)
         claim(hash, Owner.Streaming(stream))
         currentRate = 0
         startStats(stream, openedAt)
@@ -748,8 +757,7 @@ class TorrentEngine(
         metadataTimeoutMs: Long = DOWNLOAD_METADATA_TIMEOUT_MS,
         onProgress: (DownloadProgress) -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
-        val hash = source.infoHash.lowercase()
-        if (!StreamSource.isInfoHash(hash)) throw IOException("Not a torrent info hash: $hash")
+        val hash = source.validHash ?: throw IOException("Not a torrent info hash: ${source.infoHash}")
         start()
         val download = Download()
         val displaced = synchronized(claimLock) {
@@ -824,8 +832,7 @@ class TorrentEngine(
      */
     fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?) {
         if (!settings.preload) return
-        val hash = source.infoHash.lowercase()
-        if (!StreamSource.isInfoHash(hash)) return
+        val hash = source.validHash ?: return
         val preload = Preload()
         synchronized(claimLock) {
             // The episode after the current one in the same batch: nothing to preload. Its file is skipped while another
@@ -878,7 +885,7 @@ class TorrentEngine(
             } catch (_: Exception) {
                 // A preload that fails (no peers, cancelled) just isn't there; open() starts from scratch.
             } finally {
-                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles) }
+                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles || haveFile(hash).isFile) }
             }
         }
     }
@@ -920,7 +927,7 @@ class TorrentEngine(
      */
     fun close(stream: TorrentStream) {
         DebugLog.log("torrent") { "close ${stream.infoHash}" }
-        val teardown = Teardown(stream.infoHash, settings.keepFiles)
+        val teardown = Teardown(stream.infoHash, settings.keepFiles || stream.keptBefore)
         // In one step, so a preload never finds the torrent neither streaming nor leaving, and takes it over. A
         // stream closed again after its torrent was reopened (or taken over) leaves the torrent to its new owner.
         val (owned, wasActive) = synchronized(claimLock) {

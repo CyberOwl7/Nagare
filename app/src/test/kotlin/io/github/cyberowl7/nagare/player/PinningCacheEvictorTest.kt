@@ -33,6 +33,17 @@ class PinningCacheEvictorTest {
     }
 
     @Test
+    fun `a read moves a span up the order without evicting`() {
+        val a = CacheSpan("a", 0, 40, 1, File("a-0"))
+        evictor.onSpanAdded(cache, a)
+        add("b", 0, 40, touched = 2)
+        evictor.onSpanTouched(cache, a, CacheSpan("a", 0, 40, 3, File("a-0")))
+        assertEquals(emptyList<String>(), removed)
+        add("c", 0, 40, touched = 4)
+        assertEquals("b is now the least recently used", listOf("b@0"), removed)
+    }
+
+    @Test
     fun `keeps the pinned episode whole, even over the limit, until it's unpinned`() {
         evictor.pinned = "episode"
         add("other", 0, 30, touched = 1)

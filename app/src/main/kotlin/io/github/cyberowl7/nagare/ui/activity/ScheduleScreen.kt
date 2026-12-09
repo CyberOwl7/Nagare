@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.activity
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -31,8 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -190,7 +190,7 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Schedule") },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
         )
         if (!state.loaded) return@Column
         val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
@@ -341,14 +341,13 @@ private fun AiringRow(
         }
         // Alerts are about what's still to come.
         if (!past) {
-            Hint(if (muted) "Alerts off" else "Alerts on") {
-                IconButton(onClick = onToggleMuted) {
-                    Icon(
-                        if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                        contentDescription = if (muted) "Alerts off" else "Alerts on",
-                        tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                    )
-                }
+            // No hold-for-name hint: one per airing in a long list costs more than it tells.
+            IconButton(onClick = onToggleMuted) {
+                Icon(
+                    if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                    contentDescription = if (muted) "Alerts off" else "Alerts on",
+                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

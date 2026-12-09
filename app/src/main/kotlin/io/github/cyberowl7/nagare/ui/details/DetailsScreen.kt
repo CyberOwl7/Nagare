@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.ui.details
 
 import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -461,24 +462,21 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
             }
             Spacer(Modifier.weight(1f))
             if (state.entry != null && (anime.status == AiringStatus.RELEASING || anime.status == AiringStatus.NOT_YET_RELEASED)) {
-                Hint(if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on") {
-                    IconButton(onClick = { vm.toggleAlerts() }) {
-                        Icon(
-                            if (state.alertsMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                            contentDescription = if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
-                            tint = if (state.alertsMuted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                HintIconButton(
+                    if (state.alertsMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                    if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
+                    { vm.toggleAlerts() },
+                    tint = if (state.alertsMuted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                )
             }
             if (state.entry != null && !anime.isMovie) {
                 val progress = state.entry.progress
-                Hint("One episode less") { IconButton(onClick = { vm.setProgress(progress - 1) }, enabled = progress > 0) { Icon(Icons.Filled.Remove, "One episode less") } }
+                HintIconButton(Icons.Filled.Remove, "One episode less", { vm.setProgress(progress - 1) }, enabled = progress > 0)
                 Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
-                Hint("One episode more") { IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "One episode more") } }
+                HintIconButton(Icons.Filled.Add, "One episode more", { vm.setProgress(progress + 1) })
             }
             // The action card of Discover and Activity, for this show: watch later, remind, ignore, hide...
-            Hint("More actions") { IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "More actions") } }
+            HintIconButton(Icons.Filled.MoreVert, "More actions", onMore)
         }
     }
 }
@@ -692,10 +690,9 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
                 stream.tags.forEach { Badge(it.label) }
             }
         }
-        Hint("Open in another player", Modifier.offset(x = 8.dp)) {
-            IconButton(onClick = onExternal, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
-            }
+        // No hold-for-name hint: one per stream in a long list costs more than it tells.
+        IconButton(onClick = onExternal, modifier = Modifier.offset(x = 8.dp).size(40.dp)) {
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
         }
     }
 }
