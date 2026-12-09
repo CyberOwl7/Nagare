@@ -164,6 +164,7 @@ class PlayerControlsTest {
         compose.waitForIdle()
         assertEquals(listOf("showUnlock"), calls)
         compose.onNodeWithContentDescription("Unlock").performClick()
-        assertEquals(listOf("showUnlock", "unlock"), calls)
+        assertEquals("unlock", calls.last())
+        assertTrue("nothing under the lock reacted", "togglePlay" !in calls)
     }
 }

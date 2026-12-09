@@ -426,10 +426,8 @@ private val SeekRing = listOf(
 @Composable
 private fun SeekButton(deltaMs: Long, icon: ImageVector, size: Dp, actions: PlayerActions, modifier: Modifier = Modifier) {
     val label = (if (deltaMs < 0) "Back " else "Forward ") + "${abs(deltaMs) / 1000} seconds"
-    Hint(label, modifier) {
-        IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = Modifier.size(size)) {
-            Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
-        }
+    IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = modifier.size(size)) {
+        Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
     }
 }
 
@@ -675,19 +673,19 @@ private fun Level(icon: ImageVector, label: String, level: Float) {
 }
 
 /**
- * Over the locked player: takes every touch, so nothing reacts while the screen is wiped. A touch shows the unlock
- * button for a moment ([PlayerActions.showUnlock]); only that button does anything.
+ * Over the locked player: on top of everything, so it gets every touch and nothing under it reacts while the screen
+ * is wiped. A touch shows the unlock button for a moment ([PlayerActions.showUnlock]); only that button does anything.
+ * The touches aren't consumed here: that would cancel the unlock button's own tap.
  */
 @Composable
 fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifier = Modifier) {
     Box(
         modifier.fillMaxSize().pointerInput(actions) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false).consume()
+                awaitFirstDown(requireUnconsumed = false)
                 actions.showUnlock()
                 do {
                     val event = awaitPointerEvent()
-                    event.changes.forEach { it.consume() }
                 } while (event.changes.any { it.pressed })
             }
         },
