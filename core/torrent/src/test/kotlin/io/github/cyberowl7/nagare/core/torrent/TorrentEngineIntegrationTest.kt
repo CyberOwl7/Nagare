@@ -4,6 +4,8 @@ import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -81,6 +83,10 @@ class TorrentEngineIntegrationTest {
             engine = e
             seeded?.let { e.extraPeers = listOf("127.0.0.1:${it.port}") }
         }
+
+    /** Whether [hash] has a torrent in [e]'s session. */
+    private fun inSession(e: TorrentEngine, hash: String): Boolean =
+        TorrentEngine::class.java.getDeclaredMethod("findHandle", String::class.java).apply { isAccessible = true }.invoke(e, hash) != null
 
     private fun readAll(url: String): ByteArray =
         (URL(url).openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }.inputStream.readBytes()
@@ -231,6 +237,51 @@ class TorrentEngineIntegrationTest {
         assertThat(job.isCancelled).isTrue()
         // Not turned into a "no peers" error.
         assertThat(e.stats.value).isNull()
+    }
+
+    @Test
+    fun `a stream that takes over a failing download keeps waiting for its own metadata`() = runBlocking {
+        val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
+        assumeTrue("libtorrent native library unavailable", nativeError == null)
+        val e = engine()
+        val nobody = StreamSource.Torrent("0123456789abcdef0123456789abcdef01234568")
+        val download = async(Dispatchers.IO) { runCatching { e.download(nobody, 1, "Nobody", metadataTimeoutMs = 1_000) } }
+        delay(500)
+        // The download gives up while this waits; its clean-up mustn't call off this stream's wait.
+        val opened = runCatching { e.open(nobody, 1, "Nobody", metadataTimeoutMs = 3_000) }.exceptionOrNull()
+        assertThat(opened).isInstanceOf(java.io.IOException::class.java)
+        assertThat(opened!!.message).contains("no reachable peers")
+        assertThat(download.await().isFailure).isTrue()
+    }
+
+    @Test
+    fun `an add given up on before it lands in the session leaves it once it does`() = runBlocking {
+        val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
+        assumeTrue("libtorrent native library unavailable", nativeError == null)
+        val e = engine()
+        val nobody = StreamSource.Torrent("0123456789abcdef0123456789abcdef01234569")
+        runCatching { e.open(nobody, 1, "Nobody", metadataTimeoutMs = 200) } // starts the session
+        // Called off at once, many times: some of these land between asking libtorrent to add it and the add.
+        repeat(40) { i ->
+            val job = launch(Dispatchers.IO) { e.open(nobody, 1, "Nobody", metadataTimeoutMs = 30_000) }
+            Thread.sleep(i % 4L)
+            job.cancelAndJoin()
+        }
+        val deadline = System.currentTimeMillis() + 20_000
+        while (inSession(e, nobody.infoHash) && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertThat(inSession(e, nobody.infoHash)).isFalse()
+    }
+
+    @Test
+    fun `a background download of a torrent being streamed returns at once`() = runBlocking {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(e.downloadBusy(source)).isTrue()
+        assertThat(e.download(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)).isFalse()
+        e.close(stream)
+        assertThat(e.downloadBusy(source)).isFalse()
     }
 
     @Test

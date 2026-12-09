@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -987,6 +989,9 @@ class TorrentEngine(
         val pending = synchronized(claimLock) { owners.values.filterIsInstance<Teardown>() }
         pending.forEach { it.now.complete(Unit) }
         runBlocking { pending.forEach { it.job?.join() } }
+        // Whatever else still runs (a preload another owner took over, an add being watched for) mustn't touch the
+        // session once it's stopped: libtorrent crashes the process then.
+        runBlocking { scope.coroutineContext.job.children.toList().forEach { it.cancelAndJoin() } }
         server.stop()
         sessionOrNull?.takeIf { it.isRunning }?.let { session ->
             stateFile?.let { file -> runCatching { session.saveState()?.let(file::writeBytes) } }
@@ -1079,8 +1084,10 @@ class TorrentEngine(
     private fun existingHandle(hash: String): TorrentHandle? =
         findHandle(hash)?.takeIf { it.torrentFile() != null }
 
-    private fun findHandle(hash: String): TorrentHandle? =
-        runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { session.find(it) }?.takeIf { it.isValid }
+    private fun findHandle(hash: String): TorrentHandle? {
+        val running = sessionOrNull?.takeIf { it.isRunning } ?: return null // a stopped session can't be asked
+        return runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { running.find(it) }?.takeIf { it.isValid }
+    }
 
     /**
      * Waits until libtorrent has applied file [priorities] set on [handle]. It applies them when a disk job comes back
