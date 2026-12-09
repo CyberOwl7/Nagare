@@ -518,7 +518,11 @@ fun SettingsScreen(
                         " (a network's own limit comes first)",
                     s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
                 ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
-                SwitchRow("Keep downloaded episodes", s.torrent.keepFiles, hint = "Watched episodes stay until the cache limit is reached") { v ->
+                SwitchRow(
+                    "Keep downloaded episodes", s.torrent.keepFiles,
+                    hint = if (s.alerts.autoDownload) "Always on while new episodes download automatically"
+                    else "Watched episodes stay until the cache limit is reached",
+                ) { v ->
                     vm.update { setKeepFiles(v) }
                 }
 

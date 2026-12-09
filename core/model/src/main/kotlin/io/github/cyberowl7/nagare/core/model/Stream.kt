@@ -18,6 +18,13 @@ sealed interface StreamSource {
 
     /** A direct HTTP(S) URL, e.g. a debrid link an addon resolved for you. */
     data class Http(val url: String, val headers: Map<String, String> = emptyMap()) : StreamSource
+
+    companion object {
+        private val INFO_HASH = Regex("[0-9a-fA-F]{40}")
+
+        /** Whether [hash] is a v1 info hash in hex, the form the torrent engine takes (and names directories by). */
+        fun isInfoHash(hash: String): Boolean = INFO_HASH.matches(hash)
+    }
 }
 
 enum class Quality(val label: String, val height: Int) {

@@ -426,9 +426,10 @@ class TorrentEngine(
         resumeAt: Double?,
     ): TorrentStream {
         val openedAt = System.currentTimeMillis()
+        val hash = source.infoHash.lowercase()
+        if (!StreamSource.isInfoHash(hash)) throw failOpen(IOException("Not a torrent info hash: $hash"), "")
         start()
         active?.let { close(it) }
-        val hash = source.infoHash.lowercase()
         // Takes the torrent over from whoever has it: a preload or background download of it stops touching it,
         // and no new one starts on it until the stream is gone.
         val opening = Owner.Opening()
@@ -438,6 +439,9 @@ class TorrentEngine(
             // Reopening a torrent that was just closed (Retry, the next episode of a batch) takes over its handle, or
             // waits until libtorrent has finished removing it, so the two never share files mid-removal.
             if (displaced is Teardown) displaced.reclaimOrAwait()
+            // Data kept from before (a background download, a kept episode) stays if this open fails or is called off.
+            val keepOnFailure = settings.keepFiles || displaced is Download ||
+                File(saveDir, hash).walkBottomUp().any { it.isFile }
             val dir = File(saveDir, hash).apply { mkdirs() }
             dir.setLastModified(System.currentTimeMillis())
 
@@ -449,7 +453,7 @@ class TorrentEngine(
             } catch (e: Exception) {
                 // A preload's add that this joined goes too; nobody else may wait on it.
                 metadataWaiters.remove(hash)?.cancel()
-                withContext(NonCancellable) { removeTorrent(hash, keepFiles = false) }
+                withContext(NonCancellable) { removeTorrent(hash, keepFiles = keepOnFailure) }
                 // Only a timeout means nobody could send the metadata; report anything else as what it is.
                 when (e) {
                     is TimeoutCancellationException -> {
@@ -469,7 +473,7 @@ class TorrentEngine(
                 stream(handle, dir, hash, source, episode, openedAt, resumeAt)
             } catch (e: Exception) {
                 // Metadata arrived, but there's nothing to play in it: don't leave the whole torrent downloading.
-                withContext(NonCancellable) { removeTorrent(hash, keepFiles = false) }
+                withContext(NonCancellable) { removeTorrent(hash, keepFiles = keepOnFailure) }
                 if (e is CancellationException) {
                     _stats.value = null
                     throw e
@@ -744,8 +748,9 @@ class TorrentEngine(
         metadataTimeoutMs: Long = DOWNLOAD_METADATA_TIMEOUT_MS,
         onProgress: (DownloadProgress) -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
-        start()
         val hash = source.infoHash.lowercase()
+        if (!StreamSource.isInfoHash(hash)) throw IOException("Not a torrent info hash: $hash")
+        start()
         val download = Download()
         val displaced = synchronized(claimLock) {
             when (owners[hash]) {
@@ -820,6 +825,7 @@ class TorrentEngine(
     fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?) {
         if (!settings.preload) return
         val hash = source.infoHash.lowercase()
+        if (!StreamSource.isInfoHash(hash)) return
         val preload = Preload()
         synchronized(claimLock) {
             // The episode after the current one in the same batch: nothing to preload. Its file is skipped while another
@@ -1031,7 +1037,7 @@ class TorrentEngine(
         findHandle(hash)?.takeIf { it.torrentFile() != null }
 
     private fun findHandle(hash: String): TorrentHandle? =
-        session.find(Sha1Hash.parseHex(hash))?.takeIf { it.isValid }
+        runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { session.find(it) }?.takeIf { it.isValid }
 
     /**
      * Waits until libtorrent has applied file [priorities] set on [handle]. It applies them when a disk job comes back

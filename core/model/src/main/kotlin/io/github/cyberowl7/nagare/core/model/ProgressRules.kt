@@ -49,7 +49,6 @@ object ProgressRules {
         return current.copy(status = status, progress = episode, updatedAt = now)
     }
 
-    /** The episode to offer next: the first unwatched one after the list progress, if it exists. */
     /**
      * How far a show is watched: its list progress, or further when later episodes were watched. On a rewatch
      * (REPEATING) only the list's progress counts: the episodes stay marked from the first time.
@@ -75,6 +74,7 @@ object ProgressRules {
         }.maxByOrNull { it.updatedAt }
     }
 
+    /** The episode to offer next: the first unwatched one after the list progress, if it exists. */
     fun nextEpisode(progress: Int, available: Int?): Int? {
         val next = progress + 1
         return if (available == null || next <= available) next else null
