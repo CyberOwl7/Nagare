@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.details
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -418,11 +419,13 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                     }
                 }
                 if (state.autoPick) {
-                    FilledTonalIconButton(
-                        onClick = { vm.openStreams(ep) },
-                        modifier = Modifier.padding(start = 8.dp).size(52.dp),
-                        shape = MaterialTheme.shapes.medium,
-                    ) { Icon(Icons.Filled.Layers, contentDescription = "Choose a source") }
+                    Hint("Choose a source", Modifier.padding(start = 8.dp)) {
+                        FilledTonalIconButton(
+                            onClick = { vm.openStreams(ep) },
+                            modifier = Modifier.size(52.dp),
+                            shape = MaterialTheme.shapes.medium,
+                        ) { Icon(Icons.Filled.Layers, contentDescription = "Choose a source") }
+                    }
                 }
             }
         }
@@ -458,22 +461,24 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
             }
             Spacer(Modifier.weight(1f))
             if (state.entry != null && (anime.status == AiringStatus.RELEASING || anime.status == AiringStatus.NOT_YET_RELEASED)) {
-                IconButton(onClick = { vm.toggleAlerts() }) {
-                    Icon(
-                        if (state.alertsMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                        contentDescription = if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
-                        tint = if (state.alertsMuted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                    )
+                Hint(if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on") {
+                    IconButton(onClick = { vm.toggleAlerts() }) {
+                        Icon(
+                            if (state.alertsMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                            contentDescription = if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
+                            tint = if (state.alertsMuted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
             if (state.entry != null && !anime.isMovie) {
                 val progress = state.entry.progress
-                IconButton(onClick = { vm.setProgress(progress - 1) }, enabled = progress > 0) { Icon(Icons.Filled.Remove, "One episode less") }
+                Hint("One episode less") { IconButton(onClick = { vm.setProgress(progress - 1) }, enabled = progress > 0) { Icon(Icons.Filled.Remove, "One episode less") } }
                 Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
-                IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "One episode more") }
+                Hint("One episode more") { IconButton(onClick = { vm.setProgress(progress + 1) }) { Icon(Icons.Filled.Add, "One episode more") } }
             }
             // The action card of Discover and Activity, for this show: watch later, remind, ignore, hide...
-            IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "More actions") }
+            Hint("More actions") { IconButton(onClick = onMore) { Icon(Icons.Filled.MoreVert, "More actions") } }
         }
     }
 }
@@ -687,8 +692,10 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
                 stream.tags.forEach { Badge(it.label) }
             }
         }
-        IconButton(onClick = onExternal, modifier = Modifier.size(40.dp).offset(x = 8.dp)) {
-            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
+        Hint("Open in another player", Modifier.offset(x = 8.dp)) {
+            IconButton(onClick = onExternal, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another player")
+            }
         }
     }
 }

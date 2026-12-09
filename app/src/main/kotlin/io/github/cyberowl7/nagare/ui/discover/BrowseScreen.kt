@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.discover
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -121,7 +122,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(state.title) },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
         )
         when {
             state.items.isEmpty() && state.error != null -> MessageBox(state.error!!, actionLabel = "Retry", onAction = vm::loadMore)

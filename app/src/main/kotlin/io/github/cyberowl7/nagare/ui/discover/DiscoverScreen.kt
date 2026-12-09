@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.discover
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -413,12 +414,14 @@ private fun FeedEditor(
                         modifier = Modifier.weight(1f),
                         color = if (row.visible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    IconButton(onClick = { onChange { it.move(row.key, -1) } }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
-                    IconButton(onClick = { onChange { it.move(row.key, 1) } }, enabled = i < feed.rows.lastIndex) {
-                        Icon(Icons.Filled.KeyboardArrowDown, "Move down")
+                    Hint("Move up") { IconButton(onClick = { onChange { it.move(row.key, -1) } }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") } }
+                    Hint("Move down") {
+                        IconButton(onClick = { onChange { it.move(row.key, 1) } }, enabled = i < feed.rows.lastIndex) {
+                            Icon(Icons.Filled.KeyboardArrowDown, "Move down")
+                        }
                     }
                     if (row.genre != null) {
-                        IconButton(onClick = { onChange { it.removeGenre(row.genre!!) } }) { Icon(Icons.Filled.Close, "Remove") }
+                        Hint("Remove") { IconButton(onClick = { onChange { it.removeGenre(row.genre!!) } }) { Icon(Icons.Filled.Close, "Remove") } }
                     }
                 }
             }
@@ -450,7 +453,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         placeholder = { Text("Search anime") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
-            if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") }
+            if (query.isNotEmpty()) Hint("Clear") { IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") } }
         },
         singleLine = true,
         shape = CircleShape,

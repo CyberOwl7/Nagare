@@ -85,7 +85,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -122,6 +124,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.TreeSet
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -164,6 +167,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         override fun handleOnBackPressed() = back()
     }
 
+    /** Locked: Back does nothing but show the unlock button. Added after [backToPip], so it goes first. */
+    private val lockedBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = showUnlock()
+    }
+    private var unlockJob: Job? = null
+
     /** The video track was turned off for sound-only playback in the background. */
     private var videoOffInBackground = false
     private var settings by mutableStateOf(AppSettings())
@@ -200,6 +209,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
         onBackPressedDispatcher.addCallback(this, backToPip)
+        onBackPressedDispatcher.addCallback(this, lockedBack)
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PipControls.ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         playerView = PlayerView(this).apply {
@@ -228,6 +238,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     backToPip.isEnabled = it.pipOnBack
                     playerSession?.update(it, vm.state.value.hasNextEpisode)
                     updatePip()
+                    updateKeepScreenOn()
                 }
             }
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -310,7 +321,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     readyGeneration = loadedGeneration
                     vm.onReady(loadedGeneration, duration)
                 }
-                if (state == Player.STATE_ENDED) vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0))
+                if (state == Player.STATE_ENDED) {
+                    MediaCache.pin(null)
+                    vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0))
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -363,6 +377,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
         useCache = !isTorrent
+        // What's downloaded of this episode stays in the cache until it ends or the player closes.
+        MediaCache.pin(if (isTorrent) null else media.url)
         chrome.handledSkips = emptySet()
         lastChapter = null
         httpFactory.setDefaultRequestProperties(media.headers)
@@ -580,6 +596,42 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.interaction++
     }
 
+    override fun lock() {
+        chrome.panel = Panel.NONE
+        chrome.controlsVisible = false
+        chrome.locked = true
+        lockedBack.isEnabled = true
+        hideSystemBars()
+        showUnlock()
+    }
+
+    override fun unlock() {
+        unlockJob?.cancel()
+        chrome.locked = false
+        chrome.unlockShown = false
+        lockedBack.isEnabled = false
+        chrome.controlsVisible = true
+        touched()
+    }
+
+    override fun showUnlock() {
+        if (!chrome.locked) return
+        chrome.unlockShown = true
+        unlockJob?.cancel()
+        unlockJob = lifecycleScope.launch {
+            delay(UNLOCK_SHOWN_MS)
+            chrome.unlockShown = false
+        }
+    }
+
+    override fun toggleKeepScreenOn() {
+        val on = !settings.keepScreenOn
+        settings = settings.copy(keepScreenOn = on)
+        updateKeepScreenOn()
+        save { setKeepScreenOn(on) }
+        showMessage(if (on) "The screen stays on while the player is open" else "The screen may sleep while paused")
+    }
+
     override fun gestureStart(kind: GestureKind) {
         when (kind) {
             GestureKind.SEEK -> {
@@ -718,6 +770,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** Keyboards, remotes and game pads: space/K play or pause, J/L and the arrows seek, media keys work. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // Locked: no key does anything but the volume keys (the system's own).
+        if (chrome.locked && keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
+            showUnlock()
+            return true
+        }
         val handled = when (keyCode) {
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
                 togglePlay()
@@ -805,6 +862,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onDestroy() {
         saveProgress()
+        if (isFinishing) MediaCache.pin(null)
         runCatching { unregisterReceiver(pipReceiver) }
         playerSession?.release()
         playerSession = null
@@ -821,7 +879,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun updateKeepScreenOn() {
         val p = player
         val playing = p != null && p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED
-        val on = vm.state.value.resolving || playing
+        val on = settings.keepScreenOn || vm.state.value.resolving || playing
         if (on == keepingScreenOn) return
         keepingScreenOn = on
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -892,6 +950,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             val loading = (state.resolving || !c.firstFrame) && state.error == null
             if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
+            // Locked: only the unlock button reacts (the video plays on underneath).
+            if (c.locked) {
+                LockedOverlay(c, this@PlayerActivity)
+                return@Box
+            }
 
             Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.gestures))
             DoubleTapBadge(
@@ -908,6 +971,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                             subtitle = state.current?.let { PlayerViewModel.describe(it) },
                             hasChapters = state.chapters.isNotEmpty(),
                             hasSources = state.candidates.size > 1,
+                            keepScreenOn = settings.keepScreenOn,
                             actions = this@PlayerActivity,
                         )
                     }
@@ -1005,7 +1069,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     if (stream.key != state.currentKey) vm.switchTo(stream)
                 }
                 // Each opens its own panel or acts; picture in picture closes this first (panels aren't drawn in PiP).
-                Panel.MORE -> morePanel(playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, this@PlayerActivity).map { a ->
+                Panel.MORE -> morePanel(playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this@PlayerActivity).map { a ->
                     a.copy(run = { close(); a.run() })
                 })
                 Panel.NONE -> Unit
@@ -1091,6 +1155,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         const val EXTRA_REQUEST = "request"
         private const val TAG = "NagarePlayer"
         private const val CONTROLS_TIMEOUT_MS = 4_000L
+
+        /** How long the unlock button stays after a touch on the locked player. */
+        private const val UNLOCK_SHOWN_MS = 3_000L
         private const val SWIPE_SEEK_RANGE_MS = 90_000L
         /** An episode or close swipe acts once it has crossed this share of the screen. */
         private const val ACTION_SWIPE_SHARE = 0.2f
@@ -1115,9 +1182,61 @@ object MediaCache {
     fun get(context: Context): SimpleCache = cache ?: synchronized(this) {
         cache ?: SimpleCache(
             File(context.applicationContext.cacheDir, "media"),
-            LeastRecentlyUsedCacheEvictor(MAX_BYTES),
+            evictor,
             StandaloneDatabaseProvider(context.applicationContext),
         ).also { cache = it }
+    }
+
+    private val evictor = PinningCacheEvictor(MAX_BYTES)
+
+    /** Keeps everything cached of the stream at [url] (the episode playing) until pinned to another, or to null. */
+    fun pin(url: String?) {
+        evictor.pinned = url
+    }
+}
+
+/**
+ * Least recently used first, like Media3's [androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor], but
+ * never [pinned]: the episode playing stays whole on disk however long it is, so seeking back (or coming back to a
+ * paused player) doesn't download it again. The cache may run over [maxBytes] by that episode until it's unpinned.
+ */
+@OptIn(UnstableApi::class)
+internal class PinningCacheEvictor(private val maxBytes: Long) : CacheEvictor {
+    @Volatile var pinned: String? = null
+    private val spans = TreeSet<CacheSpan> { a, b ->
+        if (a.lastTouchTimestamp != b.lastTouchTimestamp) a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp) else a.compareTo(b)
+    }
+    private var size = 0L
+
+    override fun requiresCacheSpanTouches() = true
+    override fun onCacheInitialized() = Unit
+
+    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+        if (length != C.LENGTH_UNSET.toLong()) evict(cache, length)
+    }
+
+    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+        spans.add(span)
+        size += span.length
+        evict(cache, 0)
+    }
+
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+        spans.remove(span)
+        size -= span.length
+    }
+
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+        onSpanRemoved(cache, oldSpan)
+        onSpanAdded(cache, newSpan)
+    }
+
+    private fun evict(cache: Cache, required: Long) {
+        while (size + required > maxBytes) {
+            val keep = pinned
+            val oldest = spans.firstOrNull { it.key != keep } ?: return
+            cache.removeSpan(oldest)
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -134,14 +135,16 @@ fun SettingsScreen(
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Settings") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
             actions = {
-                IconButton(onClick = { search = if (search == null) "" else null }) {
-                    Icon(if (search == null) Icons.Filled.Search else Icons.Filled.Close, contentDescription = if (search == null) "Search settings" else "Close search")
+                Hint(if (search == null) "Search settings" else "Close search") {
+                    IconButton(onClick = { search = if (search == null) "" else null }) {
+                        Icon(if (search == null) Icons.Filled.Search else Icons.Filled.Close, contentDescription = if (search == null) "Search settings" else "Close search")
+                    }
                 }
                 // A long page: jump straight to a section.
                 Box {
-                    IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") }
+                    Hint("Go to section") { IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") } }
                     MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
                         SETTINGS_LAYOUT.forEach { group ->
                             Text(

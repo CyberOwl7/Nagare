@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -130,7 +131,7 @@ fun SidePanel(
             ) {
                 Column(if (side) Modifier.safeDrawingPadding().padding(end = 8.dp) else Modifier.navigationBarsPadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                        if (onBack != null) Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
                         Text(
                             title,
                             style = MaterialTheme.typography.titleMedium,
@@ -138,7 +139,7 @@ fun SidePanel(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close") }
+                        Hint("Close") { IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close") } }
                     }
                     LazyColumn(contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp), content = content)
                 }

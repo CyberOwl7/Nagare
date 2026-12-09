@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -85,7 +86,7 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         TopAppBar(
             title = { Text("Log in to AniList") },
-            navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Cancel") } },
+            navigationIcon = { Hint("Cancel") { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Cancel") } } },
         )
         if (progress in 1..99 && login !is LoginState.Working) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
         Box(Modifier.fillMaxSize()) {

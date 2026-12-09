@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.home
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -132,21 +133,24 @@ fun PillTabBar(
                         label = "tabTint",
                     )
                     val showLabel = mode == TabLabels.All || (mode == TabLabels.SelectedOnly && isSelected)
-                    Row(
-                        Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }
-                            .clip(CircleShape)
-                            .semantics { this.selected = isSelected; role = Role.Tab }
-                            .clickable { onSelect(index) }
-                            .animateContentSize(Motion.move(Motion.SHORT))
-                            .padding(horizontal = if (compact) COMPACT_TAB_PADDING else TAB_PADDING, vertical = if (compact) 8.dp else 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(item.icon, if (showLabel) null else item.label, tint = tint, modifier = Modifier.size(TAB_ICON))
-                        if (showLabel) {
-                            Text(
-                                item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false,
-                                overflow = TextOverflow.Clip, modifier = Modifier.padding(start = TAB_GAP),
-                            )
+                    // Icon only: holding it pops up its name.
+                    Hint(item.label, Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }, enabled = !showLabel) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .semantics { this.selected = isSelected; role = Role.Tab }
+                                .clickable { onSelect(index) }
+                                .animateContentSize(Motion.move(Motion.SHORT))
+                                .padding(horizontal = if (compact) COMPACT_TAB_PADDING else TAB_PADDING, vertical = if (compact) 8.dp else 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(item.icon, if (showLabel) null else item.label, tint = tint, modifier = Modifier.size(TAB_ICON))
+                            if (showLabel) {
+                                Text(
+                                    item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false,
+                                    overflow = TextOverflow.Clip, modifier = Modifier.padding(start = TAB_GAP),
+                                )
+                            }
                         }
                     }
                 }
@@ -183,8 +187,10 @@ fun BarSurface(content: @Composable () -> Unit) {
 /** A round icon button as tall as a compact tab, so the header's pill matches the tab bar. */
 @Composable
 fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(COMPACT_ITEM).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(TAB_ICON + 4.dp))
+    Hint(label) {
+        Box(Modifier.size(COMPACT_ITEM).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(TAB_ICON + 4.dp))
+        }
     }
 }
 

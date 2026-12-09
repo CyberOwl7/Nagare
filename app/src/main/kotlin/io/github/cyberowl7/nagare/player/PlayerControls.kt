@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -40,7 +42,11 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -76,6 +82,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -146,6 +153,10 @@ class PlayerChrome {
     var doubleTapMs by mutableLongStateOf(0L)
     /** Bumped on every interaction, so the controls stay up while the user is busy. */
     var interaction by mutableLongStateOf(0L)
+    /** Locked: every touch is ignored (say, while wiping the screen) until unlocked with the unlock button. */
+    var locked by mutableStateOf(false)
+    /** While locked: the unlock button shows (for a few seconds after a touch). */
+    var unlockShown by mutableStateOf(false)
 }
 
 /** What the controls can ask the player to do. */
@@ -172,6 +183,13 @@ interface PlayerActions {
     fun holdEnd()
     /** A touch and hold is playing faster now (swipes wait until it ends). */
     val holding: Boolean
+    /** Ignores every touch until [unlock]. */
+    fun lock()
+    fun unlock()
+    /** While locked, a touch shows the unlock button for a moment. */
+    fun showUnlock()
+    /** Settings: the screen stays on while the player is open, paused included, or only while playing. */
+    fun toggleKeepScreenOn()
 }
 
 /** What a swipe on the video controls: continuously (seek, brightness, volume) or once on release (episode, close). */
@@ -299,12 +317,15 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
 data class PlayerMenuAction(val label: String, val icon: ImageVector, val run: () -> Unit)
 
 /** The player's actions, in top-bar order. */
-fun playerMenu(hasChapters: Boolean, hasSources: Boolean, actions: PlayerActions) = listOfNotNull(
+fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean, actions: PlayerActions) = listOfNotNull(
+    PlayerMenuAction("Lock the screen", Icons.Filled.Lock) { actions.lock() },
     PlayerMenuAction("Audio & subtitles", Icons.Filled.Subtitles) { actions.open(Panel.TRACKS) },
     PlayerMenuAction("Chapters", Icons.AutoMirrored.Filled.List) { actions.open(Panel.CHAPTERS) }.takeIf { hasChapters },
     PlayerMenuAction("Save frame", Icons.Filled.PhotoCamera) { actions.screenshot() },
     PlayerMenuAction("Sources", Icons.Filled.Layers) { actions.open(Panel.SOURCES) }.takeIf { hasSources },
     PlayerMenuAction("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
+    if (keepScreenOn) PlayerMenuAction("Screen stays on", Icons.Filled.LightMode) { actions.toggleKeepScreenOn() }
+    else PlayerMenuAction("Screen sleeps when paused", Icons.Filled.Bedtime) { actions.toggleKeepScreenOn() },
     PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
 )
 
@@ -315,27 +336,28 @@ fun TopBar(
     subtitle: String?,
     hasChapters: Boolean,
     hasSources: Boolean,
+    keepScreenOn: Boolean,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    val all = playerMenu(hasChapters, hasSources, actions)
+    val all = playerMenu(hasChapters, hasSources, keepScreenOn, actions)
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = if (all.size <= fit) all else all.take(fit - 1)
         val overflow = all.drop(shown.size)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = actions::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = OnVideo) }
+            Hint("Back") { IconButton(onClick = actions::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = OnVideo) } }
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
                 Text(title, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrEmpty()) {
                     Text(subtitle, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            shown.forEach { a -> IconButton(onClick = a.run) { Icon(a.icon, a.label, tint = OnVideo) } }
+            shown.forEach { a -> Hint(a.label) { IconButton(onClick = a.run) { Icon(a.icon, a.label, tint = OnVideo) } } }
             // The rest in a panel over the video (not a separate window: that would bring the system bars back).
             if (overflow.isNotEmpty()) {
-                IconButton(onClick = { actions.open(Panel.MORE) }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) }
+                Hint("More") { IconButton(onClick = { actions.open(Panel.MORE) }) { Icon(Icons.Filled.MoreVert, "More", tint = OnVideo) } }
             }
         }
     }
@@ -404,8 +426,10 @@ private val SeekRing = listOf(
 @Composable
 private fun SeekButton(deltaMs: Long, icon: ImageVector, size: Dp, actions: PlayerActions, modifier: Modifier = Modifier) {
     val label = (if (deltaMs < 0) "Back " else "Forward ") + "${abs(deltaMs) / 1000} seconds"
-    IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = modifier.size(size)) {
-        Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
+    Hint(label, modifier) {
+        IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = Modifier.size(size)) {
+            Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
+        }
     }
 }
 
@@ -647,5 +671,43 @@ private fun Level(icon: ImageVector, label: String, level: Float) {
             trackColor = Color.White.copy(alpha = 0.25f),
         )
         Text("${(level * 100).roundToInt()}%", modifier = Modifier.padding(start = 12.dp).width(44.dp), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/**
+ * Over the locked player: takes every touch, so nothing reacts while the screen is wiped. A touch shows the unlock
+ * button for a moment ([PlayerActions.showUnlock]); only that button does anything.
+ */
+@Composable
+fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifier = Modifier) {
+    Box(
+        modifier.fillMaxSize().pointerInput(actions) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false).consume()
+                actions.showUnlock()
+                do {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        },
+    ) {
+        AnimatedVisibility(chrome.unlockShown, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(72.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).clip(CircleShape)
+                        .clickable(onClickLabel = "Unlock") { actions.unlock() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.LockOpen, "Unlock", tint = OnVideo, modifier = Modifier.size(36.dp))
+                }
+                Text(
+                    "Screen locked · tap to unlock",
+                    color = OnVideo,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 8.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
     }
 }

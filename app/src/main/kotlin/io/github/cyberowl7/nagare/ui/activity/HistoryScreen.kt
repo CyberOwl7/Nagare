@@ -1,5 +1,19 @@
 package io.github.cyberowl7.nagare.ui.activity
 
+import android.widget.Toast
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
+import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,11 +101,20 @@ data class HistoryState(
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
     private val history: HistoryRepository,
+    private val syncRepository: SyncRepository,
     accounts: AccountRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
     private val remote = MutableStateFlow<Result<List<RemoteActivity>>?>(null)
     private val loading = MutableStateFlow(false)
+    private val _syncing = MutableStateFlow(false)
+
+    /** A sync with AniList ([sync]) is running. */
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+    private val _messages = Channel<String>(Channel.BUFFERED)
+
+    /** How each sync went, to show once. */
+    val messages: Flow<String> = _messages.receiveAsFlow()
 
     val state: StateFlow<HistoryState> = combine(
         history.local,
@@ -118,6 +141,30 @@ class HistoryViewModel @Inject constructor(
         refresh()
     }
 
+    /** Syncs the library with AniList now (sends what's waiting, fetches what changed there), then reloads AniList's side. */
+    fun sync() {
+        if (_syncing.value) return
+        _syncing.value = true
+        viewModelScope.launch {
+            val text = try {
+                attempt { syncRepository.sync() }.fold(
+                    { outcome ->
+                        when (outcome) {
+                            is SyncOutcome.Done -> "Synced: ${outcome.pushed} sent, ${outcome.pulled} updated from AniList"
+                            is SyncOutcome.Imported -> "Synced ${outcome.result.userName}'s list"
+                            SyncOutcome.NotLoggedIn -> "Log in to AniList first"
+                        }
+                    },
+                    { it.message ?: "Couldn't sync with AniList" },
+                )
+            } finally {
+                _syncing.value = false
+            }
+            _messages.send(text)
+            refresh()
+        }
+    }
+
     fun refresh() {
         viewModelScope.launch {
             loading.value = true
@@ -127,6 +174,23 @@ class HistoryViewModel @Inject constructor(
                 loading.value = false
             }
         }
+    }
+}
+
+/** History's header button: sync with AniList now (only with an account linked). */
+@Composable
+fun HistoryActions(button: @Composable (ImageVector, String, () -> Unit) -> Unit, vm: HistoryViewModel = hiltViewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val syncing by vm.syncing.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
+    if (!state.linked) return
+    if (syncing) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        }
+    } else {
+        button(Icons.Filled.Sync, "Sync with AniList", vm::sync)
     }
 }
 
