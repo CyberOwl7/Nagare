@@ -440,9 +440,9 @@ class TorrentEngine(
             // waits until libtorrent has finished removing it, so the two never share files mid-removal.
             if (displaced is Teardown) displaced.reclaimOrAwait()
             // Data kept from before (a background download, a kept episode) stays if this open fails or is called off.
-            val keepOnFailure = settings.keepFiles || displaced is Download ||
-                File(saveDir, hash).walkBottomUp().any { it.isFile }
-            val dir = File(saveDir, hash).apply { mkdirs() }
+            val dir = File(saveDir, hash)
+            val keepOnFailure = settings.keepFiles || displaced is Download || dir.walkBottomUp().any { it.isFile }
+            dir.mkdirs()
             dir.setLastModified(System.currentTimeMillis())
 
             // A preloaded torrent is taken over as it is: metadata known, the first pieces maybe already on disk.

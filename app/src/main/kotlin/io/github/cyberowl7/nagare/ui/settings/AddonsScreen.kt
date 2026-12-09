@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,8 +17,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -45,8 +43,8 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Stream sources") },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } } },
-            actions = { Hint("Refresh manifests") { IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh manifests") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
+            actions = { HintIconButton(Icons.Filled.Refresh, "Refresh manifests", { vm.refresh() }) },
         )
         Text(
             "Nagare queries Stremio-compatible addons for streams. Paste an addon's manifest URL " +
@@ -84,14 +82,10 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
                     },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Hint("Move up") { IconButton(onClick = { vm.move(addon, -1) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") } }
-                            Hint("Move down") {
-                                IconButton(onClick = { vm.move(addon, 1) }, enabled = i < state.addons.lastIndex) {
-                                    Icon(Icons.Filled.KeyboardArrowDown, "Move down")
-                                }
-                            }
+                            HintIconButton(Icons.Filled.KeyboardArrowUp, "Move up", { vm.move(addon, -1) }, enabled = i > 0)
+                            HintIconButton(Icons.Filled.KeyboardArrowDown, "Move down", { vm.move(addon, 1) }, enabled = i < state.addons.lastIndex)
                             Switch(checked = addon.enabled, onCheckedChange = { vm.setEnabled(addon, it) })
-                            Hint("Remove") { IconButton(onClick = { vm.remove(addon) }) { Icon(Icons.Filled.Delete, "Remove") } }
+                            HintIconButton(Icons.Filled.Delete, "Remove", { vm.remove(addon) })
                         }
                     },
                 ) { Text(addon.name) }

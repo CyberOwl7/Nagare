@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -41,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -135,16 +134,16 @@ fun SettingsScreen(
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Settings") },
-            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
+            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
             actions = {
-                Hint(if (search == null) "Search settings" else "Close search") {
-                    IconButton(onClick = { search = if (search == null) "" else null }) {
-                        Icon(if (search == null) Icons.Filled.Search else Icons.Filled.Close, contentDescription = if (search == null) "Search settings" else "Close search")
-                    }
+                if (search == null) {
+                    HintIconButton(Icons.Filled.Search, "Search settings", { search = "" })
+                } else {
+                    HintIconButton(Icons.Filled.Close, "Close search", { search = null })
                 }
                 // A long page: jump straight to a section.
                 Box {
-                    Hint("Go to section") { IconButton(onClick = { jumpOpen = true }) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Go to section") } }
+                    HintIconButton(Icons.AutoMirrored.Filled.List, "Go to section", { jumpOpen = true })
                     MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
                         SETTINGS_LAYOUT.forEach { group ->
                             Text(

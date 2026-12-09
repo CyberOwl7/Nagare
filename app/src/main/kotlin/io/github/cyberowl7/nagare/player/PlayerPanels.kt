@@ -1,6 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
-import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -46,7 +46,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -131,7 +130,7 @@ fun SidePanel(
             ) {
                 Column(if (side) Modifier.safeDrawingPadding().padding(end = 8.dp) else Modifier.navigationBarsPadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (onBack != null) Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }
+                        if (onBack != null) HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
                         Text(
                             title,
                             style = MaterialTheme.typography.titleMedium,
@@ -139,7 +138,7 @@ fun SidePanel(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Hint("Close") { IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close") } }
+                        HintIconButton(Icons.Filled.Close, "Close", onDismiss)
                     }
                     LazyColumn(contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp), content = content)
                 }

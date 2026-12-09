@@ -8,8 +8,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
+import io.github.cyberowl7.nagare.core.data.repo.describe
+import io.github.cyberowl7.nagare.core.data.repo.message
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,16 +148,7 @@ class HistoryViewModel @Inject constructor(
         _syncing.value = true
         viewModelScope.launch {
             val text = try {
-                attempt { syncRepository.sync() }.fold(
-                    { outcome ->
-                        when (outcome) {
-                            is SyncOutcome.Done -> "Synced: ${outcome.pushed} sent, ${outcome.pulled} updated from AniList"
-                            is SyncOutcome.Imported -> "Synced ${outcome.result.userName}'s list"
-                            SyncOutcome.NotLoggedIn -> "Log in to AniList first"
-                        }
-                    },
-                    { it.message ?: "Couldn't sync with AniList" },
-                )
+                attempt { syncRepository.sync().message() }.getOrElse(::describe)
             } finally {
                 _syncing.value = false
             }

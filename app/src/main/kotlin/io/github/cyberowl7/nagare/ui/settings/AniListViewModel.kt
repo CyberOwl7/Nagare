@@ -8,10 +8,9 @@ import io.github.cyberowl7.nagare.core.data.Account
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.SyncStatus
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
-import io.github.cyberowl7.nagare.core.data.repo.ImportResult
-import io.github.cyberowl7.nagare.core.data.repo.SyncOutcome
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.describe
+import io.github.cyberowl7.nagare.core.data.repo.message
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,16 +95,10 @@ class AniListViewModel @Inject constructor(
         }
     }
 
-    fun syncNow() = task("Syncing…") {
-        when (val outcome = sync.sync()) {
-            is SyncOutcome.Done -> "Synced: ${outcome.pushed} sent, ${outcome.pulled} updated from AniList"
-            is SyncOutcome.Imported -> imported(outcome.result)
-            SyncOutcome.NotLoggedIn -> "Log in first"
-        }
-    }
+    fun syncNow() = task("Syncing…") { sync.sync().message() }
 
     /** Downloads the account's list: [ListImport.Mode.MERGE] syncs, [ListImport.Mode.REPLACE] copies AniList exactly. */
-    fun download(mode: ListImport.Mode) = task("Downloading your AniList list…") { imported(sync.downloadFromAniList(mode)) }
+    fun download(mode: ListImport.Mode) = task("Downloading your AniList list…") { sync.downloadFromAniList(mode).message() }
 
     /** Imports [userName]'s public list; with [follow], keeps importing it every few hours while logged out. */
     fun import(userName: String, mode: ListImport.Mode, follow: Boolean) {
@@ -117,7 +110,7 @@ class AniListViewModel @Inject constructor(
         task("Importing $name's list…") {
             val result = sync.importFrom(name, mode)
             accounts.follow(if (follow) result.userName else null)
-            imported(result)
+            result.message()
         }
     }
 
@@ -140,15 +133,6 @@ class AniListViewModel @Inject constructor(
     }
 
     fun setSyncEnabled(enabled: Boolean) = viewModelScope.launch { settings.setSyncEnabled(enabled) }
-
-    private fun imported(r: ImportResult): String = when {
-        r.changed == 0 -> "${r.total} shows from ${r.userName}; your library already matched"
-        else -> listOfNotNull(
-            "${r.added} added".takeIf { r.added > 0 },
-            "${r.updated} updated".takeIf { r.updated > 0 },
-            "${r.removed} removed".takeIf { r.removed > 0 },
-        ).joinToString(", ", prefix = "From ${r.userName}: ")
-    }
 
     private fun task(label: String, block: suspend () -> String) {
         if (busy.value != null) return
