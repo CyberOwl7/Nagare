@@ -10,7 +10,7 @@ sealed interface StreamSource {
         val fileNameHint: String? = null,
     ) : StreamSource {
         /** [infoHash] as the engine names torrents (lowercase hex); null when it isn't a v1 hash the engine can open. */
-        val validHash: String? get() = infoHash.lowercase().takeIf(StreamSource::isInfoHash)
+        val validHash: String? get() = infoHash.lowercase().takeIf { StreamSource.isInfoHash(it) }
 
         fun magnetUri(displayName: String? = null): String = buildString {
             append("magnet:?xt=urn:btih:").append(infoHash.lowercase())

@@ -20,7 +20,6 @@ import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
@@ -168,6 +167,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         override fun handleOnBackPressed() = back()
     }
 
+    /**
+     * Locked: Back does nothing but show the unlock button. Added after [backToPip], so it goes first; switched in
+     * [lock] and [unlock] themselves, so a Back right after locking is caught too.
+     */
+    private val lockedBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = showUnlock()
+    }
+
     private var unlockJob: Job? = null
 
     /** The video track was turned off for sound-only playback in the background. */
@@ -206,6 +213,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
         onBackPressedDispatcher.addCallback(this, backToPip)
+        onBackPressedDispatcher.addCallback(this, lockedBack)
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PipControls.ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         playerView = PlayerView(this).apply {
@@ -596,6 +604,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.panel = Panel.NONE
         chrome.controlsVisible = false
         chrome.locked = true
+        lockedBack.isEnabled = true
         hideSystemBars()
         showUnlock()
     }
@@ -604,6 +613,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         unlockJob?.cancel()
         chrome.locked = false
         chrome.unlockShown = false
+        lockedBack.isEnabled = false
         chrome.controlsVisible = true
         touched()
     }
@@ -620,6 +630,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun toggleKeepScreenOn() {
         val on = !settings.keepScreenOn
+        // At once, so a second tap before the save comes back flips it back.
+        settings = settings.copy(keepScreenOn = on)
+        updateKeepScreenOn()
         save { setKeepScreenOn(on) }
         showMessage(if (on) "The screen stays on while the player is open" else "The screen may sleep while paused")
     }
@@ -926,8 +939,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val state by vm.state.collectAsStateWithLifecycle()
         val stats by vm.stats.collectAsStateWithLifecycle()
         val c = chrome
-        // Locked: Back does nothing but show the unlock button. Registered after [backToPip], so it goes first.
-        BackHandler(enabled = c.locked) { showUnlock() }
         // The controls hide after a few seconds of playing untouched.
         LaunchedEffect(c.controlsVisible, c.interaction, c.isPlaying, c.panel) {
             if (c.controlsVisible && c.isPlaying && c.panel == Panel.NONE) {
@@ -1219,10 +1230,11 @@ internal class PinningCacheEvictor(private val maxBytes: Long) : CacheEvictor {
 
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) = untrack(span)
 
-    /** A read: the span only moves up in the order, and the size stays, so there's nothing to evict. */
+    /** A read: the span moves up in the order. Evicts too, so what was unpinned goes even while nothing is written. */
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
         untrack(oldSpan)
         track(newSpan)
+        evict(cache, 0)
     }
 
     private fun track(span: CacheSpan) {

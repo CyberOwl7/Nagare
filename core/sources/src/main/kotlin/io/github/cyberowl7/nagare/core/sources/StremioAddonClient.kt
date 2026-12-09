@@ -89,7 +89,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
         val source: StreamSource = when {
             infoHash != null -> StreamSource.Torrent(
                 // Not a hex v1 hash (garbage, or base32): the engine can't open it.
-                infoHash = infoHash.lowercase().takeIf(StreamSource::isInfoHash) ?: return null,
+                infoHash = infoHash.lowercase().takeIf { StreamSource.isInfoHash(it) } ?: return null,
                 fileIdx = (obj["fileIdx"] as? JsonPrimitive)?.intOrNull,
                 trackers = obj.stringList("sources").mapNotNull { src ->
                     src.takeIf { it.startsWith("tracker:") }?.removePrefix("tracker:")

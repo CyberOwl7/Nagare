@@ -519,7 +519,7 @@ fun SettingsScreen(
                 ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
                 SwitchRow(
                     "Keep downloaded episodes", s.torrent.keepFiles,
-                    hint = "Watched episodes stay until the cache limit is reached (background downloads always do)",
+                    hint = "Watched episodes stay until the cache limit is reached (background downloads stay too, within the limit)",
                 ) { v ->
                     vm.update { setKeepFiles(v) }
                 }
@@ -588,7 +588,8 @@ fun SettingsScreen(
                     customUnit = "GB",
                     toCustom = { if (it == 0) "" else "%.1f".format(it / 1024.0) },
                     fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
-                    hint = if (s.torrent.keepFiles) "Oldest episodes are deleted past this" else "Applies when \"Keep downloaded episodes\" is on",
+                    hint = if (s.torrent.keepFiles || s.alerts.autoDownload) "Oldest episodes are deleted past this"
+                    else "Applies when \"Keep downloaded episodes\" or automatic downloads are on",
                 ) { v -> vm.update { setCacheLimitMb(v) } }
                 SizeRow("Episodes on disk", disk.episodes) { vm.clearCache() }
                 PresetRow(

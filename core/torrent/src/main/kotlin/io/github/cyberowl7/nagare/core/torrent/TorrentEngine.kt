@@ -441,13 +441,13 @@ class TorrentEngine(
             // waits until libtorrent has finished removing it, so the two never share files mid-removal.
             if (displaced is Teardown) displaced.reclaimOrAwait()
             // Data kept from before (a background download, a kept episode) stays, whatever "keep files" says: if this
-            // open fails or is called off, and when the stream closes. A torrent just closed or preloaded knows its own.
+            // open fails or is called off, and when the stream closes. Kept data has its piece list beside it, written
+            // whenever a torrent leaves with its files kept; what a killed process left behind has none.
             val dir = File(saveDir, hash)
             val keptBefore = when (displaced) {
                 is Download -> true
                 is Teardown -> displaced.keepFiles
-                is Preload -> displaced.keptBefore ?: dir.walkBottomUp().any { it.isFile }
-                else -> dir.walkBottomUp().any { it.isFile }
+                else -> haveFile(hash).isFile
             }
             val keepOnFailure = settings.keepFiles || keptBefore
             dir.mkdirs()
@@ -847,7 +847,6 @@ class TorrentEngine(
         preload.job = scope.launch {
             try {
                 start()
-                preload.keptBefore = File(saveDir, hash).walkBottomUp().any { it.isFile }
                 val handle = existingHandle(hash) ?: addTorrent(source, displayName, PRELOAD_METADATA_TIMEOUT_MS)
                 val info = handle.torrentFile() ?: return@launch
                 val file = selectFile(info, source, episode) ?: return@launch
@@ -886,7 +885,7 @@ class TorrentEngine(
             } catch (_: Exception) {
                 // A preload that fails (no peers, cancelled) just isn't there; open() starts from scratch.
             } finally {
-                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles || preload.keptBefore == true) }
+                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles || haveFile(hash).isFile) }
             }
         }
     }
@@ -900,8 +899,6 @@ class TorrentEngine(
     private class Preload : Owner {
         val createdAt = System.nanoTime()
         @Volatile var job: Job? = null
-        /** Data was on disk before the preload started, so it stays when the preload ends; null until checked. */
-        @Volatile var keptBefore: Boolean? = null
     }
 
     /** What has a torrent in the session; see [owners]. */
