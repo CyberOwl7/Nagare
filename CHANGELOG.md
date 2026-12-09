@@ -3,6 +3,8 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.8 - 2026-12-09
+
 ## 0.7.7 - 2026-12-09
 
 ### Changed
