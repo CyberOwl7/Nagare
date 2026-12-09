@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.activity
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -189,7 +190,7 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Schedule") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
         )
         if (!state.loaded) return@Column
         val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
@@ -340,12 +341,14 @@ private fun AiringRow(
         }
         // Alerts are about what's still to come.
         if (!past) {
-            IconButton(onClick = onToggleMuted) {
-                Icon(
-                    if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                    contentDescription = if (muted) "Alerts off" else "Alerts on",
-                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                )
+            Hint(if (muted) "Alerts off" else "Alerts on") {
+                IconButton(onClick = onToggleMuted) {
+                    Icon(
+                        if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+                        contentDescription = if (muted) "Alerts off" else "Alerts on",
+                        tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

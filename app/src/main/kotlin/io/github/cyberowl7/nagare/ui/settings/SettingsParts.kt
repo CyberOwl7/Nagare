@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,7 +110,7 @@ internal fun SettingsSearchResults(query: String, onQuery: (String) -> Unit, onO
             placeholder = { Text("Search settings") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") }
+                if (query.isNotEmpty()) Hint("Clear") { IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, contentDescription = "Clear") } }
             },
             singleLine = true,
             shape = CircleShape,

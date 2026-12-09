@@ -28,10 +28,11 @@
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="36">
 
+        <!-- singleTop, not singleTask: tapping the launcher icon would otherwise close the player open above it. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Nagare.Splash"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

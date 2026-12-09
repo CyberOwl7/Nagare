@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.home
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
@@ -85,6 +86,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.ui.activity.ActivityScreen
+import io.github.cyberowl7.nagare.ui.activity.HistoryActions
 import io.github.cyberowl7.nagare.ui.activity.HistoryScreen
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.DismissBack
@@ -333,7 +335,12 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         BarSurface {
                             Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 when (current) {
-                                    HomeTab.ACTIVITY -> BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
+                                    HomeTab.ACTIVITY -> {
+                                        if (ActivityPage.entries.getOrNull(activityPager.currentPage) == ActivityPage.HISTORY) {
+                                            HistoryActions(button = { icon, label, onClick -> BarButton(icon, label, onClick) })
+                                        }
+                                        BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
+                                    }
                                     HomeTab.DISCOVER -> BarButton(Icons.Filled.Tune, "Customize feed") { editingFeed = true }
                                     HomeTab.LIBRARY -> LibraryActions(librarySort, { librarySort = it }, actions.openAniList, button = { icon, label, onClick -> BarButton(icon, label, onClick) })
                                 }
@@ -444,9 +451,13 @@ private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilledIconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}") }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Hide", modifier = Modifier.size(18.dp))
+                Hint("Play episode ${show.nextEpisode}") {
+                    FilledIconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}") }
+                }
+                Hint("Hide") {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Hide", modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             show.progress?.let { WatchProgress(it.fraction) }

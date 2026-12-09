@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.select
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -224,7 +225,7 @@ fun ShowActionCard(
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Clear selection") }
+                Hint("Clear selection") { IconButton(onClick = onDone) { Icon(Icons.Filled.Close, "Clear selection") } }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) {
                 vm.available(shows, state).forEach { action ->

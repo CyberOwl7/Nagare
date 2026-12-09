@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.ui.components.Hint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -89,10 +90,12 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("AniList") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            navigationIcon = { Hint("Back") { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } } },
             actions = {
-                IconButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }) {
-                    Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Guide")
+                Hint("Guide") {
+                    IconButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }) {
+                        Icon(Icons.AutoMirrored.Outlined.HelpOutline, "Guide")
+                    }
                 }
             },
         )
@@ -397,7 +400,7 @@ private fun CopyRow(value: String) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-        IconButton(onClick = { copy(context, value) }) { Icon(Icons.Outlined.ContentCopy, "Copy $value") }
+        Hint("Copy $value") { IconButton(onClick = { copy(context, value) }) { Icon(Icons.Outlined.ContentCopy, "Copy $value") } }
     }
 }
 

@@ -228,6 +228,11 @@ data class AppSettings(
     val pipOnBack: Boolean = false,
     /** Seek buttons in the picture-in-picture window (otherwise only play/pause). */
     val pipSeekButtons: Boolean = true,
+    /**
+     * The player keeps the screen on while it's open, paused included (its top bar's button). Off, the screen stays
+     * on only while playing or loading.
+     */
+    val keepScreenOn: Boolean = false,
     /** How far the notification's and the picture-in-picture window's seek buttons jump, in seconds. */
     val seekStepSeconds: Int = 10,
     val notification: PlayerNotification = PlayerNotification(),
@@ -379,6 +384,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val backgroundPlay = stringPreferencesKey("background_play")
         val pipOnBack = booleanPreferencesKey("pip_on_back")
         val pipSeekButtons = booleanPreferencesKey("pip_seek_buttons")
+        val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val seekStep = intPreferencesKey("seek_step_s")
         val notifEnabled = booleanPreferencesKey("notif_enabled")
         val notifSeek = booleanPreferencesKey("notif_seek")
@@ -421,6 +427,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             backgroundPlay = enumOr(p[K.backgroundPlay], d.backgroundPlay),
             pipOnBack = p[K.pipOnBack] ?: d.pipOnBack,
             pipSeekButtons = p[K.pipSeekButtons] ?: d.pipSeekButtons,
+            keepScreenOn = p[K.keepScreenOn] ?: d.keepScreenOn,
             seekStepSeconds = p[K.seekStep] ?: d.seekStepSeconds,
             notification = PlayerNotification(
                 enabled = p[K.notifEnabled] ?: d.notification.enabled,
@@ -617,6 +624,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setBackgroundPlay(v: BackgroundPlay) = store.edit { it[K.backgroundPlay] = v.name }
     suspend fun setPipOnBack(v: Boolean) = store.edit { it[K.pipOnBack] = v }
     suspend fun setPipSeekButtons(v: Boolean) = store.edit { it[K.pipSeekButtons] = v }
+    suspend fun setKeepScreenOn(v: Boolean) = store.edit { it[K.keepScreenOn] = v }
     suspend fun setSeekStepSeconds(v: Int) = store.edit { it[K.seekStep] = v.coerceIn(1, 120) }
     suspend fun setPlayerGestures(v: PlayerGestures) = store.edit {
         it[K.playerGestures] = v.swipes

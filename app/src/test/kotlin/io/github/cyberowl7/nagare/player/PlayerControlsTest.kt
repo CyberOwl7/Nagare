@@ -16,10 +16,12 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +59,10 @@ class PlayerControlsTest {
         override fun holdStart() = false
         override val holding = false
         override fun holdEnd() = Unit
+        override fun lock() = Unit
+        override fun unlock() = Unit
+        override fun showUnlock() = Unit
+        override fun toggleKeepScreenOn() = Unit
     }
 
     private val chapters = listOf(
@@ -77,7 +83,7 @@ class PlayerControlsTest {
             NagareTheme {
                 Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim()) {
-                        TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", hasChapters = true, hasSources = true, actions = noop)
+                        TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", hasChapters = true, hasSources = true, keepScreenOn = false, actions = noop)
                     }
                     CenterControls(chrome, noop, Modifier.align(Alignment.Center))
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {
@@ -137,5 +143,28 @@ class PlayerControlsTest {
             assertTrue("10 s level with play", kotlin.math.abs(side[1].second - py) < 1)
             assertTrue("30 s below play", side[2].second > py + 1)
         }
+    }
+
+    @Test
+    fun `locked player ignores touches until its unlock button is tapped`() {
+        val chrome = PlayerChrome().apply { locked = true }
+        val calls = mutableListOf<String>()
+        val actions = object : PlayerActions by noop {
+            override fun togglePlay() { calls += "togglePlay" }
+            override fun showUnlock() { calls += "showUnlock"; chrome.unlockShown = true }
+            override fun unlock() { calls += "unlock"; chrome.locked = false }
+        }
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                CenterControls(chrome, actions, Modifier.align(Alignment.Center))
+                LockedOverlay(chrome, actions)
+            }
+        }
+        compose.onNodeWithContentDescription("Play").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("showUnlock"), calls)
+        compose.onNodeWithContentDescription("Unlock").performClick()
+        assertEquals("unlock", calls.last())
+        assertTrue("nothing under the lock reacted", "togglePlay" !in calls)
     }
 }
