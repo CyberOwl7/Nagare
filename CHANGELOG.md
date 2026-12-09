@@ -3,6 +3,33 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.5 - 2026-12-09
+
+### Added
+- Player: a Lock button in the top bar ignores every touch and key (say, while wiping the screen) until the unlock
+  button, shown on a touch, is tapped.
+- Player: a button to keep the screen on while the player is open, paused included; off, the screen stays on only
+  while playing.
+- History: a Sync with AniList button in the header.
+- Touching and holding a button that shows only an icon (header and tab bar icons, player buttons, the Library's
+  list icons such as Watching) pops up its name.
+
+### Fixed
+- Leaving the app and coming back by its launcher icon closed the player, so the episode started over from the
+  stream search; the player now stays open until closed.
+- What's downloaded of a direct-link episode stays in the cache until it ends or the player closes, however long it
+  is, so seeking back or resuming after a while doesn't download it again.
+- Backing out of an episode while it opened, or a failed open, could delete an episode that was downloaded or kept
+  on disk; it now stays.
+- Episodes downloaded in the background are kept after playing even if "Keep downloaded episodes" was turned off
+  afterwards (it stays on while automatic downloads are on).
+- A stream from an addon with a malformed torrent hash could crash the app when a show page opened; such streams
+  are skipped.
+- An episode could be counted twice in History, or its resume position go back, when two saves ran at once.
+- A list entry whose change AniList refused for good stopped following AniList; it now takes AniList's entry
+  again, including changes and removals made on the website.
+- AniList or connection outages no longer count toward giving up on a change AniList refuses.
+
 ## 0.7.4 - 2026-12-04
 
 ### Changed
