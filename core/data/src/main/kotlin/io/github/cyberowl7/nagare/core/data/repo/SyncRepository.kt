@@ -221,8 +221,8 @@ class SyncRepository @Inject constructor(
             } catch (e: AniListException) {
                 val status = e.status
                 if (status == null || status >= 500) {
-                    // AniList itself is having trouble: everything waits for the next try.
-                    syncDao.markFailed(op.anilistId, e.message)
+                    // AniList itself is having trouble: everything waits for the next try. Not a refusal, so not counted.
+                    syncDao.noteError(op.anilistId, e.message)
                     throw e
                 }
                 // AniList refused this one change, and would every time: it mustn't hold up the rest of the outbox.
@@ -237,7 +237,7 @@ class SyncRepository @Inject constructor(
                     syncDao.markFailed(op.anilistId, e.message)
                 }
             } catch (e: IOException) {
-                syncDao.markFailed(op.anilistId, e.message)
+                syncDao.noteError(op.anilistId, e.message)
                 throw e
             }
         }
@@ -256,7 +256,8 @@ class SyncRepository @Inject constructor(
     private suspend fun merge(remoteById: Map<Int, RemoteListEntry>): Int {
         val locals = libraryDao.getAll().associateBy { it.anilistId }
         val pending = syncDao.pending().associateBy { it.anilistId }
-        val pendingIds = pending.keys
+        // A change AniList refused for good isn't a pending edit: the tracker's entry wins over it (clearing it).
+        val pendingIds = pending.filterValues { it.operation != PendingSyncEntity.REJECTED }.keys
         var changed = 0
         for (id in remoteById.keys + locals.keys) {
             val local = locals[id]
@@ -268,11 +269,13 @@ class SyncRepository @Inject constructor(
                     pending[id]?.let { syncDao.complete(id, it.createdAt) }
                     changed++
                 }
-                is SyncMerge.Result.KeepLocalAndPush -> if (id !in pendingIds) {
+                // Not over a refused change either: it would be sent again on every sync.
+                is SyncMerge.Result.KeepLocalAndPush -> if (id !in pending) {
                     syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.SAVE, System.currentTimeMillis()))
                 }
                 SyncMerge.Result.DeleteLocal -> {
                     libraryDao.delete(id)
+                    pending[id]?.let { syncDao.complete(id, it.createdAt) }
                     changed++
                 }
                 SyncMerge.Result.Unchanged -> if (local != null && r != null && (!local.everSynced || local.remoteId != r.remoteId)) {

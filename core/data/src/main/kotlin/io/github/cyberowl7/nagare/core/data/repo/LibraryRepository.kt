@@ -16,6 +16,8 @@ import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -72,10 +74,24 @@ class LibraryRepository @Inject constructor(
         )
     }
 
-    /** Records playback position; finishing an episode advances the list entry. Returns true if just finished. */
-    suspend fun savePlayback(anime: Anime, episode: Int, positionMs: Long, durationMs: Long, streamKey: String?): Boolean {
+    /** One save at a time: each reads the row it writes, and the player saves often. */
+    private val playbackMutex = Mutex()
+
+    /**
+     * Records playback position; finishing an episode advances the list entry. Returns true if just finished.
+     * [at] is when the position was taken: a save that arrives after a newer one is dropped.
+     */
+    suspend fun savePlayback(
+        anime: Anime,
+        episode: Int,
+        positionMs: Long,
+        durationMs: Long,
+        streamKey: String?,
+        at: Long = System.currentTimeMillis(),
+    ): Boolean = playbackMutex.withLock {
         val threshold = settings.current().completionThreshold
         val existing = progressDao.get(anime.id, episode)
+        if (existing != null && existing.updatedAt > at) return@withLock false
         val finishedNow = ProgressRules.isFinished(positionMs, durationMs, threshold)
         val watched = finishedNow || existing?.watched == true
         // Only when missing: called every few seconds while playing, and each upsert of the anime row makes the library
@@ -88,7 +104,7 @@ class LibraryRepository @Inject constructor(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 watched = watched,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = at,
                 streamKey = streamKey ?: existing?.streamKey,
             ),
         )
@@ -100,7 +116,7 @@ class LibraryRepository @Inject constructor(
         // Also for an episode watched before: a rewatch (REPEATING) moves on from its own progress. Nothing changes
         // when the list is already past this episode.
         if (finishedNow) onEpisodeFinished(anime, episode)
-        return finishedNow && existing?.watched != true
+        finishedNow && existing?.watched != true
     }
 
     /** Marks [episode] watched by hand (from the episode list); [sync] false keeps it off AniList. */

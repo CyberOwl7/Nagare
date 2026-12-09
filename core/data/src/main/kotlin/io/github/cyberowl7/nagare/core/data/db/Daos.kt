@@ -152,6 +152,10 @@ interface SyncDao {
     @Query("UPDATE pending_sync SET attempts = attempts + 1, lastError = :error WHERE anilistId = :anilistId")
     suspend fun markFailed(anilistId: Int, error: String?)
 
+    /** Records [error] for a change that failed for now (AniList or the connection down); not counted as a refusal. */
+    @Query("UPDATE pending_sync SET lastError = :error WHERE anilistId = :anilistId")
+    suspend fun noteError(anilistId: Int, error: String?)
+
     @Query("DELETE FROM pending_sync WHERE anilistId = :anilistId")
     suspend fun delete(anilistId: Int)
 

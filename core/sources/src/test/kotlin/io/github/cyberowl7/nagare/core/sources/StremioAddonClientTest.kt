@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.sources
 
 import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.IdMapping
 import io.github.cyberowl7.nagare.core.model.Quality
@@ -100,5 +101,16 @@ class StremioAddonClientTest {
     fun `rejects non manifest responses`() = runTest {
         server.enqueue(MockResponse(body = "<html>nope</html>"))
         client.fetchManifest(base())
+    }
+
+    @Test
+    fun `skips torrents whose info hash isn't a hex v1 hash`() {
+        val addon = Addon("https://addon.example", "a", "Addon", "1", null, null, listOf("series"), emptyList())
+        fun parse(hash: String) = client.parseStream(addon, kotlinx.serialization.json.buildJsonObject {
+            put("infoHash", kotlinx.serialization.json.JsonPrimitive(hash))
+        })
+        assertThat(parse("../..")).isNull()
+        assertThat(parse("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")).isNull() // base32
+        assertThat((parse("AB".repeat(20))!!.source as StreamSource.Torrent).infoHash).isEqualTo("ab".repeat(20))
     }
 }

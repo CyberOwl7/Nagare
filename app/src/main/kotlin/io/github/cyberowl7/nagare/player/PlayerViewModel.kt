@@ -364,7 +364,7 @@ class PlayerViewModel @Inject constructor(
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
         lastSavedAt = now
-        appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }) }
+        appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }, at = now) }
     }
 
     fun onEnded(generation: Int, durationMs: Long) {

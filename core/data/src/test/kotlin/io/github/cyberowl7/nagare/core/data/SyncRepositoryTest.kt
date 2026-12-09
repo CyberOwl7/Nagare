@@ -59,6 +59,8 @@ class SyncRepositoryTest {
     private var failAuth = false
     /** A media id whose saves AniList refuses (a validation error), as it would every time. */
     private var refuse: Int? = null
+    /** AniList answers saves with a server error, as during an outage. */
+    private var savesDown = false
 
     private val show = Anime(1, AnimeTitle("Show"), episodes = 12)
 
@@ -78,6 +80,7 @@ class SyncRepositoryTest {
                 val body = request.body!!.utf8()
                 return when {
                     "Viewer" in body -> MockResponse(body = """{"data":{"Viewer":{"id":$viewerId,"name":"u$viewerId","avatar":{}}}}""")
+                    "SaveMediaListEntry" in body && savesDown -> MockResponse(code = 503)
                     "SaveMediaListEntry" in body && save.find(body)!!.groupValues[1].toInt() == refuse ->
                         MockResponse(code = 400, body = """{"errors":[{"message":"Validation error.","status":400}],"data":null}""")
                     "SaveMediaListEntry" in body -> {
@@ -298,6 +301,46 @@ class SyncRepositoryTest {
         library.setProgress(show, 3)
         sync.sync()
         assertThat(remote[1]!!.third).isEqualTo(3)
+    }
+
+    @Test
+    fun `an entry whose change AniList refused still follows AniList`() = runBlocking {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        refuse = 1
+        library.setProgress(show, 5)
+        repeat(5) { sync.sync() }
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+        // Fixed on the website: the next sync brings it over.
+        remote[1] = Triple(remote[1]!!.first, "COMPLETED", 12)
+        sync.sync()
+        val entry = db.libraryDao().get(1)!!
+        assertThat(entry.status).isEqualTo("COMPLETED")
+        assertThat(entry.progress).isEqualTo(12)
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `an outage doesn't count toward giving up on a change`() = runBlocking {
+        login()
+        library.setProgress(show, 2)
+        savesDown = true
+        repeat(4) { runCatching { sync.sync() } }
+        assertThat(db.syncDao().pending().single().attempts).isEqualTo(0)
+        savesDown = false
+        refuse = 1
+        sync.sync()
+        val left = db.syncDao().pending().single()
+        assertThat(left.attempts).isEqualTo(1)
+        assertThat(sync.pendingCount.first()).isEqualTo(1) // not given up on after one refusal
+    }
+
+    @Test
+    fun `a playback save older than the last one is dropped`() = runBlocking {
+        library.savePlayback(show, 1, positionMs = 600_000, durationMs = 1_440_000, streamKey = null, at = 2_000)
+        library.savePlayback(show, 1, positionMs = 300_000, durationMs = 1_440_000, streamKey = null, at = 1_000)
+        assertThat(library.progressFor(1, 1)!!.positionMs).isEqualTo(600_000)
     }
 
     @Test

@@ -412,7 +412,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             torrent = TorrentSettings(
                 maxConnections = p[K.maxConnections] ?: d.torrent.maxConnections,
                 uploadLimitKiBps = p[K.uploadLimit] ?: d.torrent.uploadLimitKiBps,
-                keepFiles = p[K.keepFiles] ?: d.torrent.keepFiles,
+                // Background downloads must survive being played: kept while they're on, whatever the switch says.
+                keepFiles = (p[K.keepFiles] ?: d.torrent.keepFiles) || (p[K.alertAutoDownload] ?: d.alerts.autoDownload),
                 cacheLimitBytes = p[K.cacheLimitMb]?.let { if (it == 0) Long.MAX_VALUE else it.toLong() shl 20 } ?: d.torrent.cacheLimitBytes,
                 publicTrackers = p[K.publicTrackers] ?: d.torrent.publicTrackers,
                 preload = p[K.preload] ?: d.torrent.preload,
