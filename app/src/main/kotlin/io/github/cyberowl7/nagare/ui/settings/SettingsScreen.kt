@@ -498,8 +498,9 @@ fun SettingsScreen(
                 SwitchRow(
                     "Preload the next episode",
                     s.torrent.preload,
-                    hint = "Fetches the first few MB of the episode a show page would play, and the whole next episode from " +
-                        "half-way through the current one, so it starts at once. Only on unmetered networks.",
+                    hint = "Fetches the first few MB of the episode a show page would play, and downloads the whole next " +
+                        "episode from half-way through the current one, so it starts at once and plays from disk. Only on " +
+                        "unmetered networks, and only with 1 GB to spare on the disk.",
                 ) { v -> vm.update { setPreload(v) } }
                 SwitchRow(
                     "Fast disk engine",
