@@ -12,7 +12,7 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - playback: libass rendering, the FFmpeg audio renderer, PiP (including pause and auto-enter), the foreground
     service, the external-player hand-off, player generation tagging, `onNewIntent`
   - R8-minified release behaviour (keep rules are in place)
-  - real start-up times, preloading, Gigabit throughput, the slow-stream prompt's timing
+  - real start-up times, preloading (the half-way whole-episode preload included), Gigabit throughput, the slow-stream prompt's timing
   - AniList: OAuth end to end (needs a registered client ID, `ANILIST_CLIENT_ID` / `nagare.anilistClientId`;
     redirect `nagare://anilist-auth`), the real login page in the WebView (captcha, cookies), the login redirect
     check, the real `MediaListCollection(userName:)` error text for private users (tests assume it contains
@@ -142,8 +142,14 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **Ownership:** one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`, `Preload`,
   `Download`, `Teardown`). `claim` returns the displaced owner, which from then on sees it no longer owns the
   torrent; `active` and `inUseHashes` derive from the map.
-- **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page and near an episode's end; at most 2,
-  10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` and `download()` claim a
+- **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page; at most 2, 10-minute TTL,
+  unmetered networks only, setting `TorrentSettings.preload`. Half-way through an episode the player preloads the
+  next one `whole` (`PlayerViewModel.preloadAtMs`): the whole file, start and end at top priority then rarest
+  first, held to a trickle like any preload while the playing torrent is incomplete; at most 1 (on top of the 2),
+  it takes a plain preload of the same torrent over, stays until complete + the 10-minute TTL (2 h cap,
+  `WHOLE_PRELOAD_MAX_MS`), and once complete keeps its files when it leaves (spared by that trim, then subject to
+  the cache limit, and kept after watching like a background download). A next episode in the same batch torrent
+  still isn't fetched ahead (below). `open()` and `download()` claim a
   preload under `claimLock` and join its add (concurrent adds of one hash share a metadata waiter, `joinOrAdd`)
   rather than cancel it. Another file of the torrent that's streaming is never preloaded: its pieces went to the
   part file while the file was skipped. Each preload costs one stream-list request per show page (cached 10 min).

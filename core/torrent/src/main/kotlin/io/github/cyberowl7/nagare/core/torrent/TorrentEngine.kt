@@ -74,7 +74,7 @@ data class TorrentSettings(
     val cacheLimitBytes: Long = 4L shl 30,
     /** Also announce to [Swarm.PUBLIC_TRACKERS], to find more peers sooner. */
     val publicTrackers: Boolean = true,
-    /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
+    /** Fetch episodes the user is likely to play next ahead of time ([TorrentEngine.preload]). */
     val preload: Boolean = true,
     /**
      * libtorrent's threaded disk back-end instead of the POSIX one (Settings → Debug; applies when the session next
@@ -858,33 +858,56 @@ class TorrentEngine(
     private class Download : Owner
 
     /**
-     * Fetches the start of an episode the user is likely to play next (the next episode on a show page, or near
-     * the end of the current one), so that [open] finds its metadata and first pieces ready and playback starts at
-     * once. Only the first few megabytes and the file's end are fetched. Nothing is kept: a preload nobody opens
-     * leaves the session after 10 minutes, and only [MAX_PRELOADS] are kept at a time.
+     * Fetches an episode the user is likely to play next (the next episode on a show page, or the one after the
+     * episode playing), so that [open] finds its metadata and pieces ready and playback starts at once.
+     *
+     * By default only the first few megabytes and the file's end are fetched, and nothing is kept: a preload nobody
+     * opens leaves the session after 10 minutes, and only [MAX_PRELOADS] are kept at a time.
+     *
+     * With [whole], the whole file is fetched (its start and end first, then the rest rarest first), so the next
+     * episode plays without waiting for peers at all. It stays in the session until the file is complete and then
+     * for as long as a plain preload, or for at most [WHOLE_PRELOAD_MAX_MS]. Once complete, its files are kept when it
+     * leaves the session (within the cache limit), so a download that finished is never thrown away. Only one whole
+     * preload runs at a time, and it takes a plain preload of the same torrent over.
      */
-    fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?) {
+    fun preload(source: StreamSource.Torrent, episode: Int?, displayName: String?, whole: Boolean = false) {
         if (!settings.preload) return
         val hash = source.validHash ?: return
-        val preload = Preload()
-        synchronized(claimLock) {
+        val preload = Preload(whole)
+        val displaced = synchronized(claimLock) {
             // The episode after the current one in the same batch: nothing to preload. Its file is skipped while another
             // file streams, so its pieces would go to the part file, which failed to move into the file when it was
             // played (see below). Opening it reuses the torrent, metadata and peers already there.
             // Being opened, preloading or downloading already, or leaving the session: it would fight over the torrent.
-            if (owners.containsKey(hash)) return
-            claim(hash, preload)
+            // Only a plain preload is taken over, by a whole one, which wants more of it.
+            val current = owners[hash]
+            if (current != null && !(whole && current is Preload && !current.whole)) return
+            claim(hash, preload) as? Preload
         }
-        // Make room: the oldest preload goes.
-        synchronized(claimLock) { owners.values.filterIsInstance<Preload>() }.filter { it !== preload }.sortedBy { it.createdAt }.dropLast(MAX_PRELOADS - 1).forEach { it.job?.cancel() }
+        // Make room: the oldest preload of the same kind goes.
+        val keep = if (whole) MAX_WHOLE_PRELOADS else MAX_PRELOADS
+        synchronized(claimLock) { owners.values.filterIsInstance<Preload>() }
+            .filter { it !== preload && it.whole == whole }
+            .sortedBy { it.createdAt }
+            .dropLast(keep - 1)
+            .forEach { it.job?.cancel() }
         preload.job = scope.launch {
+            var complete = false
             try {
                 start()
+                // A plain preload's add still under way is joined, not cancelled: cancelled, the torrent lands in the
+                // session after this gave up on it, with nobody to remove it.
                 val handle = existingHandle(hash) ?: addTorrent(source, displayName, PRELOAD_METADATA_TIMEOUT_MS)
+                displaced?.job?.cancel()
                 val info = handle.torrentFile() ?: return@launch
                 val file = selectFile(info, source, episode) ?: return@launch
                 val storage = info.files()
-                val pieces = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES).toSet()
+                val head = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES).toSet()
+                val wanted = if (whole) {
+                    Swarm.piecesFor(storage.fileOffset(file.index), storage.fileOffset(file.index) + file.size, info.pieceLength()).toSet()
+                } else {
+                    head
+                }
                 // The file stays wanted and only its other pieces are skipped. Pieces of a skipped file go to
                 // libtorrent's part file, and when the episode was played, moving a half-fetched one from there into
                 // the file failed ("End of file"): the file stayed skipped and the stream read zeros (owner's log).
@@ -896,12 +919,24 @@ class TorrentEngine(
                 awaitFilePriorities(handle, files)
                 synchronized(claimLock) {
                     if (!owns(hash, preload)) return@launch
-                    handle.prioritizePieces(Array(info.numPieces()) { if (it in pieces) Priority.DEFAULT else Priority.IGNORE })
+                    // A whole preload fetches the start first (what playback needs at once), then the rest rarest first,
+                    // which fills a whole file fastest.
+                    handle.prioritizePieces(
+                        Array(info.numPieces()) {
+                            when {
+                                whole && it in head -> Priority.TOP_PRIORITY
+                                it in wanted -> Priority.DEFAULT
+                                else -> Priority.IGNORE
+                            }
+                        },
+                    )
+                    handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
                     handle.resume()
                 }
                 // While another torrent opens or plays, the preload is held to a trickle: it took bandwidth from the
                 // episode being watched. A limit, not a pause: its peers stay connected, so it goes on at once.
-                val until = System.nanoTime() + preloadTtlMs * 1_000_000
+                val started = System.nanoTime()
+                var until = started + (if (whole) WHOLE_PRELOAD_MAX_MS else preloadTtlMs) * 1_000_000
                 var holding: Boolean? = null
                 while (System.nanoTime() < until) {
                     synchronized(claimLock) {
@@ -913,12 +948,25 @@ class TorrentEngine(
                             DebugLog.log("torrent") { "preload $hash ${if (hold) "held back: another torrent is playing" else "goes on"}" }
                         }
                     }
+                    if (whole && !complete) {
+                        val done = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file.index) ?: 0L
+                        if (done >= file.size) {
+                            complete = true
+                            // Waits to be played from now on, as long as a plain preload would.
+                            until = minOf(until, System.nanoTime() + preloadTtlMs * 1_000_000)
+                            DebugLog.log("torrent") { "preload $hash: episode ${file.index} complete after ${(System.nanoTime() - started) / 1_000_000} ms" }
+                        }
+                    }
                     delay(PRELOAD_YIELD_CHECK_MS)
                 }
             } catch (_: Exception) {
                 // A preload that fails (no peers, cancelled) just isn't there; open() starts from scratch.
             } finally {
-                if (release(hash, preload)) withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles || haveFile(hash).isFile) }
+                // The displaced preload no longer owns the torrent, so it leaves it alone; it only has to stop.
+                displaced?.job?.cancel()
+                if (release(hash, preload)) {
+                    withContext(NonCancellable) { removeTorrent(hash, settings.keepFiles || complete || haveFile(hash).isFile, spare = complete) }
+                }
             }
         }
     }
@@ -928,8 +976,11 @@ class TorrentEngine(
         owners.any { (h, o) -> h != hash && (o is Owner.Opening || o is Owner.Streaming && !o.stream.fileComplete) }
     }
 
-    /** A torrent added by [preload]. Once [open] or [download] takes it over, the preload leaves it alone. */
-    private class Preload : Owner {
+    /**
+     * A torrent added by [preload], of the whole file when [whole]. Once [open] or [download] (or a whole preload)
+     * takes it over, the preload leaves it alone.
+     */
+    private class Preload(val whole: Boolean = false) : Owner {
         val createdAt = System.nanoTime()
         @Volatile var job: Job? = null
     }
@@ -1180,6 +1231,10 @@ class TorrentEngine(
         const val PRELOAD_TTL_MS = 10 * 60_000L
         const val PRELOAD_METADATA_TIMEOUT_MS = 120_000L
         const val MAX_PRELOADS = 2
+        /** Whole-file preloads at a time; on top of [MAX_PRELOADS]. */
+        const val MAX_WHOLE_PRELOADS = 1
+        /** How long a whole-file preload may take to complete before it gives up (a stalled swarm, say). */
+        const val WHOLE_PRELOAD_MAX_MS = 2 * 60 * 60_000L
         /** What a preload may download while another torrent plays: next to nothing, but its peers stay connected. */
         const val PRELOAD_HELD_BYTES_PER_SEC = 4 * 1024
         const val PRELOAD_YIELD_CHECK_MS = 1_000L

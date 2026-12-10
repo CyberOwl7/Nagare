@@ -423,6 +423,63 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a whole preload fetches all of the episode, keeps it if nobody plays it, and it then plays without peers`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.hash)
+        val first = engine(seeded, cache, metadata)
+        first.preloadTtlMs = 2_000
+        first.preload(source, episode = 2, displayName = "Show", whole = true)
+        val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
+        // Complete, then out of the session once its wait is over, with its files kept.
+        var deadline = System.currentTimeMillis() + 15_000
+        while (!inSession(first, seeded.hash) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertThat(inSession(first, seeded.hash)).isTrue()
+        deadline = System.currentTimeMillis() + 40_000
+        while (inSession(first, seeded.hash) && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertThat(inSession(first, seeded.hash)).isFalse()
+        assertSameBytes(episode.readBytes(), seeded.ep2.readBytes())
+        assertThat(File(cache, "${source.infoHash}/.nagare-pieces").isFile).isTrue()
+        deadline = System.currentTimeMillis() + 10_000
+        while (!File(metadata, "${source.infoHash}.torrent").isFile && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        first.stop()
+        seeder?.stop()
+
+        // The seeder is gone: everything has to come from the kept files.
+        val second = engine(cache = cache, metadata = metadata)
+        val stream = second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        second.close(stream)
+    }
+
+    @Test
+    fun `a whole preload takes a plain one of the same torrent over and wants all of the file`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
+        val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
+        val e = engine(metadata = metadata)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        val handle = withTimeout(10_000) {
+            var h = e.handleFor(seeded.hash)
+            while (h == null) { kotlinx.coroutines.delay(20); h = e.handleFor(seeded.hash) }
+            h
+        }
+        kotlinx.coroutines.delay(1_500) // both have asked for their pieces, and the file priorities' disk job is back
+        assertThat(inSession(e, seeded.hash)).isTrue()
+        val files = handle.torrentFile()!!.files()
+        val ep2 = (0 until files.numFiles()).first { files.fileName(it) == seeded.ep2.name }
+        val offset = files.fileOffset(ep2)
+        val head = Swarm.startupPieces(offset, files.fileSize(ep2), files.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+        val rest = Swarm.piecesFor(offset, offset + files.fileSize(ep2), files.pieceLength()).filterNot { it in head }
+        assertThat(rest).isNotEmpty()
+        assertThat(head.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
+        assertThat(rest.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.DEFAULT)
+    }
+
+    @Test
     fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
         // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
         val seeded = seedBatch()
