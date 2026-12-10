@@ -440,6 +440,33 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a head-only preload that has its start becomes whole when asked for all of it`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        val handle = withTimeout(15_000) {
+            var h = e.handleFor(seeded.hash)
+            while (h?.torrentFile() == null) { delay(20); h = e.handleFor(seeded.hash) }
+            h
+        }
+        val files = handle.torrentFile()!!.files()
+        val ep2 = (0 until files.numFiles()).first { files.fileName(it) == seeded.ep2.name }
+        val offset = files.fileOffset(ep2)
+        val head = Swarm.startupPieces(offset, files.fileSize(ep2), files.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+        withTimeout(20_000) { while (!head.all(handle::havePiece)) delay(50) }
+        val rest = Swarm.piecesFor(offset, offset + files.fileSize(ep2), files.pieceLength()).filterNot { it in head }
+        assertThat(rest.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.IGNORE)
+
+        // The torrent is in the session already: the whole preload takes it over and fetches the rest.
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        withTimeout(30_000) {
+            while ((handle.fileProgress(org.libtorrent4j.TorrentHandle.PIECE_GRANULARITY).getOrNull(ep2) ?: 0L) < files.fileSize(ep2)) delay(50)
+        }
+        assertThat(inSession(e, seeded.hash)).isTrue()
+    }
+
+    @Test
     fun `a whole preload holds back while not allowed, and its data goes when cancelled incomplete`() = runBlocking {
         val seeded = seedBatch(ep2Bytes = 12_000_000)
         val cache = tmp.newFolder("cache")

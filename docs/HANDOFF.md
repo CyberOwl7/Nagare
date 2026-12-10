@@ -29,6 +29,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
   push or upload).
 - **Possibly flaky:** `reopening a torrent right after closing it reuses it` timed out once in a full run.
+  `streams with the threaded disk engine, which maps no file into memory` read zeros once in 6 runs of
+  core:torrent's tests on Linux (2026-12-10), and one of those runs' test JVM died of SIGSEGV; the desktop tests
+  use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
 - **Untested on a device, more:** dialog windows' slide animation set from their content (`DialogWindowEffect`, taken
