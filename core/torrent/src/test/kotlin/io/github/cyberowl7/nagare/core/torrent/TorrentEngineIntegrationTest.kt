@@ -583,4 +583,86 @@ class TorrentEngineIntegrationTest {
         assertThat(reports.last().paused).isFalse()
         assertThat(reports.last().doneBytes).isEqualTo(seeded.ep2.length())
     }
+
+    /** Waits until every piece of [episode]'s file of [hash] is on disk in [e], and returns the handle. */
+    private suspend fun awaitWholeFile(e: TorrentEngine, hash: String, episode: File, timeoutMs: Long = 30_000): org.libtorrent4j.TorrentHandle =
+        withTimeout(timeoutMs) {
+            while (true) {
+                val h = e.handleFor(hash)
+                val files = h?.torrentFile()?.files()
+                if (h != null && files != null) {
+                    val i = (0 until files.numFiles()).first { files.fileName(it) == episode.name }
+                    val pieces = Swarm.piecesFor(files.fileOffset(i), files.fileOffset(i) + files.fileSize(i), files.pieceLength())
+                    if (pieces.all(h::havePiece)) return@withTimeout h
+                }
+                delay(50)
+            }
+            error("unreachable")
+        }
+
+    @Test
+    fun `a whole preload fetches all of the episode, which then plays without peers`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        awaitWholeFile(e, seeded.hash, seeded.ep2)
+        seeder?.stop()
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+    }
+
+    @Test
+    fun `a head-only preload becomes a whole one when asked again`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        awaitWholeFile(e, seeded.hash, seeded.ep2)
+    }
+
+    @Test
+    fun `a whole preload holds back while the network isn't allowed`() = runBlocking<Unit> {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        e.preload(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", whole = true, allowed = { false })
+        val limit = { e.handleFor(seeded.hash)?.downloadLimit }
+        withTimeout(30_000) { while ((limit() ?: 0) <= 0) delay(50) }
+        assertThat(limit()).isAtMost(64 * 1024)
+    }
+
+    @Test
+    fun `a cancelled preload leaves the session with its data`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        awaitWholeFile(e, seeded.hash, seeded.ep2)
+        e.cancelPreload(source)
+        val deadline = System.currentTimeMillis() + 20_000
+        while (File(cache, source.infoHash).exists() && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertThat(File(cache, source.infoHash).exists()).isFalse()
+        assertThat(inSession(e, seeded.hash)).isFalse()
+    }
+
+    @Test
+    fun `the next episode of a batch is fetched by the stream once the playing file is complete`() = runBlocking<Unit> {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        val stream = e.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        awaitWholeFile(e, seeded.hash, seeded.ep2)
+        assertSameBytes(readAll(stream.url), seeded.ep1.readBytes())
+        e.close(stream)
+        // The next episode reuses the torrent, with its file already on disk.
+        seeder?.stop()
+        val next = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertSameBytes(readAll(next.url), seeded.ep2.readBytes())
+        e.close(next)
+    }
 }

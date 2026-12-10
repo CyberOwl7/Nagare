@@ -228,7 +228,10 @@ core:model      Pure Kotlin domain: models, stream parsing/ranking, batch file s
    the download deadlines to the read position.
 
 A show page runs steps 1–4 ahead of time for the episode its play button would start (`TorrentEngine.preload`),
-fetching only that file's first megabytes and its end; step 4 then takes the preloaded torrent over.
+fetching only that file's first megabytes and its end; step 4 then takes the preloaded torrent over. From halfway
+through an episode the player does the same for the next one, but downloads that whole file (`preload(whole = true)`),
+held back until the playing file is complete and while the network is metered; it's dropped if something else plays
+or the player closes. The next episode of a batch is fetched by the playing stream itself, once its own file is in.
 
 **Tech:**
 - Kotlin 2.4, AGP 9.5, Gradle 9.9
