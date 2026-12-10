@@ -360,7 +360,7 @@ class PlayerViewModel @Inject constructor(
         val r = publishedAs(generation)?.request ?: return
         if (durationMs <= 0) return
         lastPosition = LastPosition(generation, r.episode, positionMs)
-        if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext(r)
+        if (preloadsNext(positionMs, durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
         lastSavedAt = now
@@ -389,8 +389,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * Near the end of an episode, finds the next one's stream and fetches its start, so "Next episode" (or
-     * auto-play) starts at once. Picks exactly what [playNext] will.
+     * Once an episode is half watched, finds the next one's stream and downloads all of it, so "Next episode" (or
+     * auto-play) starts at once and plays without waiting for peers. Picks exactly what [playNext] will.
      */
     private fun preloadNext(r: PlaybackRequest) {
         val a = anime ?: return
@@ -401,7 +401,7 @@ class PlayerViewModel @Inject constructor(
                 val next = r.episode + 1
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
-                coordinator.preload(PlaybackRequest.from(a.id, next, title, pick))
+                coordinator.preload(PlaybackRequest.from(a.id, next, title, pick), whole = true)
             }
         }
     }
@@ -454,8 +454,8 @@ class PlayerViewModel @Inject constructor(
         /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
         const val MARKERS_TIMEOUT_MS = 90_000L
 
-        /** How long before an episode's end the next one is preloaded: the last 5 minutes, or the last fifth. */
-        fun preloadLeadMs(durationMs: Long): Long = maxOf(5 * 60_000L, durationMs / 5)
+        /** Whether the next episode is preloaded at [positionMs]: once this one is half watched. */
+        fun preloadsNext(positionMs: Long, durationMs: Long): Boolean = durationMs > 0 && positionMs >= durationMs / 2
 
         /** "1080p · SubsPlease · 120 seeders" */
         fun describe(stream: Stream): String = listOfNotNull(

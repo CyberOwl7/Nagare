@@ -142,8 +142,12 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **Ownership:** one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`, `Preload`,
   `Download`, `Teardown`). `claim` returns the displaced owner, which from then on sees it no longer owns the
   torrent; `active` and `inUseHashes` derive from the map.
-- **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page and near an episode's end; at most 2,
-  10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` and `download()` claim a
+- **Preload:** the show page's next-up episode (first 8 MB + last 1 MB, 10-minute TTL), and the player's next
+  episode whole once the current one is half watched (`preload(whole = true)`: head and tail pieces at top priority,
+  the rest rarest first; 60-minute TTL counted from when it became whole, so it lasts the rest of the episode). A
+  whole request turns a head-only preload of the same torrent whole in place. At most 2, head-only ones evicted
+  first; unmetered networks only, setting `TorrentSettings.preload`. Not kept when nobody plays it (deleted unless
+  Keep files). The next episode of the same batch still isn't preloaded (see below). `open()` and `download()` claim a
   preload under `claimLock` and join its add (concurrent adds of one hash share a metadata waiter, `joinOrAdd`)
   rather than cancel it. Another file of the torrent that's streaming is never preloaded: its pieces went to the
   part file while the file was skipped. Each preload costs one stream-list request per show page (cached 10 min).

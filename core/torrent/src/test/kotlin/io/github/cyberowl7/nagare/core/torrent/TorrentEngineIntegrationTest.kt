@@ -404,6 +404,58 @@ class TorrentEngineIntegrationTest {
         e.close(stream)
     }
 
+    /** [e]'s handle for [hash] once its metadata is known, and the index of episode 2's file in it. */
+    private suspend fun preloadedEp2(e: TorrentEngine, seeded: Seeded): Pair<org.libtorrent4j.TorrentHandle, Int> {
+        val handle = withTimeout(15_000) {
+            var h = e.handleFor(seeded.hash)
+            while (h?.torrentFile() == null) { delay(20); h = e.handleFor(seeded.hash) }
+            h
+        }
+        val files = handle.torrentFile()!!.files()
+        return handle to (0 until files.numFiles()).first { files.fileName(it) == seeded.ep2.name }
+    }
+
+    private suspend fun awaitWholeFile(handle: org.libtorrent4j.TorrentHandle, index: Int, size: Long) = withTimeout(30_000) {
+        while ((handle.fileProgress(org.libtorrent4j.TorrentHandle.PIECE_GRANULARITY).getOrNull(index) ?: 0L) < size) delay(50)
+    }
+
+    @Test
+    fun `a whole preload downloads all of the episode, which then plays without peers`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        val (handle, ep2) = preloadedEp2(e, seeded)
+        awaitWholeFile(handle, ep2, seeded.ep2.length())
+        // Only that episode: the batch's other files stay skipped.
+        val files = handle.torrentFile()!!.files()
+        assertThat((0 until files.numFiles()).filter { it != ep2 }.map { handle.filePriority(it) }.distinct()).containsExactly(Priority.IGNORE)
+
+        seeder!!.stop()
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 5_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+    }
+
+    @Test
+    fun `a preload of the episode's start becomes a whole one when asked for all of it`() = runBlocking<Unit> {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        val (handle, ep2) = preloadedEp2(e, seeded)
+        val files = handle.torrentFile()!!.files()
+        val offset = files.fileOffset(ep2)
+        val head = Swarm.startupPieces(offset, files.fileSize(ep2), files.pieceLength(), Swarm.PRELOAD_HEAD_BYTES)
+        withTimeout(20_000) { while (!head.all(handle::havePiece)) delay(50) }
+        val rest = Swarm.piecesFor(offset, offset + files.fileSize(ep2), files.pieceLength()).filterNot { it in head }
+        assertThat(rest.map { handle.piecePriority(it) }.distinct()).containsExactly(Priority.IGNORE)
+
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        awaitWholeFile(handle, ep2, seeded.ep2.length())
+    }
+
     @Test
     fun `a preload fetches the start of the episode, and leaves if nobody plays it`() = runBlocking {
         val seeded = seedBatch()
