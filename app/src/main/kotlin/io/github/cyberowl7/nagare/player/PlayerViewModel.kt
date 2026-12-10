@@ -127,6 +127,9 @@ class PlayerViewModel @Inject constructor(
     /** The episode whose next episode was already preloaded. */
     private var preloadedAfter = -1
 
+    /** The next episode being downloaded ahead ([preloadNext]); given up when something else plays instead. */
+    private var preloaded: PlaybackRequest? = null
+
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     val stats: StateFlow<StreamStats?> = coordinator.stats
@@ -157,6 +160,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
     private fun start(r: PlaybackRequest, candidates: List<Stream> = emptyList(), tried: Set<String> = emptySet()) {
+        dropPreloadUnless(r)
         setRequest(r)
         // A next-episode lookup still running would otherwise replace what was just chosen.
         nextJob?.cancel()
@@ -360,7 +364,7 @@ class PlayerViewModel @Inject constructor(
         val r = publishedAs(generation)?.request ?: return
         if (durationMs <= 0) return
         lastPosition = LastPosition(generation, r.episode, positionMs)
-        if (positionMs >= durationMs - preloadLeadMs(durationMs)) preloadNext(r)
+        if (positionMs >= preloadAtMs(durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
         if (!force && now - lastSavedAt < 5_000) return
         lastSavedAt = now
@@ -389,8 +393,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     /**
-     * Near the end of an episode, finds the next one's stream and fetches its start, so "Next episode" (or
-     * auto-play) starts at once. Picks exactly what [playNext] will.
+     * From half-way through an episode, finds the next one's stream and downloads all of it, so "Next episode" (or
+     * auto-play) starts at once and plays without waiting on peers. Picks exactly what [playNext] will.
      */
     private fun preloadNext(r: PlaybackRequest) {
         val a = anime ?: return
@@ -401,9 +405,26 @@ class PlayerViewModel @Inject constructor(
                 val next = r.episode + 1
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
-                coordinator.preload(PlaybackRequest.from(a.id, next, title, pick))
+                val ahead = PlaybackRequest.from(a.id, next, title, pick)
+                if (request.episode != r.episode) return@attempt // another episode plays now
+                preloaded?.takeIf { it.infoHash != ahead.infoHash }?.let(coordinator::cancelPreload)
+                preloaded = ahead
+                coordinator.preload(ahead, whole = true)
             }
         }
+    }
+
+    /**
+     * Gives up the next episode's download unless [r] is what it was for: another episode (or another source of it)
+     * plays instead. An auto request is matched by its episode alone. The same episode again (a retry, another
+     * source) keeps it. A complete one stays on disk; the engine only drops an incomplete one's data.
+     */
+    private fun dropPreloadUnless(r: PlaybackRequest) {
+        val p = preloaded ?: return
+        if (r.anilistId == request.anilistId && r.episode == request.episode) return
+        val same = p.anilistId == r.anilistId && p.episode == r.episode && (r.isAuto || r.infoHash == p.infoHash)
+        if (!same) coordinator.cancelPreload(p)
+        preloaded = null
     }
 
     /** Also saved, so after process death the player comes back to this episode, not the one it was opened with. */
@@ -448,14 +469,16 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         // Only this player's stream: an episode opened in an external player since then keeps streaming.
         appScope.launch { coordinator.release(owner = this@PlayerViewModel) }
+        // The next episode won't be played here: an incomplete download of it goes, unless files are kept.
+        preloaded?.let(coordinator::cancelPreload)
     }
 
     companion object {
         /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
         const val MARKERS_TIMEOUT_MS = 90_000L
 
-        /** How long before an episode's end the next one is preloaded: the last 5 minutes, or the last fifth. */
-        fun preloadLeadMs(durationMs: Long): Long = maxOf(5 * 60_000L, durationMs / 5)
+        /** Where in an episode the next one starts downloading whole: half-way through. */
+        fun preloadAtMs(durationMs: Long): Long = durationMs / 2
 
         /** "1080p · SubsPlease · 120 seeders" */
         fun describe(stream: Stream): String = listOfNotNull(

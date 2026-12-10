@@ -116,16 +116,23 @@ class PlaybackCoordinator @Inject constructor(
     }
 
     /**
-     * Fetches the start of [request]'s torrent ahead of time (the episode a show page would play next, or the next
-     * episode near the end of this one), so it starts at once when played. Unmetered networks only; the engine
-     * checks the Preload setting itself.
+     * Fetches the start of [request]'s torrent ahead of time (the episode a show page would play next), or with
+     * [whole] all of its file (the next episode, from half-way through this one), so it starts at once when played.
+     * Unmetered networks only (a whole one holds back if the network turns metered meanwhile); the engine checks the
+     * Preload setting itself.
      */
-    suspend fun preload(request: PlaybackRequest) {
+    suspend fun preload(request: PlaybackRequest, whole: Boolean = false) {
         val source = request.source as? StreamSource.Torrent ?: return
         val s = settings.current()
         if (!torrentsAllowed(s, ahead = true)) return
         withContext(Dispatchers.IO) { engine.start(s.torrent) }
-        engine.preload(source, request.episode, request.title)
+        engine.preload(source, request.episode, request.title, whole = whole, allowed = { !isMetered() })
+    }
+
+    /** Gives up a [preload] of [request] that won't be played; one already playing is left alone. */
+    fun cancelPreload(request: PlaybackRequest) {
+        val source = request.source as? StreamSource.Torrent ?: return
+        engine.cancelPreload(source)
     }
 
     /**

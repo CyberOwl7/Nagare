@@ -423,6 +423,63 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a whole preload fetches all of the episode, takes over a head-only one, and keeps it when nobody plays it`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        e.preloadTtlMs = 2_000 // how long it waits to be played once complete
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
+        withTimeout(15_000) { while (e.handleFor(seeded.hash) == null) kotlinx.coroutines.delay(50) }
+        // Fetched whole before the TTL is up, then the torrent leaves the session and the file stays.
+        withTimeout(30_000) { while (e.handleFor(seeded.hash) != null) kotlinx.coroutines.delay(100) }
+        assertThat(e.handleFor(seeded.hash)).isNull()
+        assertSameBytes(episode.readBytes(), seeded.ep2.readBytes())
+    }
+
+    @Test
+    fun `a whole preload holds back while not allowed, and its data goes when cancelled incomplete`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show", whole = true, allowed = { false })
+        val limit = { e.handleFor(seeded.hash)?.downloadLimit }
+        withTimeout(30_000) { while ((limit() ?: 0) <= 0) kotlinx.coroutines.delay(50) }
+        assertThat(limit()).isAtMost(64 * 1024)
+
+        e.cancelPreload(source)
+        withTimeout(20_000) { while (File(cache, source.infoHash).exists()) kotlinx.coroutines.delay(100) }
+        assertThat(inSession(e, seeded.hash)).isFalse()
+    }
+
+    @Test
+    fun `a whole preload cancelled once complete keeps its file, which then plays without peers`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val metadata = tmp.newFolder("metadata")
+        val e = engine(seeded, cache, metadata)
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
+        withTimeout(30_000) {
+            while (!(episode.isFile && episode.readBytes().contentEquals(seeded.ep2.readBytes()))) kotlinx.coroutines.delay(200)
+        }
+        kotlinx.coroutines.delay(2_500) // the preload's next completeness check
+        e.cancelPreload(source)
+        withTimeout(20_000) { while (inSession(e, seeded.hash)) kotlinx.coroutines.delay(100) }
+        assertSameBytes(episode.readBytes(), seeded.ep2.readBytes())
+        withTimeout(10_000) { while (!File(metadata, "${source.infoHash}.torrent").isFile) kotlinx.coroutines.delay(50) }
+
+        seeder?.stop()
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000)
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+    }
+
+    @Test
     fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
         // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
         val seeded = seedBatch()
