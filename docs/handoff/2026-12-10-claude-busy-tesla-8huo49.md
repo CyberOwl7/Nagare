@@ -23,3 +23,6 @@ in the last 5 minutes or fifth).
 - On a device: real disk use and bandwidth sharing with the playing episode, the 60-minute TTL across pauses/PiP.
 - Tests: `a whole preload downloads all of the episode, which then plays without peers`, `a preload of the
   episode's start becomes a whole one when asked for all of it` (TorrentEngineIntegrationTest).
+- Test runs: all of `test :app:lintDebug` passed except one core:torrent run whose JVM died of SIGSEGV; 5 more
+  core:torrent runs: 4 clean, 1 failure in the threaded-disk streaming test (zeros read). Neither involves preloads;
+  noted under "Possibly flaky" in HANDOFF.md.
