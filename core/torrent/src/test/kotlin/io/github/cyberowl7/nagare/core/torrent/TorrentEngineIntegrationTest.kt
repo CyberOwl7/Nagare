@@ -423,6 +423,23 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a whole preload fetches all of the episode, takes over a head-only one, and keeps it when nobody plays it`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        e.wholePreloadTtlMs = 8_000
+        val source = StreamSource.Torrent(seeded.hash)
+        e.preload(source, episode = 2, displayName = "Show")
+        e.preload(source, episode = 2, displayName = "Show", whole = true)
+        val episode = File(cache, "${source.infoHash}/Show/${seeded.ep2.name}")
+        withTimeout(15_000) { while (e.handleFor(seeded.hash) == null) kotlinx.coroutines.delay(50) }
+        // Fetched whole before the TTL is up, then the torrent leaves the session and the file stays.
+        withTimeout(30_000) { while (e.handleFor(seeded.hash) != null) kotlinx.coroutines.delay(100) }
+        assertThat(e.handleFor(seeded.hash)).isNull()
+        assertSameBytes(episode.readBytes(), seeded.ep2.readBytes())
+    }
+
+    @Test
     fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
         // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
         val seeded = seedBatch()
