@@ -53,8 +53,8 @@ object Swarm {
     const val STARTUP_TAIL_BYTES = 1L shl 20
 
     /**
-     * Bytes preloaded of an episode the user is likely to play next (the show page's next episode, or the next one
-     * near the end of the current episode), so that it starts as soon as it's tapped.
+     * Bytes preloaded of an episode the user is likely to play next on a show page, so that it starts as soon as it's
+     * tapped. A whole preload (the player's next episode) fetches these first.
      */
     const val PRELOAD_HEAD_BYTES = 8L shl 20
 

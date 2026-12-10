@@ -74,7 +74,10 @@ data class TorrentSettings(
     val cacheLimitBytes: Long = 4L shl 30,
     /** Also announce to [Swarm.PUBLIC_TRACKERS], to find more peers sooner. */
     val publicTrackers: Boolean = true,
-    /** Fetch the start of episodes the user is likely to play next ([TorrentEngine.preload]). */
+    /**
+     * Fetch episodes the user is likely to play next ([TorrentEngine.preload]): the start of a show page's next one,
+     * and all of the next episode once the current one is half-way through.
+     */
     val preload: Boolean = true,
     /**
      * libtorrent's threaded disk back-end instead of the POSIX one (Settings → Debug; applies when the session next
