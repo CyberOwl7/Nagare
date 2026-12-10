@@ -3,6 +3,11 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.9 - 2026-12-10
+
+### Changed
+- From half-way through an episode, the next episode is now downloaded whole in the background (unmetered networks, Preload setting on), instead of only its first few MB near the end, so it starts at once and plays without waiting on peers. It downloads in order, so even a partly fetched one starts at once; it holds back while the episode you're watching is still downloading or the network turns metered, and only starts when the disk keeps 1 GB free. A fully fetched next episode is kept in the cache; an unfinished one is dropped when you play something else or leave the player (unless "Keep downloaded episodes" is on).
+
 ## 0.7.8 - 2026-12-09
 
 ## 0.7.7 - 2026-12-09
