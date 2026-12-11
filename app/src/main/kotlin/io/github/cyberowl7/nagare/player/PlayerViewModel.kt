@@ -181,6 +181,7 @@ class PlayerViewModel @Inject constructor(
                 val a = anime?.takeIf { it.id == r.anilistId } ?: catalog.cached(r.anilistId) ?: catalog.refresh(r.anilistId)
                 anime = a
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
+                if (r.isAuto) settlePreload(concrete)
                 setRequest(concrete)
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
@@ -405,7 +406,7 @@ class PlayerViewModel @Inject constructor(
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 val ahead = PlaybackRequest.from(a.id, next, title, pick)
-                if (request.episode != r.episode) return@attempt // another episode plays now
+                if (request.anilistId != r.anilistId || request.episode != r.episode) return@attempt // another episode plays now
                 preloaded?.takeIf { it.infoHash != ahead.infoHash }?.let(coordinator::cancelPreload)
                 preloaded = ahead
                 coordinator.preload(ahead, whole = true)
@@ -415,14 +416,23 @@ class PlayerViewModel @Inject constructor(
 
     /**
      * Gives up the next episode's download unless [r] is what it was for: another episode (or another source of it)
-     * plays instead. An auto request is matched by its episode alone. The same episode again (a retry, another
-     * source) keeps it. A complete one stays on disk; the engine only drops an incomplete one's data.
+     * plays instead. An auto request for its episode waits for [settlePreload]: until it's resolved, which stream it
+     * plays isn't known. The same episode again (a retry, another source) keeps it. A complete one stays on disk; the
+     * engine only drops an incomplete one's data.
      */
     private fun dropPreloadUnless(r: PlaybackRequest) {
         val p = preloaded ?: return
         if (r.anilistId == request.anilistId && r.episode == request.episode) return
-        val same = p.anilistId == r.anilistId && p.episode == r.episode && (r.isAuto || r.infoHash == p.infoHash)
-        if (!same) coordinator.cancelPreload(p)
+        val forThis = p.anilistId == r.anilistId && p.episode == r.episode
+        if (forThis && r.isAuto) return
+        if (!forThis || r.infoHash != p.infoHash) coordinator.cancelPreload(p)
+        preloaded = null
+    }
+
+    /** Once an auto request is resolved to [r]: the preload for its episode is used if it's the same torrent, else given up. */
+    private fun settlePreload(r: PlaybackRequest) {
+        val p = preloaded?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode } ?: return
+        if (p.infoHash != r.infoHash) coordinator.cancelPreload(p)
         preloaded = null
     }
 

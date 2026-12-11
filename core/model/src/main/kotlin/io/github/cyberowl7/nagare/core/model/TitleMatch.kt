@@ -38,7 +38,7 @@ class TitleQuery(raw: String) {
 
     companion object {
         /** Whether [text] is worth sending as a search: two characters or more once punctuation is dropped. */
-        fun isSearchable(text: String): Boolean = normalize(text).trim().length >= 2
+        fun isSearchable(text: String): Boolean = normalize(text).trim().let { it.codePointCount(0, it.length) >= 2 }
 
         /** Below this, a title isn't shown as a match. */
         const val MIN_SCORE = 0.3

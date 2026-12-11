@@ -76,4 +76,14 @@ class TitleMatchTest {
         assertThat(TitleQuery.editDistance("titan", "titan")).isEqualTo(0)
         assertThat(TitleQuery.editDistance("abc", "")).isEqualTo(3)
     }
+
+    @Test
+    fun `a search needs two characters once punctuation is dropped`() {
+        assertThat(TitleQuery.isSearchable("ab")).isTrue()
+        assertThat(TitleQuery.isSearchable("進撃")).isTrue()
+        assertThat(TitleQuery.isSearchable(" a ")).isFalse()
+        assertThat(TitleQuery.isSearchable("!!")).isFalse()
+        assertThat(TitleQuery.isSearchable("!a!")).isFalse()
+        assertThat(TitleQuery.isSearchable("𠮟")).isFalse()
+    }
 }
