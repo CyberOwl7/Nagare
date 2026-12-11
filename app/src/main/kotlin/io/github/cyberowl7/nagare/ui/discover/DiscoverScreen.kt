@@ -34,6 +34,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import io.github.cyberowl7.nagare.ui.components.SlideSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -201,7 +202,10 @@ class DiscoverViewModel @Inject constructor(
                 search.value = attempt {
                     val remote = catalog.search(q).items
                     val localIds = local.mapTo(HashSet()) { it.id }
-                    SearchResults(items = CatalogRepository.rankByTitle(q, local + remote.filter { it.id !in localIds }))
+                    // A show both on the device and in AniList's answer takes AniList's copy: the cached one may be old.
+                    val fresh = remote.associateBy { it.id }
+                    val merged = local.map { fresh[it.id] ?: it } + remote.filter { it.id !in localIds }
+                    SearchResults(items = CatalogRepository.rankByTitle(q, merged))
                 }.getOrElse { if (local.isNotEmpty()) SearchResults(items = local) else SearchResults(error = it.message ?: "Search failed") }
             }
         }
@@ -465,21 +469,25 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
         s.error != null -> MessageBox(s.error)
         query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
-        else -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            items(s.items, key = { it.id }) { anime ->
-                PosterCard(
-                    anime,
-                    state.titleLanguage,
-                    onClick = { onOpen(anime.id) },
-                    subtitle = metaLine(anime),
-                    badge = state.statuses[anime.id]?.label,
-                )
+        else -> Box {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(s.items, key = { it.id }) { anime ->
+                    PosterCard(
+                        anime,
+                        state.titleLanguage,
+                        onClick = { onOpen(anime.id) },
+                        subtitle = metaLine(anime),
+                        badge = state.statuses[anime.id]?.label,
+                    )
+                }
             }
+            // The shows on the device are up; AniList's answer is still on its way.
+            if (s.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         }
     }
 }

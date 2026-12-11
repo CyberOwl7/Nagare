@@ -64,7 +64,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.label
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -101,15 +108,41 @@ class LibraryViewModel @Inject constructor(
         query = q
     }
 
+    /**
+     * The library's matches for [query], worked out once (for the list counts and every page) off the main thread,
+     * a moment after typing pauses: scoring a large library on each keystroke made typing stutter.
+     */
+    @OptIn(FlowPreview::class)
+    val search: StateFlow<LibrarySearch> = combine(
+        state.map { it.items }.distinctUntilChanged(),
+        snapshotFlow { query.trim() }.distinctUntilChanged().debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
+    ) { items, q -> LibrarySearch.of(items, q) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibrarySearch())
+
     fun syncNow() = syncRequester.requestSync()
 }
 
-/** The library shows matching [query] (all of them when it's blank), each with how closely its titles match. */
-private fun searchLibrary(items: List<LibraryItem>, query: String): List<Pair<LibraryItem, Double>> {
-    val q = TitleQuery(query)
-    if (q.isEmpty) return items.map { it to 0.0 }
-    return items.mapNotNull { item -> item.anime?.let { q.score(it.title) }?.takeIf { it >= TitleQuery.MIN_SCORE }?.let { item to it } }
+/**
+ * A search within the lists: the library shows matching [query] (all of them when not [active]), each with how
+ * closely its titles match. Not [active] for blank text or text that's only punctuation, which looks for nothing.
+ */
+data class LibrarySearch(
+    val query: String = "",
+    val active: Boolean = false,
+    val matches: List<Pair<LibraryItem, Double>> = emptyList(),
+) {
+    companion object {
+        fun of(items: List<LibraryItem>, query: String): LibrarySearch {
+            val q = TitleQuery(query)
+            if (q.isEmpty) return LibrarySearch(query, false, items.map { it to 0.0 })
+            val matches = items.mapNotNull { item -> item.anime?.let { q.score(it.title) }?.takeIf { it >= TitleQuery.MIN_SCORE }?.let { item to it } }
+            return LibrarySearch(query, true, matches)
+        }
+    }
 }
+
+private const val SEARCH_DEBOUNCE_MS = 150L
 
 enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("Title"), SCORE("Score"), AIRING("Next episode") }
 
@@ -145,9 +178,8 @@ fun LibraryActions(sort: LibrarySort, onSort: (LibrarySort) -> Unit, onOpenAniLi
 /** How many shows a list holds (or, while searching, how many of them match), for its name in the header ("Watching 12"). */
 @Composable
 fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val query = vm.query
-    return remember(state.items, query) { searchLibrary(state.items, query).groupingBy { it.first.entry.status }.eachCount() }
+    val search by vm.search.collectAsStateWithLifecycle()
+    return remember(search) { search.matches.groupingBy { it.first.entry.status }.eachCount() }
 }
 
 /** One of the library's lists ([page] indexes [libraryStatuses]). */
@@ -166,13 +198,14 @@ fun LibraryPage(
     vm: LibraryViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    StatusPage(state, vm.query, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover)
+    val search by vm.search.collectAsStateWithLifecycle()
+    StatusPage(state, search, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover)
 }
 
 @Composable
 private fun StatusPage(
     state: LibraryState,
-    query: String,
+    search: LibrarySearch,
     page: Int,
     sort: LibrarySort,
     onOpen: (Int) -> Unit,
@@ -183,8 +216,8 @@ private fun StatusPage(
     onSearchDiscover: (String) -> Unit,
 ) {
     val status = libraryStatuses[page]
-    val searching = query.isNotBlank()
-    val matches = remember(state.items, query) { searchLibrary(state.items.filter { it.anime != null }, query) }
+    val searching = search.active
+    val matches = remember(search) { search.matches.filter { it.first.anime != null } }
     val items = remember(matches, status, sort, state.titleLanguage, searching) {
         val inList = matches.filter { it.first.entry.status == status }
         // While searching, the closest titles come first (ties keep the chosen order).
@@ -204,7 +237,7 @@ private fun StatusPage(
         }
     }
     if (items.isEmpty() && searching) {
-        NoMatches(query.trim(), status, matches, contentPadding, onSelectList, onSearchDiscover)
+        NoMatches(search.query, status, matches, contentPadding, onSelectList, onSearchDiscover)
     } else if (items.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),

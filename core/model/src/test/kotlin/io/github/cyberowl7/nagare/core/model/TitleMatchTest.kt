@@ -22,6 +22,8 @@ class TitleMatchTest {
         assertThat(TitleQuery.normalize("Shōjo Shūmatsu")).isEqualTo("shojo shumatsu")
         // Kana keep their marks: が is not か.
         assertThat(TitleQuery.normalize("ガ")).isNotEqualTo(TitleQuery.normalize("カ"))
+        // A kanji outside the Basic Multilingual Plane is one letter, not a break.
+        assertThat(TitleQuery.normalize("𠮟る")).isEqualTo("𠮟る")
     }
 
     @Test
