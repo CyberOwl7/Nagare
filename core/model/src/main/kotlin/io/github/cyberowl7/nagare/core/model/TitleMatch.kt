@@ -51,17 +51,21 @@ class TitleQuery(raw: String) {
             val decomposed = Normalizer.normalize(s, Normalizer.Form.NFD).lowercase()
             val out = StringBuilder(decomposed.length)
             var space = false
-            var base = ' '
-            for (c in decomposed) {
+            var base = ' '.code
+            var i = 0
+            // By code point, so kanji outside the Basic Multilingual Plane ("𠮟") count as letters, not two breaks.
+            while (i < decomposed.length) {
+                val c = decomposed.codePointAt(i)
+                i += Character.charCount(c)
                 // Accents come off Latin letters ("ō" → "o"); other scripts keep theirs (kana's dakuten).
                 if (Character.getType(c) == Character.NON_SPACING_MARK.toInt()) {
-                    if (base.code >= LATIN_END) out.append(c)
+                    if (base >= LATIN_END) out.appendCodePoint(c)
                     continue
                 }
                 base = c
-                if (c.isLetterOrDigit()) {
+                if (Character.isLetterOrDigit(c)) {
                     if (space && out.isNotEmpty()) out.append(' ')
-                    out.append(c)
+                    out.appendCodePoint(c)
                     space = false
                 } else {
                     space = true

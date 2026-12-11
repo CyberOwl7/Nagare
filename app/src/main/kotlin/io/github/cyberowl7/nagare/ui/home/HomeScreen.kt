@@ -192,9 +192,10 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     val actionDrag = rememberDismissDrag { selection.clear(); true }
     LaunchedEffect(selection.active) { if (selection.active) actionDrag.reset() }
     BackHandler(enabled = current == HomeTab.DISCOVER && searchOpen) { searchOpen = false }
-    BackHandler(enabled = current == HomeTab.LIBRARY && (librarySearchOpen || libraryVm.query.isNotBlank())) { closeLibrarySearch() }
     BackHandler(enabled = pagesOf(current).currentPage != 0) { selectPage(current, 0) }
     BackHandler(enabled = pagesOf(current).currentPage == 0 && current != settings.defaultTab) { select(settings.defaultTab) }
+    // After the page handlers, so it comes before them: back closes the library's search, whichever list is showing.
+    BackHandler(enabled = current == HomeTab.LIBRARY && (librarySearchOpen || libraryVm.query.isNotBlank())) { closeLibrarySearch() }
     // Composed last, so it comes first: while shows are selected, back only closes the selection.
     DismissBack(actionDrag, enabled = selection.active)
 
