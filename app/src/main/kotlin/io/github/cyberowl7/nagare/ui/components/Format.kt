@@ -1,11 +1,15 @@
 package io.github.cyberowl7.nagare.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.ClockFormat
 import io.github.cyberowl7.nagare.core.data.DateStyle
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
+import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -109,6 +113,16 @@ fun relativeLabel(atSec: Long, nowSec: Long = System.currentTimeMillis() / 1000)
 }
 
 fun behindLabel(episodes: Int): String = if (episodes == 1) "1 episode behind" else "$episodes episodes behind"
+
+/** "Episode 4 · 12 min left": where an unfinished show picks up. */
+fun nextEpisodeLine(show: UnfinishedShow): String =
+    listOfNotNull("Episode ${show.nextEpisode}", timeLeftLabel(show.progress)).joinToString(" · ")
+
+/** Puts [text] on the clipboard under [label] and says so. */
+fun copyToClipboard(context: Context, label: String, text: String) {
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
 
 /** "12 min left" for a started episode, or null when there's nothing to resume. */
 fun timeLeftLabel(progress: EpisodeProgress?): String? {

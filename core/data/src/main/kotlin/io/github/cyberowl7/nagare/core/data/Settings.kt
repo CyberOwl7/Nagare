@@ -53,7 +53,6 @@ enum class AppFont { SYSTEM, SANS_SERIF, SERIF, MONOSPACE, CURSIVE }
 /** Text size steps, in percent of the phone's own font size. */
 val TEXT_SCALE_PRESETS = listOf(85, 100, 115, 130, 150)
 
-/** Where the Activity / Discover / Library tabs sit: docked at the bottom, floating above content, or at the top. */
 /** Where the floating tab bar sits (the old docked and floating bottom bars both read as BOTTOM). */
 enum class TabBarPosition { BOTTOM, TOP }
 
@@ -500,10 +499,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             ),
             debugMode = p[K.debugMode] ?: d.debugMode,
         )
-    }
+    }.distinctUntilChanged()
 
     /** Shows whose release notifications the user turned off on their page. */
-    val mutedAlerts: Flow<Set<Int>> = store.data.map { p -> p[K.mutedAlerts].orEmpty().mapNotNull { it.toIntOrNull() }.toSet() }
+    val mutedAlerts: Flow<Set<Int>> get() = showFlags.map { it.muted }
 
     /** Shows the user marked (the action card): hidden from Discover, ignored by Activity and alerts, reminded of. */
     val showFlags: Flow<ShowFlags> = store.data.map { p ->

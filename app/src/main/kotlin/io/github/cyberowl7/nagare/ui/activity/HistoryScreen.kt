@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.describe
 import io.github.cyberowl7.nagare.core.data.repo.message
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,6 +78,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -127,7 +130,7 @@ class HistoryViewModel @Inject constructor(
         remote,
         loading,
         linked,
-        settings.settings.map { it.titleLanguage },
+        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
     ) { local, r, busy, linked, lang ->
         val remoteList = r?.getOrNull()
         val events = local.map { it.event }
@@ -141,7 +144,8 @@ class HistoryViewModel @Inject constructor(
             remoteTags = remoteList?.let { HistoryCompare.remoteTags(it, events) }.orEmpty(),
             titleLanguage = lang,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryState())
+    }.flowOn(Dispatchers.Default) // Comparing with AniList's list scans every event: off the main thread.
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryState())
 
     init {
         refresh()

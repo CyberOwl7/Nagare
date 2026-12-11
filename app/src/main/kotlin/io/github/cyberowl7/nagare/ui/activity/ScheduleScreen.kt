@@ -221,7 +221,7 @@ internal fun ScheduleList(
     onOpen: (Int) -> Unit,
     onToggleMuted: (Int) -> Unit,
 ) {
-    val (rows, start) = scheduleRows(state)
+    val (rows, start) = remember(state) { scheduleRows(state) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
     // Past airings load when their row comes into view: not while it only sits in the content padding next to the
     // closest airing, where the list opens.

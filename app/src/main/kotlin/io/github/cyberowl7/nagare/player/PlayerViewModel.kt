@@ -66,7 +66,6 @@ data class PlayerUiState(
 
     /** The best stream not tried yet. */
     val nextBest: Stream? get() = StreamRanker.pickBest(candidates, exclude = tried + setOfNotNull(currentKey))
-        ?.takeIf { it.key != currentKey && it.key !in tried }
 }
 
 /** A show's pictures in the player: [backdropUrl] behind the loading screen, [logoUrl] its title in its own lettering. */

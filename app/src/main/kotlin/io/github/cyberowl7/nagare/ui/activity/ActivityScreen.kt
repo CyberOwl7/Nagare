@@ -73,7 +73,7 @@ import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.episodeRange
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.spoiler
-import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -285,7 +285,7 @@ private fun UnfinishedRow(
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull("Episode ${show.nextEpisode}", timeLeftLabel(show.progress)).joinToString(" · "),
+                nextEpisodeLine(show),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),

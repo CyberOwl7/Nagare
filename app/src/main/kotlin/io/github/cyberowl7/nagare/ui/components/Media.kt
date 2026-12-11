@@ -32,10 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -208,7 +207,8 @@ fun PosterRail(
 /** Pulsing placeholder blocks shown while a row loads. */
 @Composable
 fun PlaceholderRail(width: Dp = LocalUiDims.current.posterWidth, count: Int = 4, aspect: Float = 2f / 3f) {
-    val alpha by rememberInfiniteTransition(label = "placeholder").animateFloat(
+    // Read in the layer, not in composition: the pulse redraws without recomposing every frame.
+    val alpha = rememberInfiniteTransition(label = "placeholder").animateFloat(
         initialValue = 0.4f,
         targetValue = 0.9f,
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
@@ -217,7 +217,7 @@ fun PlaceholderRail(width: Dp = LocalUiDims.current.posterWidth, count: Int = 4,
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(count) {
             Box(
-                Modifier.width(width).aspectRatio(aspect).alpha(alpha).clip(MaterialTheme.shapes.medium)
+                Modifier.width(width).aspectRatio(aspect).graphicsLayer { this.alpha = alpha.value }.clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
         }
