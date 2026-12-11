@@ -19,6 +19,10 @@ interface AnimeDao {
     @Query("SELECT * FROM anime WHERE id IN (:ids)")
     suspend fun getAll(ids: List<Int>): List<AnimeEntity>
 
+    /** Every cached show (the library and whatever was opened), for searching without the network. */
+    @Query("SELECT * FROM anime")
+    suspend fun all(): List<AnimeEntity>
+
     @Upsert
     suspend fun upsert(entities: List<AnimeEntity>)
 

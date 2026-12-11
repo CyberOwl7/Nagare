@@ -101,6 +101,9 @@ import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
 import io.github.cyberowl7.nagare.ui.library.LibraryActions
 import io.github.cyberowl7.nagare.ui.library.LibraryPage
 import io.github.cyberowl7.nagare.ui.library.LibrarySort
+import io.github.cyberowl7.nagare.ui.library.LibraryViewModel
+import io.github.cyberowl7.nagare.ui.components.SearchField
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import io.github.cyberowl7.nagare.ui.library.libraryCounts
 import io.github.cyberowl7.nagare.ui.library.libraryStatuses
 import io.github.cyberowl7.nagare.ui.select.AnimeSelection
@@ -149,11 +152,16 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     }
     var barVisible by remember { mutableStateOf(true) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    // The Library tab's search box: it looks through the lists on the device.
+    var librarySearchOpen by rememberSaveable { mutableStateOf(false) }
+    // Text handed from the library's search to Discover's ("Search AniList").
+    var discoverSeed by remember { mutableStateOf<String?>(null) }
+    val libraryVm: LibraryViewModel = hiltViewModel()
     var editingFeed by rememberSaveable { mutableStateOf(false) }
     var librarySort by rememberSaveable { mutableStateOf(LibrarySort.UPDATED) }
     var dismissedContinue by rememberSaveable { mutableStateOf<Int?>(null) }
     val selection = remember { AnimeSelection() }
-    val counts = libraryCounts()
+    val counts = libraryCounts(libraryVm)
 
     fun select(tab: HomeTab) {
         barVisible = true
@@ -168,14 +176,23 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
         if (tab == current && pagesOf(tab).currentPage != 0) selectPage(tab, 0) else select(tab)
     }
     fun openSearch() {
+        if (current == HomeTab.LIBRARY) {
+            librarySearchOpen = true
+            return
+        }
         searchOpen = true
         select(HomeTab.DISCOVER)
+    }
+    fun closeLibrarySearch() {
+        librarySearchOpen = false
+        libraryVm.onQueryChange("")
     }
 
     // The action card follows a back gesture (or a swipe) down, then the selection closes.
     val actionDrag = rememberDismissDrag { selection.clear(); true }
     LaunchedEffect(selection.active) { if (selection.active) actionDrag.reset() }
     BackHandler(enabled = current == HomeTab.DISCOVER && searchOpen) { searchOpen = false }
+    BackHandler(enabled = current == HomeTab.LIBRARY && (librarySearchOpen || libraryVm.query.isNotBlank())) { closeLibrarySearch() }
     BackHandler(enabled = pagesOf(current).currentPage != 0) { selectPage(current, 0) }
     BackHandler(enabled = pagesOf(current).currentPage == 0 && current != settings.defaultTab) { select(settings.defaultTab) }
     // Composed last, so it comes first: while shows are selected, back only closes the selection.
@@ -275,6 +292,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             onOpen = actions.open,
                             onBrowse = actions.browse,
                             searchOpen = searchOpen,
+                            seedQuery = discoverSeed,
+                            onSeedUsed = { discoverSeed = null },
                             editing = editingFeed,
                             onEditDone = { editingFeed = false },
                             contentPadding = contentPadding,
@@ -286,6 +305,13 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             onDiscover = { select(HomeTab.DISCOVER) },
                             onOpenAniList = actions.openAniList,
                             contentPadding = contentPadding,
+                            onSelectList = { selectPage(HomeTab.LIBRARY, it) },
+                            onSearchDiscover = { q ->
+                                discoverSeed = q
+                                searchOpen = true
+                                select(HomeTab.DISCOVER)
+                            },
+                            vm = libraryVm,
                         )
                     }
                 }
@@ -345,11 +371,15 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                                     HomeTab.LIBRARY -> LibraryActions(librarySort, { librarySort = it }, actions.openAniList, button = { icon, label, onClick -> BarButton(icon, label, onClick) })
                                 }
                                 if (current == HomeTab.DISCOVER && searchOpen) BarButton(Icons.Filled.Close, "Close search") { searchOpen = false }
-                                else BarButton(Icons.Filled.Search, "Search", ::openSearch)
+                                else if (current == HomeTab.LIBRARY && librarySearchOpen) BarButton(Icons.Filled.Close, "Close search", ::closeLibrarySearch)
+                                else BarButton(Icons.Filled.Search, if (current == HomeTab.LIBRARY) "Search your lists" else "Search", ::openSearch)
                                 BarButton(Icons.Filled.Settings, "Settings", actions.openSettings)
                             }
                         }
                     }
+                }
+                if (current == HomeTab.LIBRARY && (librarySearchOpen || libraryVm.query.isNotBlank())) {
+                    SearchField(libraryVm.query, libraryVm::onQueryChange, "Search your lists", Modifier.fillMaxWidth())
                 }
                 if (barAtTop) {
                     SlidingBar(!selection.active, top = true) {
