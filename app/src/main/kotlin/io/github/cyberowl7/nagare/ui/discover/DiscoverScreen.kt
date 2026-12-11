@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
@@ -35,11 +34,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import io.github.cyberowl7.nagare.ui.components.SlideSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,6 +65,7 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
+import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
@@ -77,8 +74,10 @@ import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PlaceholderRail
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.PosterRail
+import io.github.cyberowl7.nagare.ui.components.SearchField
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.label
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -134,6 +133,8 @@ data class DiscoverState(
     val rows: DiscoverRows = DiscoverRows(),
     val search: SearchResults = SearchResults(),
     val inLibrary: Set<Int> = emptySet(),
+    /** Which list each library show is on, for search results' badges. */
+    val statuses: Map<Int, ListStatus> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val feed: FeedLayout = FeedLayout(),
     /** Shows marked "Hide" (the action card): left out of rows and search. */
@@ -165,14 +166,15 @@ class DiscoverViewModel @Inject constructor(
     val state: StateFlow<DiscoverState> = combine(
         rows,
         search,
-        library.statuses.map { it.keys },
+        library.statuses,
         combine(settings.settings, settings.showFlags) { st, flags -> FeedPrefs(st.titleLanguage, st.discoverFeed, flags.hidden, st.discoverRowScroll) },
-    ) { r, s, ids, p ->
+    ) { r, s, statuses, p ->
+        val ids = statuses.keys
         // "Not yet in the library": rows leave out what's already there (unless the feed is set to show them), and
         // hidden shows always; search leaves out hidden shows.
         fun fresh(list: List<Anime>) = list.filter { (!p.feed.hideInLibrary || it.id !in ids) && it.id !in p.hidden }
         val rows = r.copy(rows = r.rows.mapValues { fresh(it.value) }, genreRows = r.genreRows.mapValues { fresh(it.value) })
-        DiscoverState(rows, s.copy(items = s.items.filter { it.id !in p.hidden }), ids, p.lang, p.feed, p.hidden, p.rowScroll)
+        DiscoverState(rows, s.copy(items = s.items.filter { it.id !in p.hidden }), ids, statuses, p.lang, p.feed, p.hidden, p.rowScroll)
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
@@ -191,9 +193,16 @@ class DiscoverViewModel @Inject constructor(
                     search.value = SearchResults()
                     return@collectLatest
                 }
+                // Shows already on the device (the library, anything opened before) show at once; AniList's answer
+                // joins them, closest titles first. Offline, the local matches stay.
                 search.value = SearchResults(loading = true)
-                search.value = attempt { SearchResults(items = catalog.search(q).items) }
-                    .getOrElse { SearchResults(error = it.message ?: "Search failed") }
+                val local = attempt { catalog.searchLocal(q) }.getOrDefault(emptyList())
+                search.value = SearchResults(loading = true, items = local)
+                search.value = attempt {
+                    val remote = catalog.search(q).items
+                    val localIds = local.mapTo(HashSet()) { it.id }
+                    SearchResults(items = CatalogRepository.rankByTitle(q, local + remote.filter { it.id !in localIds }))
+                }.getOrElse { if (local.isNotEmpty()) SearchResults(items = local) else SearchResults(error = it.message ?: "Search failed") }
             }
         }
     }
@@ -256,6 +265,9 @@ fun DiscoverScreen(
     onBrowse: (BrowseKind, String?) -> Unit,
     /** The search box shows after the header's search button (or while it holds text). */
     searchOpen: Boolean = true,
+    /** Text to search for, handed over from elsewhere (the library's search); [onSeedUsed] clears it once taken. */
+    seedQuery: String? = null,
+    onSeedUsed: () -> Unit = {},
     /** The header's "Customize feed" button opens the editor; [onEditDone] closes it. */
     editing: Boolean = false,
     onEditDone: () -> Unit = {},
@@ -263,6 +275,12 @@ fun DiscoverScreen(
     vm: DiscoverViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(seedQuery) {
+        if (seedQuery != null) {
+            vm.onQueryChange(seedQuery)
+            onSeedUsed()
+        }
+    }
     FeedEditor(editing, state.feed, state.rows.genres, vm::editFeed, vm::resetFeed, onEditDone, state.rowScroll, vm::setRowScroll)
     val scroll = state.rowScroll
     Column(Modifier.fillMaxSize()) {
@@ -441,28 +459,6 @@ fun metaLine(anime: Anime): String = listOfNotNull(
 ).joinToString(" · ")
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
-    TextField(
-        value = query,
-        onValueChange = onChange,
-        placeholder = { Text("Search anime") },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) HintIconButton(Icons.Filled.Close, "Clear", { onChange("") })
-        },
-        singleLine = true,
-        shape = CircleShape,
-        colors = TextFieldDefaults.colors(
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
 private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit, padding: PaddingValues) {
     val s = state.search
     when {
@@ -481,7 +477,7 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
                     state.titleLanguage,
                     onClick = { onOpen(anime.id) },
                     subtitle = metaLine(anime),
-                    badge = if (anime.id in state.inLibrary) "In library" else null,
+                    badge = state.statuses[anime.id]?.label,
                 )
             }
         }

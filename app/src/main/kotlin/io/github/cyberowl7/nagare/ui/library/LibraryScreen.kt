@@ -3,6 +3,8 @@ package io.github.cyberowl7.nagare.ui.library
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.MenuItem
@@ -56,6 +59,7 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.TitleQuery
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.PosterCard
@@ -86,7 +90,25 @@ class LibraryViewModel @Inject constructor(
         LibraryState(items, pending, account, s.titleLanguage)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
+    /**
+     * Search within the lists (the header's search button on the Library tab): only the device's own data, no
+     * network. Compose state, like Discover's, so typing never lags a keystroke behind.
+     */
+    var query by mutableStateOf("")
+        private set
+
+    fun onQueryChange(q: String) {
+        query = q
+    }
+
     fun syncNow() = syncRequester.requestSync()
+}
+
+/** The library shows matching [query] (all of them when it's blank), each with how closely its titles match. */
+private fun searchLibrary(items: List<LibraryItem>, query: String): List<Pair<LibraryItem, Double>> {
+    val q = TitleQuery(query)
+    if (q.isEmpty) return items.map { it to 0.0 }
+    return items.mapNotNull { item -> item.anime?.let { q.score(it.title) }?.takeIf { it >= TitleQuery.MIN_SCORE }?.let { item to it } }
 }
 
 enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("Title"), SCORE("Score"), AIRING("Next episode") }
@@ -120,11 +142,12 @@ fun LibraryActions(sort: LibrarySort, onSort: (LibrarySort) -> Unit, onOpenAniLi
     }
 }
 
-/** How many shows a list holds, for its name in the header ("Watching 12"). */
+/** How many shows a list holds (or, while searching, how many of them match), for its name in the header ("Watching 12"). */
 @Composable
 fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> {
     val state by vm.state.collectAsStateWithLifecycle()
-    return remember(state.items) { state.items.groupingBy { it.entry.status }.eachCount() }
+    val query = vm.query
+    return remember(state.items, query) { searchLibrary(state.items, query).groupingBy { it.first.entry.status }.eachCount() }
 }
 
 /** One of the library's lists ([page] indexes [libraryStatuses]). */
@@ -136,34 +159,53 @@ fun LibraryPage(
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
     contentPadding: PaddingValues,
+    /** While searching: shows the list at this index of [libraryStatuses] (another list with matches). */
+    onSelectList: (Int) -> Unit = {},
+    /** While searching: looks for the text on AniList instead. */
+    onSearchDiscover: (String) -> Unit = {},
     vm: LibraryViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    StatusPage(state, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding)
+    StatusPage(state, vm.query, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover)
 }
 
 @Composable
 private fun StatusPage(
     state: LibraryState,
+    query: String,
     page: Int,
     sort: LibrarySort,
     onOpen: (Int) -> Unit,
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
     contentPadding: PaddingValues,
+    onSelectList: (Int) -> Unit,
+    onSearchDiscover: (String) -> Unit,
 ) {
     val status = libraryStatuses[page]
-    val items = remember(state.items, status, sort, state.titleLanguage) {
-        val list = state.items.filter { it.entry.status == status && it.anime != null }
-        when (sort) {
+    val searching = query.isNotBlank()
+    val matches = remember(state.items, query) { searchLibrary(state.items.filter { it.anime != null }, query) }
+    val items = remember(matches, status, sort, state.titleLanguage, searching) {
+        val inList = matches.filter { it.first.entry.status == status }
+        // While searching, the closest titles come first (ties keep the chosen order).
+        val list = inList.map { it.first }
+        val sorted = when (sort) {
             LibrarySort.UPDATED -> list.sortedByDescending { it.entry.updatedAt }
             LibrarySort.TITLE -> list.map { it.anime!!.title.preferred(state.titleLanguage).lowercase() to it }
                 .sortedBy { it.first }.map { it.second }
             LibrarySort.SCORE -> list.sortedByDescending { it.entry.score ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
             LibrarySort.AIRING -> list.sortedBy { it.anime!!.nextAiringAtEpochSec ?: Long.MAX_VALUE }
         }
+        if (searching) {
+            val score = inList.associate { it.first.entry.anilistId to it.second }
+            sorted.sortedByDescending { score[it.entry.anilistId] ?: 0.0 }
+        } else {
+            sorted
+        }
     }
-    if (items.isEmpty()) {
+    if (items.isEmpty() && searching) {
+        NoMatches(query.trim(), status, matches, contentPadding, onSelectList, onSearchDiscover)
+    } else if (items.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
             verticalArrangement = Arrangement.Center,
@@ -220,5 +262,44 @@ private fun StatusPage(
                 )
             }
         }
+    }
+}
+
+/** A search that found nothing in this list: the other lists that have matches, and a way on to AniList. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoMatches(
+    query: String,
+    status: ListStatus,
+    matches: List<Pair<LibraryItem, Double>>,
+    contentPadding: PaddingValues,
+    onSelectList: (Int) -> Unit,
+    onSearchDiscover: (String) -> Unit,
+) {
+    val elsewhere = remember(matches) { matches.groupingBy { it.first.entry.status }.eachCount() }
+    Column(
+        Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("No match for \"$query\" in ${status.label}", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (elsewhere.isNotEmpty()) {
+            Text(
+                "Found in your other lists:",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            FlowRow(
+                Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
+                libraryStatuses.forEachIndexed { i, s ->
+                    val n = elsewhere[s] ?: return@forEachIndexed
+                    AssistChip(onClick = { onSelectList(i) }, label = { Text("${s.label} $n") })
+                }
+            }
+        }
+        Button(onClick = { onSearchDiscover(query) }, modifier = Modifier.padding(top = 16.dp)) { Text("Search AniList") }
     }
 }

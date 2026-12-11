@@ -114,6 +114,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - `AmbientFrames.capture` blurs on `Dispatchers.Default` under a `Mutex` (a cancelled capture shared its arrays with
   the next); the bitmaps stay on the main thread, where `release()` recycles them.
 - `SettingsSearchTest` reads `item(key = …)` from SettingsScreen.kt's source: keys must stay string literals.
+- Title search: `TitleQuery` (core:model, `TitleMatchTest`) scores romaji/English/native together (exact > prefix >
+  word > anywhere > words in any order > acronym > typo); `MIN_SCORE` is the cut. Discover shows
+  `CatalogRepository.searchLocal` (every cached `anime` row) first, then AniList's answer merged and re-ranked by
+  `rankByTitle` (AniList-only hits, e.g. synonyms, follow in AniList's order); answers are cached 10 min per query.
+  Library search (`LibraryViewModel.query`, header field on the Library tab) never touches the network.
 
 ## Network
 

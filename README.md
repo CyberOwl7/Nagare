@@ -21,13 +21,15 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - Then upcoming episodes of shows in your library.
     - Then a day-by-day history of what you watched and finished.
   - **Discover:**
-    - Search.
+    - Search across romaji, English and native titles at once, forgiving typos and partial titles; shows already
+      on the device appear first, before AniList answers.
     - A trending hero, and suggestions based on what you've watched.
     - Rows for trending, this season, next season, top rated and all-time popular.
     - Genres.
     - Rows leave out what's already in your library.
   - **Library:**
     - Your list by status, sortable; swipe sideways between statuses.
+    - Search within your lists, on the device.
     - Badges for new episodes.
   - A floating **Continue watching** bar on Discover and Library: one tap plays the next episode.
   - **Customizable Discover feed** (the tune button): show, hide and reorder rows, pin genre rows, and choose
