@@ -198,7 +198,7 @@ private fun DetailsContent(
     // Remembered: a long show has a thousand episodes, and this recomposes on every state change (the stream sheet).
     val episodes = remember(state.anime, state.episodes) { vm.episodeList(state) }
     val watchedCount = remember(episodes, state.progress, state.entry?.progress) {
-        episodes.count { (state.progress[it.number]?.watched == true) || (state.entry?.progress ?: 0) >= it.number }
+        episodes.count { state.isWatched(it.number) }
     }
     val lang = state.titleLanguage
     val chain = state.seasons

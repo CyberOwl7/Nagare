@@ -5,12 +5,13 @@ import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.core.net.HttpException
 import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.double
+import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -53,10 +54,10 @@ class AniSkipClient(
         val results = root["results"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
         return results.mapNotNull { r ->
             val o = r as? JsonObject ?: return@mapNotNull null
-            val type = TYPES[o["skipType"]?.jsonPrimitive?.content] ?: return@mapNotNull null
-            val interval = o["interval"] as? JsonObject ?: return@mapNotNull null
-            val start = interval["startTime"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
-            val end = interval["endTime"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+            val type = TYPES[o.string("skipType")] ?: return@mapNotNull null
+            val interval = o.obj("interval") ?: return@mapNotNull null
+            val start = interval.double("startTime") ?: return@mapNotNull null
+            val end = interval.double("endTime") ?: return@mapNotNull null
             SkipSegment(type, (start * 1000).toLong(), (end * 1000).toLong()).takeIf { it.endMs > it.startMs }
         }.sortedBy { it.startMs }
     }

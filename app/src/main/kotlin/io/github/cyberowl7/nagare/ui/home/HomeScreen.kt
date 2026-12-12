@@ -95,7 +95,7 @@ import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
-import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
 import io.github.cyberowl7.nagare.ui.discover.BrowseKind
 import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
 import io.github.cyberowl7.nagare.ui.library.LibraryActions
@@ -222,7 +222,6 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
         current != HomeTab.ACTIVITY && !selection.active
     // Bars slide off their edge as a whole: no fading, nothing left half-drawn under the system bars.
     val barShift by animateFloatAsState(if (barVisible) 0f else 1f, Motion.move(), label = "bars")
-    val bottomShift = if (selection.active) 0f else barShift
 
     // Sideways swipes: which pager moves depends on where the finger lands (SwipeZones). Both pagers have their own
     // swiping off; this drives them and settles them on a page when the finger lifts.
@@ -392,7 +391,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .onSizeChanged { bottomSpace = with(density) { it.height.toDp() } }
-                    .graphicsLayer { translationY = bottomShift * size.height }
+                    .graphicsLayer { translationY = (if (selection.active) 0f else barShift) * size.height } // Read here: draw only, no recomposition per frame.
                     .navigationBarsPadding().padding(bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -477,7 +476,7 @@ private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () ->
                     Text("Continue watching", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull("Episode ${show.nextEpisode}", timeLeftLabel(show.progress)).joinToString(" · "),
+                        nextEpisodeLine(show),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

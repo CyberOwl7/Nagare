@@ -1,8 +1,7 @@
 package io.github.cyberowl7.nagare.ui.settings
 
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import android.content.ClipData
-import android.content.ClipboardManager
+import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 import android.content.Context
 import android.text.format.DateUtils
 import android.webkit.CookieManager
@@ -394,7 +393,7 @@ private fun CopyRow(value: String) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-        HintIconButton(Icons.Outlined.ContentCopy, "Copy $value", { copy(context, value) })
+        HintIconButton(Icons.Outlined.ContentCopy, "Copy $value", { copyToClipboard(context, "AniList", value) })
     }
 }
 
@@ -406,11 +405,6 @@ private fun Hint(text: String, error: Boolean = false) {
         color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
-}
-
-private fun copy(context: Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("AniList", text))
-    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
 }
 
 internal fun openInBrowser(context: Context, url: String) {

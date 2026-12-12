@@ -17,7 +17,10 @@ interface AnimeDao {
     fun observe(id: Int): Flow<AnimeEntity?>
 
     @Query("SELECT * FROM anime WHERE id IN (:ids)")
-    suspend fun getAll(ids: List<Int>): List<AnimeEntity>
+    suspend fun getChunk(ids: List<Int>): List<AnimeEntity>
+
+    /** The cached shows among [ids], any number of them: SQLite allows only 999 bound parameters on Android 8 to 11. */
+    suspend fun getAll(ids: Collection<Int>): List<AnimeEntity> = ids.distinct().chunked(500).flatMap { getChunk(it) }
 
     /** Every cached show (the library and whatever was opened), for searching without the network. */
     @Query("SELECT * FROM anime")

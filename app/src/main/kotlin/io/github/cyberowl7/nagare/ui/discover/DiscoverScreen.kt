@@ -67,6 +67,7 @@ import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
@@ -128,7 +129,8 @@ data class DiscoverRows(
     val error: String? = null,
 )
 
-data class SearchResults(val loading: Boolean = false, val items: List<Anime> = emptyList(), val error: String? = null)
+/** Search results for [query] (the trimmed text they answer). */
+data class SearchResults(val query: String = "", val loading: Boolean = false, val items: List<Anime> = emptyList(), val error: String? = null)
 
 data class DiscoverState(
     val rows: DiscoverRows = DiscoverRows(),
@@ -190,23 +192,23 @@ class DiscoverViewModel @Inject constructor(
         }
         viewModelScope.launch {
             snapshotFlow { query }.debounce(350).map { it.trim() }.distinctUntilChanged().collectLatest { q ->
-                if (q.length < 2) {
+                if (!TitleQuery.isSearchable(q)) {
                     search.value = SearchResults()
                     return@collectLatest
                 }
                 // Shows already on the device (the library, anything opened before) show at once; AniList's answer
                 // joins them, closest titles first. Offline, the local matches stay.
-                search.value = SearchResults(loading = true)
+                search.value = SearchResults(q, loading = true)
                 val local = attempt { catalog.searchLocal(q) }.getOrDefault(emptyList())
-                search.value = SearchResults(loading = true, items = local)
+                search.value = SearchResults(q, loading = true, items = local)
                 search.value = attempt {
                     val remote = catalog.search(q).items
                     val localIds = local.mapTo(HashSet()) { it.id }
                     // A show both on the device and in AniList's answer takes AniList's copy: the cached one may be old.
                     val fresh = remote.associateBy { it.id }
                     val merged = local.map { fresh[it.id] ?: it } + remote.filter { it.id !in localIds }
-                    SearchResults(items = CatalogRepository.rankByTitle(q, merged))
-                }.getOrElse { if (local.isNotEmpty()) SearchResults(items = local) else SearchResults(error = it.message ?: "Search failed") }
+                    SearchResults(q, items = CatalogRepository.rankByTitle(q, merged))
+                }.getOrElse { if (local.isNotEmpty()) SearchResults(q, items = local) else SearchResults(q, error = it.message ?: "Search failed") }
             }
         }
     }
@@ -293,7 +295,7 @@ fun DiscoverScreen(
             Box(Modifier.padding(top = contentPadding.calculateTopPadding())) { SearchField(vm.query, vm::onQueryChange) }
         }
         val padding = if (showSearch) PaddingValues(bottom = contentPadding.calculateBottomPadding()) else contentPadding
-        if (vm.query.isNotBlank()) {
+        if (TitleQuery.isSearchable(vm.query)) {
             SearchResultsGrid(state, vm.query, onOpen, padding)
             return@Column
         }
@@ -468,7 +470,7 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
     when {
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
         s.error != null -> MessageBox(s.error)
-        query.trim().length >= 2 && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
+        s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${s.query}\"")
         else -> Box {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(LocalUiDims.current.gridMin),

@@ -133,9 +133,10 @@ data class LibrarySearch(
     val matches: List<Pair<LibraryItem, Double>> = emptyList(),
 ) {
     companion object {
+        /** Only shows whose details are cached: the rest can't be drawn, nor counted in the header. */
         fun of(items: List<LibraryItem>, query: String): LibrarySearch {
             val q = TitleQuery(query)
-            if (q.isEmpty) return LibrarySearch(query, false, items.map { it to 0.0 })
+            if (q.isEmpty) return LibrarySearch(query, false, items.filter { it.anime != null }.map { it to 0.0 })
             val matches = items.mapNotNull { item -> item.anime?.let { q.score(it.title) }?.takeIf { it >= TitleQuery.MIN_SCORE }?.let { item to it } }
             return LibrarySearch(query, true, matches)
         }
@@ -217,9 +218,8 @@ private fun StatusPage(
 ) {
     val status = libraryStatuses[page]
     val searching = search.active
-    val matches = remember(search) { search.matches.filter { it.first.anime != null } }
-    val items = remember(matches, status, sort, state.titleLanguage, searching) {
-        val inList = matches.filter { it.first.entry.status == status }
+    val items = remember(search, status, sort, state.titleLanguage) {
+        val inList = search.matches.filter { it.first.entry.status == status }
         // While searching, the closest titles come first (ties keep the chosen order).
         val list = inList.map { it.first }
         val sorted = when (sort) {
@@ -237,7 +237,7 @@ private fun StatusPage(
         }
     }
     if (items.isEmpty() && searching) {
-        NoMatches(search.query, status, matches, contentPadding, onSelectList, onSearchDiscover)
+        NoMatches(search.query, status, search.matches, contentPadding, onSelectList, onSearchDiscover)
     } else if (items.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),

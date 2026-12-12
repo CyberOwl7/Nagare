@@ -41,7 +41,7 @@ class ActivityRepository @Inject constructor(
                 val library = rows.map { it.entry.toModel() to it.anime?.toModel() }
                 val known = rows.map { it.entry.anilistId }.toSet()
                 val historyOnly = recent.map { it.anilistId }.filter { it !in known }.distinct()
-                val anime = historyOnly.chunked(500).flatMap { animeDao.getAll(it) }.associate { it.id to it.toModel() }
+                val anime = animeDao.getAll(historyOnly).associate { it.id to it.toModel() }
                 ActivityBuilder.build(
                     library, recent.map { it.toModel() }, anime, System.currentTimeMillis(), ZoneId.systemDefault(),
                     completionThreshold = threshold,

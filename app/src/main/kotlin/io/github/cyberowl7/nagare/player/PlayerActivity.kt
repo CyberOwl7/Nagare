@@ -475,20 +475,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     private fun showChapterPopup(text: String) {
         chrome.chapterPopup = text
-        popupJob?.cancel()
-        popupJob = lifecycleScope.launch {
-            delay(3_000)
-            chrome.chapterPopup = null
-        }
+        popupJob = popupJob.restartAfter(3_000) { chrome.chapterPopup = null }
     }
 
     private fun showMessage(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
         chrome.message = PlayerMessage(text, action, onAction?.let { run -> { chrome.message = null; run() } })
-        messageJob?.cancel()
-        messageJob = lifecycleScope.launch {
-            delay(if (action != null) 6_000 else 3_000)
-            chrome.message = null
-        }
+        messageJob = messageJob.restartAfter(if (action != null) 6_000L else 3_000L) { chrome.message = null }
     }
 
     // --- PlayerActions ---
@@ -535,11 +527,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Taps on the same side add up; the other side starts over.
         chrome.doubleTapMs = if (chrome.doubleTapMs != 0L && (chrome.doubleTapMs > 0) == (deltaMs > 0)) chrome.doubleTapMs + deltaMs else deltaMs
         seekBy(deltaMs)
-        doubleTapJob?.cancel()
-        doubleTapJob = lifecycleScope.launch {
-            delay(800)
-            chrome.doubleTapMs = 0
-        }
+        doubleTapJob = doubleTapJob.restartAfter(800) { chrome.doubleTapMs = 0 }
     }
 
     override fun open(panel: Panel) {
@@ -581,8 +569,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             showMessage("Picture in picture isn't available on this device")
             return
         }
-        runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
+        startPip()
     }
+
+    private fun startPip() = runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
 
     override fun playNext() {
         if (vm.state.value.hasNextEpisode) vm.playNext() else showMessage("No next episode")
@@ -628,11 +618,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun showUnlock() {
         if (!chrome.locked) return
         chrome.unlockShown = true
-        unlockJob?.cancel()
-        unlockJob = lifecycleScope.launch {
-            delay(UNLOCK_SHOWN_MS)
-            chrome.unlockShown = false
-        }
+        unlockJob = unlockJob.restartAfter(UNLOCK_SHOWN_MS) { chrome.unlockShown = false }
     }
 
     override fun toggleKeepScreenOn() {
@@ -744,12 +730,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         clearGestureSoon()
     }
 
-    private fun clearGestureSoon() {
-        gestureJob?.cancel()
-        gestureJob = lifecycleScope.launch {
-            delay(600)
-            chrome.gesture = null
+    /** Cancels this job and runs [block] after [ms]: how the player's brief overlays clear themselves. */
+    private fun Job?.restartAfter(ms: Long, block: () -> Unit): Job {
+        this?.cancel()
+        return lifecycleScope.launch {
+            delay(ms)
+            block()
         }
+    }
+
+    private fun clearGestureSoon() {
+        gestureJob = gestureJob.restartAfter(600) { chrome.gesture = null }
     }
 
     /** Zooms the picture only; subtitles stay where they are, and readable. */
@@ -821,7 +812,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (player?.isPlaying == true && settings.backgroundPlay == BackgroundPlay.PIP && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            runCatching { enterPictureInPictureMode(pipParams(autoEnter = false)) }
+            startPip()
         }
     }
 

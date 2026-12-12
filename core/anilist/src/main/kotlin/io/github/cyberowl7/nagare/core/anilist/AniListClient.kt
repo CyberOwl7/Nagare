@@ -19,6 +19,7 @@ import io.github.cyberowl7.nagare.core.net.int
 import io.github.cyberowl7.nagare.core.net.long
 import io.github.cyberowl7.nagare.core.net.obj
 import io.github.cyberowl7.nagare.core.net.string
+import io.github.cyberowl7.nagare.core.net.stringList
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -29,7 +30,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -137,7 +137,7 @@ class AniListClient(
     /** AniList's genre names, for browsing. */
     suspend fun genres(): List<String> {
         val data = query("query { GenreCollection }", JsonObject(emptyMap()))
-        return (data["GenreCollection"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        return data.stringList("GenreCollection")
             .filter { it != "Hentai" }
     }
 
@@ -437,7 +437,7 @@ class AniListClient(
             durationMinutes = m.int("duration"),
             season = m.string("season"),
             seasonYear = m.int("seasonYear"),
-            genres = (m["genres"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+            genres = m.stringList("genres"),
             averageScore = m.int("averageScore"),
             malId = m.int("idMal"),
             nextAiringEpisode = next?.int("episode"),

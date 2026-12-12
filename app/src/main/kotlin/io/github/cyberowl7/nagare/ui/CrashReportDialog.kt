@@ -1,9 +1,6 @@
 package io.github.cyberowl7.nagare.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -11,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,10 +43,7 @@ fun CrashReportDialog(report: String, onDismiss: () -> Unit, onShare: (() -> Uni
         },
         dismissButton = {
             Row {
-                TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Nagare crash report", report))
-                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                }) { Text("Copy") }
+                TextButton(onClick = { copyToClipboard(context, "Nagare crash report", report) }) { Text("Copy") }
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
         },
