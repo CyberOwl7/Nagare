@@ -7,18 +7,22 @@ import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.ProgressDao
+import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.model.ActivityBuilder
 import io.github.cyberowl7.nagare.core.model.ActivityFeed
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.shareIn
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,7 +36,13 @@ class ActivityRepository @Inject constructor(
     private val catalog: CatalogRepository,
     private val aniList: AniListClient,
     private val settings: SettingsRepository,
+    @param:ApplicationScope private val scope: CoroutineScope,
 ) {
+    /**
+     * Shared by every screen that shows it (the floating Continue bar, Activity, Schedule): each collector would
+     * otherwise run the library join and the 1,000-row history query again on every progress save during playback.
+     * The replay is dropped once nobody listens, so a returning screen never starts from an old feed.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     val feed: Flow<ActivityFeed> = settings.settings.map { it.completionThreshold }.distinctUntilChanged().flatMapLatest { threshold ->
         val history = progressDao.observeRecent().distinctUntilChanged { a, b -> sameForFeed(a, b, threshold) }
@@ -47,7 +57,7 @@ class ActivityRepository @Inject constructor(
                     completionThreshold = threshold,
                 )
             }
-    }
+    }.shareIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), replay = 1)
 
     /** Fetches fresh airing times and episode counts for every show the feed could show. */
     suspend fun refresh() {

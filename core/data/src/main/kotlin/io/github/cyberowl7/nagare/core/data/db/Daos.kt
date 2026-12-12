@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import io.github.cyberowl7.nagare.core.model.Anime
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -29,6 +30,19 @@ interface AnimeDao {
     @Upsert
     suspend fun upsert(entities: List<AnimeEntity>)
 
+    /**
+     * Caches [items], skipping rows that would only get a new updatedAt (every write re-runs each query joined to
+     * the anime table). One transaction: the mapping and artwork that [updateMapping] and [updateArt] write
+     * meanwhile (the show page asks for details and episode metadata at once) aren't overwritten with what was read.
+     */
+    @Transaction
+    suspend fun cache(items: List<Anime>, now: Long) {
+        val existing = getAll(items.map { it.id }).associateBy { it.id }
+        val changed = items.map { AnimeEntity.from(it, existing[it.id], now) }
+            .filter { new -> existing[new.id]?.copy(updatedAt = now) != new }
+        if (changed.isNotEmpty()) upsert(changed)
+    }
+
     @Query("UPDATE anime SET kitsuId = :kitsuId, imdbId = :imdbId, tvdbId = :tvdbId, malId = COALESCE(:malId, malId), mappingFetchedAt = :fetchedAt WHERE id = :id")
     suspend fun updateMapping(id: Int, kitsuId: Int?, imdbId: String?, tvdbId: Int?, malId: Int?, fetchedAt: Long)
 
@@ -42,8 +56,18 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE anilistId = :anilistId ORDER BY number")
     suspend fun forAnime(anilistId: Int): List<EpisodeEntity>
 
-    @Query("SELECT thumbnailUrl FROM episodes WHERE anilistId = :anilistId AND number = :number")
-    suspend fun thumbnail(anilistId: Int, number: Int): String?
+    /** Cached thumbnails of episodes [numbers] of the shows [ids] (a superset; [thumbnails] picks one per show). */
+    @Query("SELECT anilistId, number, thumbnailUrl FROM episodes WHERE anilistId IN (:ids) AND number IN (:numbers) AND thumbnailUrl IS NOT NULL")
+    suspend fun thumbnailChunk(ids: List<Int>, numbers: List<Int>): List<EpisodeThumbnailRow>
+
+    /**
+     * [episodes]' thumbnails (anime id to episode number), by anime id, in one query per 400 shows (SQLite before
+     * 3.32 allows 999 variables, and each chunk passes up to 800).
+     */
+    suspend fun thumbnails(episodes: Map<Int, Int>): Map<Int, String> =
+        episodes.entries.chunked(400).flatMap { chunk -> thumbnailChunk(chunk.map { it.key }, chunk.map { it.value }.distinct()) }
+            .filter { episodes[it.anilistId] == it.number }
+            .associate { it.anilistId to it.thumbnailUrl }
 
     @Query("DELETE FROM episodes WHERE anilistId = :anilistId")
     suspend fun deleteForAnime(anilistId: Int)
@@ -57,6 +81,8 @@ interface EpisodeDao {
         insert(episodes)
     }
 }
+
+data class EpisodeThumbnailRow(val anilistId: Int, val number: Int, val thumbnailUrl: String)
 
 data class LibraryStatusRow(val anilistId: Int, val status: String)
 

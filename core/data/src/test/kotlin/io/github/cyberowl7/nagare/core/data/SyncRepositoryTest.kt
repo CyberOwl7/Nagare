@@ -20,6 +20,10 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeTitle
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
@@ -43,6 +47,7 @@ class SyncRepositoryTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val server = MockWebServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var db: NagareDatabase
     private lateinit var accounts: AccountStore
     private lateinit var library: LibraryRepository
@@ -117,10 +122,11 @@ class SyncRepositoryTest {
         library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
         sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
         accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
-        activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings)
+        activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings, scope)
     }
 
     @After fun tearDown() {
+        scope.cancel()
         db.close()
         server.close()
     }

@@ -1,10 +1,11 @@
 package io.github.cyberowl7.nagare.core.model
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Test
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SeasonChainTest {
     private fun show(id: Int, format: AnimeFormat = AnimeFormat.TV) = Anime(id, AnimeTitle(romaji = "S$id"), format = format)
@@ -25,11 +26,7 @@ class SeasonChainTest {
         )
     }
 
-    private fun <T> runSync(block: suspend () -> T): T {
-        var result: Result<T>? = null
-        block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
-        return result!!.getOrThrow()
-    }
+    private fun <T> runSync(block: suspend () -> T): T = runBlocking { block() }
 
     private fun chainFrom(id: Int) = runSync { SeasonChain.build(graph.getValue(id)) { graph[it] } }
 
@@ -55,5 +52,19 @@ class SeasonChainTest {
         val chain = runSync { SeasonChain.build(AnimeDetails(film)) { null } }
         assertThat(chain.seasons).containsExactly(film)
         assertThat(chain.extras).isEmpty()
+    }
+
+    @Test
+    fun `prequels and sequels are fetched at the same time`() = runBlocking<Unit> {
+        // The first lookup waits until another is asked: walked one direction after the other, this would time out.
+        val asked = CompletableDeferred<Unit>()
+        val first = AtomicBoolean(true)
+        val chain = withTimeout(5_000) {
+            SeasonChain.build(graph.getValue(2)) { id ->
+                if (first.getAndSet(false)) asked.await() else asked.complete(Unit)
+                graph[id]
+            }
+        }
+        assertThat(chain.seasons.map { it.id }).containsExactly(1, 2, 4).inOrder()
     }
 }
