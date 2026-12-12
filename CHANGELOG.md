@@ -3,6 +3,15 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.12 - 2026-12-12
+
+### Fixed
+- Typing in the Library tab's search no longer stutters with a large library: matches are worked out once, off the main thread, a moment after typing pauses.
+- Back closes the Library tab's search from any list, instead of first jumping to Watching.
+- A Library search of only punctuation no longer says "No match" while showing every show.
+- Discover's search shows AniList's current score and airing time for shows also cached on the device, and a progress bar while AniList's answer is still coming after the device's matches show.
+- Search matches native titles with rare kanji outside the Basic Multilingual Plane.
+
 ## 0.7.11 - 2026-12-11
 
 ## 0.7.10 - 2026-12-11
