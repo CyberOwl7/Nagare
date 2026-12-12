@@ -115,10 +115,8 @@ class ActivityViewModel @Inject constructor(
     private val refreshing = MutableStateFlow(false)
 
     private val feedWithThumbs = activity.feed.mapLatest { feed ->
-        val thumbs = feed.unfinished.mapNotNull { show ->
-            metadata.cachedThumbnail(show.anime.id, show.nextEpisode)?.let { show.anime.id to it }
-        }.toMap()
-        feed to thumbs
+        // One query for every show, not one per show.
+        feed to metadata.cachedThumbnails(feed.unfinished.associate { it.anime.id to it.nextEpisode })
     }
 
     val state: StateFlow<ActivityState> = combine(

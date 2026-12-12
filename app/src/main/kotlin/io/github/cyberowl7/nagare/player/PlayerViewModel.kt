@@ -29,8 +29,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -317,13 +321,16 @@ class PlayerViewModel @Inject constructor(
      * or a download rate under what the video needs (its size over its length, when known).
      */
     private fun watchForSlowStreams() {
+        // Followed rather than read each second: every read maps the whole settings file again.
+        val prompt = settings.settings.map { it.slowStreamPrompt }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, true)
         viewModelScope.launch {
             while (isActive) {
                 delay(1_000)
                 val s = _state.value
                 if (slowDismissed || s.slow || s.error != null || !playerBuffering) continue
                 val st = stats.value ?: continue
-                if (!settings.current().slowStreamPrompt) continue
+                if (!prompt.value) continue
                 val waited = System.currentTimeMillis() - bufferingSince
                 val bitrate = if (durationMs > 0 && st.fileSizeBytes > 0) st.fileSizeBytes * 1000 / durationMs else null
                 val slow = when (st.state) {

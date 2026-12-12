@@ -30,6 +30,7 @@ import io.github.cyberowl7.nagare.player.PlaybackCoordinator
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -136,6 +137,9 @@ class DetailsViewModel @Inject constructor(
         // Start the torrent session now, so DHT knows peers by the time an episode is picked.
         viewModelScope.launch { attempt { coordinator.warmUp() } }
         viewModelScope.launch {
+            // A show already cached has the row the episode metadata is keyed to: ask for both at once rather
+            // than one after the other. A new show's metadata waits for its row (details() writes it).
+            val episodes = if (catalog.cached(animeId) != null) async { loadEpisodes() } else null
             val fresh = attempt { catalog.details(animeId) }
             if (fresh.isFailure && catalog.cached(animeId) == null) {
                 local.update { it.copy(loadError = fresh.exceptionOrNull()?.message ?: "Couldn't load this anime") }
@@ -148,7 +152,7 @@ class DetailsViewModel @Inject constructor(
                     attempt { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
                 }
             }
-            loadEpisodes()
+            if (episodes != null) episodes.await() else loadEpisodes()
             if (route.playEpisode == null) preloadNextUp()
         }
         // Asked to play (Continue watching, a notification): at once, from the cached show, not after the requests

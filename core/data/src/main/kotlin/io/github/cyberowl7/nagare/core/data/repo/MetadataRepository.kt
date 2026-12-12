@@ -53,9 +53,9 @@ class MetadataRepository @Inject constructor(
         }
     }
 
-    /** Episode metadata already cached for [anilistId], without any network request. */
-    /** [episode]'s thumbnail from the cached episode list, without asking anyone. */
-    suspend fun cachedThumbnail(anilistId: Int, episode: Int): String? = episodeDao.thumbnail(anilistId, episode)
+    /** Thumbnails of several shows' episodes ([episodes]: anime id to episode) from the cached lists, without asking anyone. */
+    suspend fun cachedThumbnails(episodes: Map<Int, Int>): Map<Int, String> =
+        if (episodes.isEmpty()) emptyMap() else episodeDao.thumbnails(episodes)
 
     private companion object {
         const val HOUR = 3_600_000L

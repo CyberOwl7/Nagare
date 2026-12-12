@@ -1,5 +1,8 @@
 package io.github.cyberowl7.nagare.core.model
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
 /**
  * The seasons of one show, as one series rather than AniList's separate entries: [seasons] in watch order (TV and
  * ONA entries linked by prequel/sequel), and [extras] (movies, OVAs, specials) attached to any of them.
@@ -20,25 +23,31 @@ data class SeasonChain(val seasons: List<Anime>, val extras: List<Anime>) {
          * two seasons don't break the chain: they become extras and the walk continues through them.
          */
         suspend fun build(start: AnimeDetails, maxHops: Int = 10, details: suspend (Int) -> AnimeDetails?): SeasonChain {
-            val visited = mutableMapOf(start.anime.id to start)
-
-            suspend fun walk(from: AnimeDetails, type: RelationType): List<AnimeDetails> {
+            // Each direction keeps its own visited set: the two walks run at the same time.
+            suspend fun walk(type: RelationType): List<AnimeDetails> {
+                val visited = mutableSetOf(start.anime.id)
                 val out = mutableListOf<AnimeDetails>()
-                var current = from
+                var current = start
                 repeat(maxHops) {
                     // Some entries have several prequels/sequels (a recap, a movie); follow the next season first.
                     val next = current.relations.filter { it.type == type && it.anime.id !in visited }
                         .sortedByDescending { isSeason(it.anime) }.firstOrNull()?.anime ?: return out
                     val d = details(next.id) ?: return out
-                    visited[d.anime.id] = d
+                    visited += d.anime.id
                     out += d
                     current = d
                 }
                 return out
             }
 
-            val before = walk(start, RelationType.PREQUEL).reversed()
-            val after = walk(start, RelationType.SEQUEL)
+            // Prequels and sequels are fetched side by side, so a long chain takes the time of its longer side.
+            val (prequels, sequels) = coroutineScope {
+                val back = async { walk(RelationType.PREQUEL) }
+                walk(RelationType.SEQUEL).let { back.await() to it }
+            }
+            val before = prequels.reversed()
+            // A broken chain that loops round is listed once, on the prequel side (as when the walks ran in turn).
+            val after = sequels.filter { s -> prequels.none { it.anime.id == s.anime.id } }
             val ordered = before + start + after
             val seasons = ordered.map { it.anime }.filter(::isSeason)
             val seasonIds = seasons.map { it.id }.toSet()

@@ -54,12 +54,10 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   shows two notifications (streaming + media), which could merge.
 - **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
   `configure(handle, role, file)` for every `TorrentEngine` hand-off; let the quick stream fetch join the full one;
-  `shareIn(WhileSubscribed)` for the cold `feed`/`library` flows and `stateIn` for `SettingsRepository.settings`
-  (`current()` right after a setter can read the old value); Activity thumbnails' N+1 episode queries;
-  `watchForSlowStreams` polls `settings.current()` every second; two rate formatters with different units
+  `shareIn(WhileSubscribed)` for the cold `library` flow and `stateIn` for `SettingsRepository.settings`
+  (`current()` right after a setter can read the old value); two rate formatters with different units
   (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes the numbers shown); a
-  User-Agent interceptor (AniList requests send none); concurrent prequel/sequel walks in Seasons, and Details
-  starting its episode metadata request alongside `details()` when the show is cached.
+  User-Agent interceptor (AniList requests send none).
 
 ## Decisions (agreed with the owner)
 
@@ -184,7 +182,13 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `runCatching` that rethrows cancellation: use it in coroutines instead of a bare `runCatching`.
 - `Call.await(read)` reads the body inside OkHttp's callback; reading on the caller's dispatcher put HTTP/1.1 body
   reads on Main (`NetworkOnMainThreadException` on a device, not caught by Robolectric).
-- SQLite before 3.32 (API 26–30) allows 999 variables: `CatalogRepository.cache` reads in chunks of 500.
+- SQLite before 3.32 (API 26–30) allows 999 variables: `AnimeDao.getAll` reads in chunks of 500,
+  `EpisodeDao.thumbnails` in chunks of 400 shows (ids plus episode numbers).
+- `AnimeDao.cache` reads and writes in one transaction, so `updateMapping`/`updateArt` running meanwhile (the show
+  page fetches details and, for a cached show, episode metadata at once) aren't overwritten with stale values.
+- `ActivityRepository.feed` is shared (`shareIn` on the app scope, replay dropped when unsubscribed): the Continue
+  bar, Activity and Schedule used to each re-run the library join and 1,000-row history query on every progress save.
+  `SeasonChain.build` walks prequels and sequels concurrently (core:model depends on kotlinx-coroutines-core).
 - Release alerts: the first run records each show without alerting, so enabling it doesn't announce a backlog.
 - A running sync is never replaced; requests during one add a single follow-up (`SyncScheduler` counts overlapping
   syncs). The pull merges in one transaction; local saves keep the row's sync columns (`LibraryDao.saveKeepingSync`).
