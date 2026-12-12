@@ -470,7 +470,7 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
     when {
         s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
         s.error != null -> MessageBox(s.error)
-        s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${query.trim()}\"")
+        s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${s.query}\"")
         else -> Box {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(LocalUiDims.current.gridMin),

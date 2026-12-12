@@ -218,9 +218,8 @@ private fun StatusPage(
 ) {
     val status = libraryStatuses[page]
     val searching = search.active
-    val matches = search.matches
-    val items = remember(matches, status, sort, state.titleLanguage, searching) {
-        val inList = matches.filter { it.first.entry.status == status }
+    val items = remember(search, status, sort, state.titleLanguage) {
+        val inList = search.matches.filter { it.first.entry.status == status }
         // While searching, the closest titles come first (ties keep the chosen order).
         val list = inList.map { it.first }
         val sorted = when (sort) {
@@ -238,7 +237,7 @@ private fun StatusPage(
         }
     }
     if (items.isEmpty() && searching) {
-        NoMatches(search.query, status, matches, contentPadding, onSelectList, onSearchDiscover)
+        NoMatches(search.query, status, search.matches, contentPadding, onSelectList, onSearchDiscover)
     } else if (items.isEmpty()) {
         Column(
             Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),

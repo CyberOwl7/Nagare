@@ -502,7 +502,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     }.distinctUntilChanged()
 
     /** Shows whose release notifications the user turned off on their page. */
-    val mutedAlerts: Flow<Set<Int>> get() = showFlags.map { it.muted }
+    val mutedAlerts: Flow<Set<Int>> get() = showFlags.map { it.muted }.distinctUntilChanged()
 
     /** Shows the user marked (the action card): hidden from Discover, ignored by Activity and alerts, reminded of. */
     val showFlags: Flow<ShowFlags> = store.data.map { p ->

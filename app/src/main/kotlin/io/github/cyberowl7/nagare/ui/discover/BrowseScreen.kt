@@ -84,7 +84,7 @@ class BrowseViewModel @Inject constructor(
         page,
         library.statuses.map { it.keys },
         settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
-        // Only a change to the hidden set re-filters the list (the flags flow emits on every settings write).
+        // Only a change to the hidden set re-filters the list (not one to the other flags).
         settings.showFlags.map { it.hidden }.distinctUntilChanged(),
     ) { p, ids, lang, hidden -> p.withoutHidden(hidden).copy(inLibrary = ids, titleLanguage = lang) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)

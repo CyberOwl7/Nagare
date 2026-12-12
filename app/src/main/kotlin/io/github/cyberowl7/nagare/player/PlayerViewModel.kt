@@ -422,10 +422,16 @@ class PlayerViewModel @Inject constructor(
      */
     private fun dropPreloadUnless(r: PlaybackRequest) {
         val p = preloaded ?: return
-        if (r.anilistId == request.anilistId && r.episode == request.episode) return
-        val forThis = p.anilistId == r.anilistId && p.episode == r.episode
-        if (forThis && r.isAuto) return
-        if (!forThis || r.infoHash != p.infoHash) coordinator.cancelPreload(p)
+        if (r.anilistId == request.anilistId && r.episode == request.episode) {
+            // Still settles a preload left for this episode by an auto request that never resolved.
+            if (!r.isAuto) settlePreload(r)
+            return
+        }
+        if (p.anilistId == r.anilistId && p.episode == r.episode) {
+            if (!r.isAuto) settlePreload(r)
+            return
+        }
+        coordinator.cancelPreload(p)
         preloaded = null
     }
 
