@@ -10,6 +10,9 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.AudioManager
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -21,6 +24,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -112,6 +116,7 @@ import io.github.cyberowl7.nagare.core.data.VideoFit
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
+import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -151,8 +156,20 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
 
     private val chrome = PlayerChrome()
-    /** Kept while the player is open (the next episode is usually the same release, out of sync the same way). */
+    /** Set from what's remembered for the show's release ([Remembered]); for a release that can't be told, kept while the player is open. */
     private val subtitleDelay = SubtitleDelay()
+
+    /** What's remembered for the loaded media's show, once read; applied to its tracks once ([applyRemembered]). */
+    private var remembered: Remembered? = null
+    private var appliedRememberedFor = -1
+
+    /** A subtitle file loaded from the phone, for the media of that generation only. */
+    private var externalSubtitle: Pair<Int, MediaItem.SubtitleConfiguration>? = null
+    /** The loaded file's track is to be picked once it shows up. */
+    private var selectExternal = false
+    private val pickSubtitleFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::loadSubtitleFile) }
+
+    private var sleepJob: Job? = null
     private var playerSession: PlayerSession? = null
     private var sessionPlayer: StepSeekPlayer? = null
 
@@ -338,7 +355,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 }
                 if (state == Player.STATE_ENDED) {
                     MediaCache.pin(null)
-                    vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0))
+                    val sleeping = chrome.sleep == SleepTimer.EndOfEpisode
+                    vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0), autoNext = !sleeping)
+                    if (sleeping) {
+                        setSleepTimer(null)
+                        showMessage("Sleep timer: stopped after the episode")
+                    }
                 }
             }
 
@@ -352,7 +374,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 chrome.firstFrame = true
             }
 
-            override fun onTracksChanged(tracks: Tracks) = refreshTracks()
+            override fun onTracksChanged(tracks: Tracks) {
+                refreshTracks()
+                applyRemembered()
+                selectExternalSubtitle()
+            }
 
             override fun onEvents(player: Player, events: Player.Events) = updateKeepScreenOn()
 
@@ -381,6 +407,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun mediaItem(url: String): MediaItem = MediaItem.Builder()
         .setUri(url)
         .setMediaMetadata(PlayerSession.metadata(vm.state.value.title, vm.art.value, settings.notification.artwork))
+        .setSubtitleConfigurations(listOfNotNull(externalSubtitle?.takeIf { it.first == loadedGeneration }?.second))
         .build()
 
     private fun updateMediaMetadata() {
@@ -395,6 +422,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val p = player ?: return
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
+        externalSubtitle = null
+        selectExternal = false
+        remembered = null
+        loadRemembered(media.generation)
         useCache = !isTorrent
         // What's downloaded of this episode stays in the cache until it ends or the player closes.
         MediaCache.pin(if (isTorrent) null else media.url)
@@ -426,6 +457,132 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.subtitles = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_TEXT)
         chrome.video = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_VIDEO)
         chrome.subtitlesOff = PlayerTracks.subtitlesOff(p)
+    }
+
+    /** Reads what's remembered for [generation]'s show: its subtitle delay applies at once, its tracks once known. */
+    private fun loadRemembered(generation: Int) {
+        lifecycleScope.launch {
+            val r = vm.remembered(generation) ?: return@launch
+            if (generation != loadedGeneration) return@launch
+            remembered = r
+            chrome.subtitleDelayRemembered = r.release != null
+            // A release that can't be told apart keeps the delay of the player's earlier episodes, as before.
+            if (r.release != null) setSubtitleDelay(r.playback.delayFor(r.release))
+            applyRemembered()
+        }
+    }
+
+    /**
+     * Once per media: the audio and subtitle tracks the user picked for this show, where this release has a track
+     * that clearly matches ([TrackMemory]); otherwise the automatic pick stays.
+     */
+    private fun applyRemembered() {
+        val p = player ?: return
+        val r = remembered ?: return
+        if (r.generation != loadedGeneration || appliedRememberedFor == loadedGeneration) return
+        val tracks = p.currentTracks
+        if (tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_TEXT }) return
+        appliedRememberedFor = loadedGeneration
+        val saved = r.playback
+        saved.audio?.let { PlayerTracks.applyRemembered(p, PlayerTracks.options(tracks, C.TRACK_TYPE_AUDIO), it) }
+        when {
+            saved.subtitlesOff -> PlayerTracks.setSubtitlesOff(p, true)
+            saved.subtitle != null -> {
+                // Subtitles turned off earlier in this sitting come back on for the remembered track.
+                val options = PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT)
+                val own = options.filterNot { it.external }
+                if (TrackMemory.match(saved.subtitle!!, own.map { it.candidate }) != null) PlayerTracks.applyRemembered(p, options, saved.subtitle!!)
+            }
+        }
+        refreshTracks()
+    }
+
+    /** The user picked [option] in the tracks panel: played, and remembered for the show (not a loaded file). */
+    private fun pickTrack(option: TrackOption) {
+        val p = player ?: return
+        PlayerTracks.select(p, option)
+        if (option.external) return
+        when (option.type) {
+            C.TRACK_TYPE_AUDIO -> vm.rememberAudio(option.pick)
+            C.TRACK_TYPE_TEXT -> vm.rememberSubtitle(option.pick)
+        }
+    }
+
+    /** Adds the subtitle file at [uri] to the episode playing, and picks it. */
+    private fun loadSubtitleFile(uri: Uri) {
+        val p = player ?: return
+        val current = p.currentMediaItem
+        if (current == null || loadedGeneration == -1) {
+            showMessage("Wait for the episode to start, then load the file")
+            return
+        }
+        val name = displayName(uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "subtitles"
+        val mime = subtitleMimeType(name) ?: run {
+            showMessage("Pick an .ass, .ssa, .srt or .vtt file")
+            return
+        }
+        val config = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mime)
+            .setId(PlayerTracks.EXTERNAL_ID)
+            .setLabel("File · " + name.substringBeforeLast('.'))
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        externalSubtitle = loadedGeneration to config
+        selectExternal = true
+        // Same stream, now with the file: prepared again where it was.
+        val position = p.currentPosition
+        val playing = p.playWhenReady
+        p.setMediaItem(current.buildUpon().setSubtitleConfigurations(listOf(config)).build(), position)
+        p.prepare()
+        p.playWhenReady = playing
+        chrome.panel = Panel.NONE
+    }
+
+    /** Once the loaded file's track shows up: picks it. */
+    private fun selectExternalSubtitle() {
+        if (!selectExternal) return
+        val p = player ?: return
+        val option = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_TEXT).firstOrNull { it.external } ?: return
+        selectExternal = false
+        PlayerTracks.select(p, option)
+        refreshTracks()
+        showMessage("Subtitles loaded: ${option.title}")
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** Starts, changes or (null) stops the sleep timer. */
+    private fun setSleepTimer(timer: SleepTimer?) {
+        sleepJob?.cancel()
+        sleepJob = null
+        player?.volume = 1f
+        val t = timer ?: SleepTimer.Off
+        chrome.sleep = t
+        if (t !is SleepTimer.After) return
+        sleepJob = lifecycleScope.launch {
+            while (true) {
+                val left = t.endsAt - SystemClock.elapsedRealtime()
+                chrome.sleepLeftMs = left.coerceAtLeast(0)
+                // The last seconds fade the sound out, so it doesn't stop with a jolt.
+                player?.volume = if (left < SLEEP_FADE_MS) (left.toFloat() / SLEEP_FADE_MS).coerceIn(0f, 1f) else 1f
+                if (left <= 0) break
+                delay(if (left < SLEEP_FADE_MS) 100 else 1_000)
+            }
+            player?.pause()
+            player?.volume = 1f
+            chrome.sleep = SleepTimer.Off
+            sleepJob = null
+            showMessage("Sleep timer: paused")
+        }
+    }
+
+    private fun startSleepTimer(minutes: Int) {
+        setSleepTimer(SleepTimer.After(minutes, SystemClock.elapsedRealtime() + minutes * 60_000L))
+        showMessage("Pausing in $minutes minutes")
     }
 
     /** Subtitle style and picture fit from the settings. */
@@ -758,6 +915,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.subtitleDelayMs = d
     }
 
+    override fun pan(dx: Float, dy: Float) {
+        if (chrome.zoom <= 1f) return
+        movePicture(chrome.panX + dx, chrome.panY + dy)
+    }
+
     /** Zooms the picture only; subtitles stay where they are, and readable. */
     private fun setZoom(level: Float) {
         val z = level.coerceIn(1f, MAX_ZOOM)
@@ -766,6 +928,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             scaleX = z
             scaleY = z
         }
+        // Zooming out pulls a moved picture back in, so no black edge shows.
+        movePicture(chrome.panX, chrome.panY)
+    }
+
+    /** Moves the zoomed picture to ([x], [y]) px from the middle, no further than its edges allow. */
+    private fun movePicture(x: Float, y: Float) {
+        val view = playerView.videoSurfaceView ?: return
+        val (maxX, maxY) = panLimits(view.width, view.height, chrome.zoom)
+        chrome.panX = x.coerceIn(-maxX, maxX)
+        chrome.panY = y.coerceIn(-maxY, maxY)
+        view.translationX = chrome.panX
+        view.translationY = chrome.panY
     }
 
     private fun setSpeed(speed: Float) {
@@ -774,7 +948,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     /** The top bar's actions, also listed in the More panel. */
-    private fun menu(state: PlayerUiState) = playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this)
+    private fun menu(state: PlayerUiState) =
+        playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this, sleepOn = chrome.sleep != SleepTimer.Off)
 
     private fun save(block: suspend SettingsRepository.() -> Unit) {
         lifecycleScope.launch { settingsRepository.block() }
@@ -882,6 +1057,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     override fun onDestroy() {
+        sleepJob?.cancel()
         saveProgress()
         if (isFinishing) MediaCache.pin(null)
         runCatching { unregisterReceiver(pipReceiver) }
@@ -1050,6 +1226,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.MORE -> "More"
                 Panel.CHAPTERS -> "Chapters"
                 Panel.SOURCES -> "Sources"
+                Panel.SLEEP -> "Sleep timer"
                 Panel.NONE -> ""
             },
             onDismiss = close,
@@ -1062,10 +1239,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             when (shown) {
                 Panel.TRACKS -> tracksPanel(
                     c,
-                    onSelect = { t -> player?.let { PlayerTracks.select(it, t) } },
-                    onSubtitlesOff = { player?.let { PlayerTracks.setSubtitlesOff(it, true) } },
+                    onSelect = ::pickTrack,
+                    onSubtitlesOff = {
+                        player?.let { PlayerTracks.setSubtitlesOff(it, true) }
+                        vm.rememberSubtitlesOff()
+                    },
                     onStyle = { c.panel = Panel.SUBTITLE_STYLE },
-                    onSubtitleDelay = ::setSubtitleDelay,
+                    onSubtitleDelay = { ms ->
+                        setSubtitleDelay(ms)
+                        vm.rememberDelay(loadedGeneration, subtitleDelay.ms)
+                    },
+                    onLoadFile = { runCatching { pickSubtitleFile.launch(arrayOf("*/*")) }.onFailure { showMessage("No file picker on this device") } },
                 )
                 Panel.SUBTITLE_STYLE -> subtitleStylePanel(settings.subtitleStyle) { s -> save { setSubtitleStyle(s) } }
                 Panel.PLAYBACK -> playbackPanel(
@@ -1085,6 +1269,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     seekTo(ms)
                     close()
                 }
+                Panel.SLEEP -> sleepPanel(c, onSet = { t ->
+                    setSleepTimer(t)
+                    if (t == SleepTimer.EndOfEpisode) showMessage("Pausing when this episode ends")
+                }, onMinutes = ::startSleepTimer)
                 Panel.SOURCES -> sourcesPanel(state) { stream ->
                     close()
                     if (stream.key != state.currentKey) vm.switchTo(stream)
@@ -1183,6 +1371,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         /** An episode or close swipe acts once it has crossed this share of the screen. */
         private const val ACTION_SWIPE_SHARE = 0.2f
         private const val MAX_ZOOM = 4f
+        /** How long the sleep timer fades the sound out before pausing. */
+        private const val SLEEP_FADE_MS = 10_000L
 
         fun intent(context: Context, request: PlaybackRequest): Intent =
             Intent(context, PlayerActivity::class.java).putExtra(EXTRA_REQUEST, request.encode())
@@ -1296,3 +1486,20 @@ private fun StreamStats.short(): String =
 
 /** The player's buffer for a Java heap of [maxHeapBytes]: a quarter of it, between 32 and 128 MB. */
 internal fun playerBufferBytes(maxHeapBytes: Long): Int = (maxHeapBytes / 4).coerceIn(32L shl 20, 128L shl 20).toInt()
+
+/** The MIME type of a subtitle file by its name's extension; null for a kind the player can't load. */
+internal fun subtitleMimeType(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+    "ass", "ssa" -> androidx.media3.common.MimeTypes.TEXT_SSA
+    "srt" -> androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
+    "vtt" -> androidx.media3.common.MimeTypes.TEXT_VTT
+    else -> null
+}
+
+/**
+ * How far a picture of [width]×[height] px zoomed by [zoom] can move from the middle each way before an edge comes in:
+ * half of what the zoom adds.
+ */
+internal fun panLimits(width: Int, height: Int, zoom: Float): Pair<Float, Float> {
+    val extra = (zoom - 1f).coerceAtLeast(0f) / 2f
+    return width * extra to height * extra
+}

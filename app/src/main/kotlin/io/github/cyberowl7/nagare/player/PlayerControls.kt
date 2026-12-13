@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,6 +57,8 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Snooze
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.ZoomIn
@@ -109,7 +112,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The side panels the player opens. */
-enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, MORE }
+enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, SLEEP, MORE }
 
 /** A short message at the bottom ("Frame saved"), optionally with one action. */
 data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val id: Long = System.nanoTime())
@@ -141,6 +144,15 @@ class PlayerChrome {
     var subtitlesOff by mutableStateOf(false)
     /** Subtitle delay ([SubtitleDelay]); positive shows them later. */
     var subtitleDelayMs by mutableLongStateOf(0L)
+    /** The delay is remembered for this release of the show (not only while the player is open). */
+    var subtitleDelayRemembered by mutableStateOf(false)
+    /** The sleep timer: off, at the end of the episode, or at a time. */
+    var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
+    /** How long until a timed sleep timer pauses, updated each second. */
+    var sleepLeftMs by mutableLongStateOf(0L)
+    /** Where the zoomed picture is moved to, in pixels from the middle ([PlayerActions.pan]). */
+    var panX by mutableFloatStateOf(0f)
+    var panY by mutableFloatStateOf(0f)
     var panel by mutableStateOf(Panel.NONE)
     var message by mutableStateOf<PlayerMessage?>(null)
     var gesture by mutableStateOf<GestureFeedback?>(null)
@@ -180,6 +192,8 @@ interface PlayerActions {
     fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float)
     fun gestureEnd(kind: GestureKind)
     fun pinch(zoomChange: Float)
+    /** Two fingers moved by ([dx], [dy]) px: moves the picture while it's zoomed in. */
+    fun pan(dx: Float, dy: Float) = Unit
     /** Touch and hold began: true if the faster speed started; [holdEnd] comes on every release, held or not. */
     fun holdStart(): Boolean
     fun holdEnd()
@@ -293,6 +307,8 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
                     if (g.pinchZoom) {
                         val zoom = event.calculateZoom()
                         if (zoom != 1f) actions.pinch(zoom)
+                        val pan = event.calculatePan()
+                        if (pan != Offset.Zero) actions.pan(pan.x, pan.y)
                         event.changes.forEach { it.consume() }
                     }
                     continue
@@ -319,7 +335,7 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
 data class PlayerMenuAction(val label: String, val icon: ImageVector, val run: () -> Unit)
 
 /** The player's actions, in top-bar order. */
-fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean, actions: PlayerActions) = listOfNotNull(
+fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean, actions: PlayerActions, sleepOn: Boolean = false) = listOfNotNull(
     PlayerMenuAction("Lock the screen", Icons.Filled.Lock) { actions.lock() },
     PlayerMenuAction("Audio & subtitles", Icons.Filled.Subtitles) { actions.open(Panel.TRACKS) },
     PlayerMenuAction("Chapters", Icons.AutoMirrored.Filled.List) { actions.open(Panel.CHAPTERS) }.takeIf { hasChapters },
@@ -330,8 +346,19 @@ fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean,
         if (keepScreenOn) "Screen stays on" else "Screen sleeps when paused",
         if (keepScreenOn) Icons.Filled.LightMode else Icons.Filled.Bedtime,
     ) { actions.toggleKeepScreenOn() },
+    PlayerMenuAction(if (sleepOn) "Sleep timer is on" else "Sleep timer", if (sleepOn) Icons.Filled.Snooze else Icons.Filled.Timer) { actions.open(Panel.SLEEP) },
     PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
 )
+
+/** When the sleep timer pauses playback. */
+sealed interface SleepTimer {
+    data object Off : SleepTimer
+    /** When the episode ends, instead of going on to the next one. */
+    data object EndOfEpisode : SleepTimer
+    /** After [minutes]; [endsAt] is on the `SystemClock.elapsedRealtime` clock. */
+    data class After(val minutes: Int, val endsAt: Long) : SleepTimer
+}
+
 
 /** Back, title, and the player's [menu] (see [playerMenu]); those that don't fit go into the More panel. */
 @Composable

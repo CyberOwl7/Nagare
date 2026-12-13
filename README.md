@@ -20,6 +20,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
       of a started episode is left.
     - Then upcoming episodes of shows in your library.
     - Then a day-by-day history of what you watched and finished.
+    - History opens with time watched, episodes, shows, the recent pace and the most watched genres.
   - **Discover:**
     - Search across romaji, English and native titles at once, forgiving typos and partial titles; shows already
       on the device appear first, before AniList answers.
@@ -31,7 +32,8 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - Your list by status, sortable; swipe sideways between statuses.
     - Search within your lists, on the device.
     - Badges for new episodes.
-  - A floating **Continue watching** bar on Discover and Library: one tap plays the next episode.
+  - A floating **Continue watching** bar on Discover and Library: one tap plays the next episode. The same list is
+    in the app icon's shortcuts and a home-screen widget, refreshed in the background every few hours.
   - **Customizable Discover feed** (the tune button): show, hide and reorder rows, pin genre rows, and choose
     whether shows already in your library appear.
   - **Size options** (Compact, Standard, Comfy) in Settings → Appearance.
@@ -54,7 +56,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - when a stream for it meets your thresholds (lowest quality, fewest seeders, optionally only preferred release
     groups); cached debrid and direct links always count;
   - a bell on each show page (and in the schedule) mutes one show; a **Schedule** screen lists what airs over the
-    next two weeks.
+    next two weeks, starting with today (what already aired today included).
 - **Streams from the sources you choose.** Nagare speaks the Stremio addon protocol, so any addon that serves
   `stream` resources works (Torrentio, Comet, MediaFusion, self-hosted ones…). Paste the addon's manifest URL, or
   open a `stremio://` link. Configured addon URLs work as they are, including debrid setups: cached debrid
@@ -105,6 +107,10 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - MKV chapters on the seek bar, in a list and as a pop-up; "Skip opening/ending" from chapters or
     [AniSkip](https://aniskip.com), or automatic skipping.
   - A button saves the current frame as a PNG in Pictures/Nagare.
+  - Remembers, per show, the audio and subtitle tracks you pick (matched by language, kind and name, so another
+    release with its tracks in another order still gets the right ones) and the subtitle delay of each release.
+  - Load subtitles from a file (.ass, .ssa, .srt, .vtt); a sleep timer (end of episode or 15 to 90 minutes, fading
+    out); drag with two fingers to move a zoomed picture.
   - Direct (debrid) streams are cached on disk (512 MB), so seeking back doesn't download again.
 - **Background downloads** (Settings → Notifications): new episodes of shows you follow download on Wi-Fi once a
   good stream is up (optionally only while charging), so they play at once and offline. They live in the torrent

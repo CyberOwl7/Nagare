@@ -41,13 +41,8 @@ class StreamingService : LifecycleService() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
         // Every start, a stop included: Android kills an app whose startForegroundService() isn't followed by this.
         startInForeground(title)
-        val stopNow = synchronized(lock) {
-            // Only starts made through requestStart were counted; the notification's Stop action wasn't.
-            if (intent?.getBooleanExtra(EXTRA_COUNTED, false) == true) pendingStarts = (pendingStarts - 1).coerceAtLeast(0)
-            // An external open takes the service over: a stop for the stream before it mustn't cancel it.
-            if (pendingStarts == 0 && intent?.action == ACTION_EXTERNAL) stopWanted = false
-            (stopWanted && pendingStarts == 0).also { if (it) stopWanted = false }
-        }
+        // Only starts made through requestStart were counted; the notification's Stop action wasn't.
+        val stopNow = starts.arrived(counted = intent?.getBooleanExtra(EXTRA_COUNTED, false) == true, external = intent?.action == ACTION_EXTERNAL)
         if (stopNow) {
             // A stop asked for while this start was on its way.
             stopSelf(startId)
@@ -125,28 +120,16 @@ class StreamingService : LifecycleService() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_REQUEST = "request"
 
-        private val lock = Any()
+        /** Starts on their way and stops waiting for them ([ServiceStarts]); also the lock around sending either. */
+        private val starts = ServiceStarts()
 
-        /**
-         * startForegroundService() calls whose onStartCommand hasn't run yet. Stopping the service while one is
-         * pending crashes the app ("did not then call startForeground"), even when it's in the foreground already.
-         */
-        private var pendingStarts = 0
-
-        /** stop() was called while a start was pending: the service stops itself once that start arrives. */
-        private var stopWanted = false
-
-        private fun requestStart(context: Context, intent: Intent) = synchronized(lock) {
-            // A newer start overrides a stop still waiting for an earlier one, unless it doesn't get through.
-            val stopWas = stopWanted
-            stopWanted = false
+        private fun requestStart(context: Context, intent: Intent) = synchronized(starts) {
+            val stopWas = starts.beforeStart()
             intent.putExtra(EXTRA_COUNTED, true)
-            pendingStarts++
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: RuntimeException) {
-                pendingStarts--
-                stopWanted = stopWas
+                starts.startFailed(stopWas)
                 throw e
             }
         }
@@ -164,14 +147,10 @@ class StreamingService : LifecycleService() {
             requestStart(context, intent)
         }
 
-        fun stop(context: Context) = synchronized(lock) {
-            if (pendingStarts > 0) {
-                // A start hasn't reached the service yet; stopping now would crash. The service stops itself once
-                // it has (no second start: from the background, Android 12+ may refuse it).
-                stopWanted = true
-            } else {
-                context.stopService(Intent(context, StreamingService::class.java))
-            }
+        fun stop(context: Context) = synchronized(starts) {
+            // With a start still on its way, stopping now would crash: the service stops itself once it arrives (no
+            // second start: from the background, Android 12+ may refuse it).
+            if (starts.stopRequested()) context.stopService(Intent(context, StreamingService::class.java))
             Unit
         }
     }

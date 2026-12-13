@@ -14,6 +14,7 @@ import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
+import io.github.cyberowl7.nagare.launcher.ContinueRefreshWorker
 import io.github.cyberowl7.nagare.core.data.di.DataModule
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.debug.DebugMode
@@ -83,6 +84,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         }
         syncScheduler.schedulePeriodic()
         syncScheduler.requestSync()
+        // The widget and launcher shortcuts follow the library while the app is closed too.
+        ContinueRefreshWorker.schedule(this)
         ReleaseNotifier.ensureChannel(this)
         // Per-network rate limits apply to background downloads too, so this starts with the app, not with a screen.
         networks.start()

@@ -204,6 +204,7 @@ fun LazyListScope.tracksPanel(
     onSubtitlesOff: () -> Unit,
     onStyle: () -> Unit,
     onSubtitleDelay: (Long) -> Unit,
+    onLoadFile: () -> Unit,
 ) {
     header("Audio")
     if (chrome.audio.isEmpty()) item { Text("No audio tracks", Modifier.padding(16.dp), color = Color.White.copy(alpha = 0.6f)) }
@@ -215,7 +216,8 @@ fun LazyListScope.tracksPanel(
     items(chrome.subtitles, key = { "s-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
         OptionRow(t.title, t.detail, t.selected && !chrome.subtitlesOff) { onSelect(t) }
     }
-    item(key = "sub-delay") { SubtitleDelayRow(chrome.subtitleDelayMs, onSubtitleDelay) }
+    item(key = "sub-file") { NavRow("Load from a file…", "An .ass, .ssa, .srt or .vtt file on this phone, for this episode", onLoadFile) }
+    item(key = "sub-delay") { SubtitleDelayRow(chrome.subtitleDelayMs, chrome.subtitleDelayRemembered, onSubtitleDelay) }
     item(key = "sub-style") { NavRow("Subtitle style", "Size, colour, background, position", onStyle) }
     if (chrome.video.size > 1) {
         header("Video")
@@ -236,11 +238,12 @@ internal fun formatSubtitleDelay(ms: Long): String {
 /** Subtitle delay: nudges of 0.1 s and 1 s either way, and a reset. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubtitleDelayRow(delayMs: Long, onChange: (Long) -> Unit) {
+private fun SubtitleDelayRow(delayMs: Long, remembered: Boolean, onChange: (Long) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Subtitle delay: ${formatSubtitleDelay(delayMs)}")
         Text(
-            "Later if they come before the speech, earlier if after. Kept until you leave the player.",
+            "Later if they come before the speech, earlier if after. " +
+                if (remembered) "Remembered for this release of the show; other releases start at 0." else "Kept until you leave the player.",
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.6f),
         )
@@ -415,6 +418,31 @@ fun LazyListScope.playbackPanel(
     divider("div")
     item(key = "gesture-page") { NavRow("Gestures", "What each swipe, tap and hold does", onGesturePage) }
     if (hasSources) item(key = "sources") { NavRow("Sources", "Switch to another release", onSources) }
+}
+
+/** The sleep timer's choices, in minutes; 0 is the end of the episode. */
+val SLEEP_MINUTES = listOf(15, 30, 45, 60, 90)
+
+/** Off, the end of the episode, or a number of minutes; while one runs, how long is left. */
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.sleepPanel(chrome: PlayerChrome, onSet: (SleepTimer?) -> Unit, onMinutes: (Int) -> Unit) {
+    item(key = "sleep-state") {
+        val text = when (val t = chrome.sleep) {
+            SleepTimer.Off -> "Pauses playback after a while, fading the sound out first."
+            SleepTimer.EndOfEpisode -> "Pauses when this episode ends; the next one won't start."
+            is SleepTimer.After -> "Pauses in ${formatClock(chrome.sleepLeftMs)} (${t.minutes} min timer)."
+        }
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    }
+    item(key = "sleep-choices") {
+        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = chrome.sleep == SleepTimer.Off, onClick = { onSet(null) }, label = { Text("Off") })
+            FilterChip(selected = chrome.sleep == SleepTimer.EndOfEpisode, onClick = { onSet(SleepTimer.EndOfEpisode) }, label = { Text("End of episode") })
+            SLEEP_MINUTES.forEach { m ->
+                FilterChip(selected = (chrome.sleep as? SleepTimer.After)?.minutes == m, onClick = { onMinutes(m) }, label = { Text("$m min") })
+            }
+        }
+    }
 }
 
 /** Each gesture's action, as in Settings → Player gestures. */

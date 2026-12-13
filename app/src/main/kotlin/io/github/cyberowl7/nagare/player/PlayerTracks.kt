@@ -8,6 +8,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.model.TrackPick
 import java.util.Locale
 
 /** One audio, subtitle or video track the user can pick. */
@@ -18,10 +20,38 @@ data class TrackOption(
     val title: String,
     val detail: String,
     val selected: Boolean,
-)
+    /** As the file names it, for remembering the pick ([TrackMemory]). */
+    val language: String? = null,
+    val label: String? = null,
+    val forced: Boolean = false,
+    /** A subtitle file loaded from the phone ([PlayerTracks.EXTERNAL_ID]), not one of the stream's own. */
+    val external: Boolean = false,
+) {
+    /** How [TrackMemory] compares it. */
+    val candidate: TrackMemory.Candidate get() = TrackMemory.Candidate(language, label, forced)
+
+    /** What to remember when the user picks it. */
+    val pick: TrackPick get() = TrackMemory.pickOf(language, label, forced)
+}
 
 @OptIn(UnstableApi::class)
 object PlayerTracks {
+    /** The id given to a subtitle file loaded from the phone. */
+    const val EXTERNAL_ID = "nagare-external-subtitle"
+
+    /**
+     * Plays the track [pick] remembers among [type]'s [options], if one matches ([TrackMemory.match]) and isn't playing
+     * already. True if it switched.
+     */
+    fun applyRemembered(player: Player, options: List<TrackOption>, pick: TrackPick): Boolean {
+        val own = options.filterNot { it.external }
+        val i = TrackMemory.match(pick, own.map { it.candidate }) ?: return false
+        val option = own[i]
+        if (option.selected && !(option.type == C.TRACK_TYPE_TEXT && subtitlesOff(player))) return false
+        select(player, option)
+        return true
+    }
+
     /** The tracks of [type] (C.TRACK_TYPE_AUDIO, _TEXT or _VIDEO) the device can play, as pickable options. */
     fun options(tracks: Tracks, type: Int): List<TrackOption> {
         val out = mutableListOf<TrackOption>()
@@ -49,6 +79,10 @@ object PlayerTracks {
                         language = f.language,
                     ),
                     selected = group.isTrackSelected(i),
+                    language = f.language,
+                    label = f.label,
+                    forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+                    external = f.id?.contains(EXTERNAL_ID) == true,
                 )
             }
         }

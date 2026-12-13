@@ -21,6 +21,11 @@ class ContinueWidget : AppWidgetProvider() {
         ids.forEach { manager.updateAppWidget(it, views) }
     }
 
+    /** The first widget placed: fills it from the library now, not only once the app is next opened. */
+    override fun onEnabled(context: Context) {
+        ContinueRefreshWorker.runNow(context)
+    }
+
     companion object {
         private val ROWS = listOf(
             Triple(R.id.widget_row_1, R.id.widget_title_1, R.id.widget_detail_1),

@@ -22,6 +22,8 @@ data class PlaybackRequest(
     val url: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val bingeGroup: String? = null,
+    /** The release group, when the stream names one: what the player remembers a subtitle delay by. */
+    val releaseGroup: String? = null,
 ) {
     /** True when no stream was picked yet: the player picks the best one. */
     val isAuto: Boolean get() = infoHash == null && url == null
@@ -51,10 +53,11 @@ data class PlaybackRequest(
             is StreamSource.Torrent -> PlaybackRequest(
                 anilistId, episode, title, stream.key,
                 infoHash = s.infoHash, fileIdx = s.fileIdx, trackers = s.trackers, fileNameHint = s.fileNameHint,
-                bingeGroup = stream.bingeGroup,
+                bingeGroup = stream.bingeGroup, releaseGroup = stream.releaseGroup,
             )
             is StreamSource.Http -> PlaybackRequest(
                 anilistId, episode, title, stream.key, url = s.url, headers = s.headers, bingeGroup = stream.bingeGroup,
+                releaseGroup = stream.releaseGroup,
             )
         }
     }

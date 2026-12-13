@@ -87,6 +87,9 @@ data class ScheduleState(
     val bottomUp: Boolean = true,
     val pastDays: Int = 7,
     val loaded: Boolean = false,
+    /** The day the schedule starts on, with what already aired on it; null leaves today out (no own section). */
+    val today: LocalDate? = null,
+    val airedToday: List<Airing> = emptyList(),
 )
 
 @HiltViewModel
@@ -96,13 +99,27 @@ class ScheduleViewModel @Inject constructor(
 ) : ViewModel() {
     private val past = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
 
-    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings, past) { feed, muted, s, past ->
+    /** What aired earlier today: the schedule starts with today, not with the next airing. */
+    private val airedToday = MutableStateFlow<List<Airing>>(emptyList())
+
+    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings, past, airedToday) { feed, muted, s, past, aired ->
         val airings = feed.upcoming.flatMap { up -> project(up.anime, up.episode, up.airingAtEpochSec) }
         ScheduleState(
             days = byDay(airings), past = past, muted = muted, titleLanguage = s.titleLanguage,
             relative = s.scheduleRelative, bottomUp = s.scheduleBottomUp, pastDays = s.schedulePastDays, loaded = true,
+            today = LocalDate.now(), airedToday = aired,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
+
+    init {
+        viewModelScope.launch {
+            val zone = ZoneId.systemDefault()
+            val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()
+            airedToday.value = attempt {
+                activity.airedSince(startOfDay).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) }
+            }.getOrDefault(emptyList())
+        }
+    }
 
     /** Fetches the past airings once (again after a failure, when asked). */
     fun loadPast() {
@@ -150,6 +167,10 @@ internal sealed interface ScheduleRow {
     data object Now : ScheduleRow {
         override val key = "now"
     }
+    /** Under today's heading when nothing airs today at all. */
+    data object NothingToday : ScheduleRow {
+        override val key = "nothing-today"
+    }
 }
 
 /**
@@ -157,10 +178,9 @@ internal sealed interface ScheduleRow {
  * airing sits at the bottom and later ones above it). A day's heading always sits above its airings: before them top
  * down, after them bottom up. Returns the lines and the index of the closest upcoming one, where the list starts.
  */
-internal fun scheduleRows(state: ScheduleState): Pair<List<ScheduleRow>, Int> {
+internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefault()): Pair<List<ScheduleRow>, Int> {
     val rows = mutableListOf<ScheduleRow>()
-    fun addDays(days: List<Pair<LocalDate, List<Airing>>>, past: Boolean) = days.forEach { (day, airings) ->
-        val items = airings.map { ScheduleRow.Item(it, past) }
+    fun addDay(day: LocalDate, items: List<ScheduleRow>, past: Boolean) {
         if (state.bottomUp) {
             rows += items
             rows += ScheduleRow.Day(day, past)
@@ -169,13 +189,36 @@ internal fun scheduleRows(state: ScheduleState): Pair<List<ScheduleRow>, Int> {
             rows += items
         }
     }
+    fun addDays(days: List<Pair<LocalDate, List<Airing>>>, past: Boolean) = days.forEach { (day, airings) ->
+        addDay(day, airings.map { ScheduleRow.Item(it, past) }, past)
+    }
+    fun dayOf(a: Airing) = Instant.ofEpochSecond(a.atEpochSec).atZone(zone).toLocalDate()
+    val today = state.today
+    val loadedPast = (state.past as? PastAirings.Loaded)?.airings
     if (state.pastDays > 0) rows += ScheduleRow.Past
-    (state.past as? PastAirings.Loaded)?.let {
-        addDays(ScheduleViewModel.byDay(it.airings), past = true)
-        rows += ScheduleRow.Now
+    if (loadedPast != null) {
+        // Today's releases are under today, with the rest of today.
+        addDays(ScheduleViewModel.byDay(loadedPast.filter { today == null || dayOf(it) < today }, zone), past = true)
+        if (today == null) rows += ScheduleRow.Now
     }
     val start = rows.size
-    addDays(state.days, past = false)
+    if (today == null) {
+        addDays(state.days, past = false)
+    } else {
+        // Today always comes first, with what already aired on it, even when the next airing is days away.
+        val aired = (state.airedToday + loadedPast.orEmpty().filter { dayOf(it) == today })
+            .distinctBy { it.anime.id to it.episode }.sortedBy { it.atEpochSec }
+        val later = state.days.filter { it.first == today }.flatMap { it.second }
+            .filter { a -> aired.none { it.anime.id == a.anime.id && it.episode == a.episode } }
+        val todayRows = buildList {
+            aired.forEach { add(ScheduleRow.Item(it, past = true)) }
+            if (aired.isNotEmpty() && later.isNotEmpty()) add(ScheduleRow.Now)
+            later.forEach { add(ScheduleRow.Item(it, past = false)) }
+            if (isEmpty()) add(ScheduleRow.NothingToday)
+        }
+        addDay(today, todayRows, past = false)
+        addDays(state.days.filter { it.first > today }, past = false)
+    }
     return rows to start.coerceAtMost((rows.size - 1).coerceAtLeast(0))
 }
 
@@ -194,7 +237,7 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
         )
         if (!state.loaded) return@Column
         val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
-        if (state.days.isEmpty() && pastEmpty) {
+        if (state.days.isEmpty() && state.airedToday.isEmpty() && pastEmpty) {
             MessageBox("Nothing scheduled. Airing shows you're watching or planning show up here.")
             return@Column
         }
@@ -259,6 +302,12 @@ internal fun ScheduleList(
                 )
                 ScheduleRow.Past -> PastRow(state.past, state.pastDays, onLoadPast)
                 ScheduleRow.Now -> NowDivider()
+                ScheduleRow.NothingToday -> Text(
+                    "Nothing airs today",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 8.dp),
+                )
             }
         }
     }
