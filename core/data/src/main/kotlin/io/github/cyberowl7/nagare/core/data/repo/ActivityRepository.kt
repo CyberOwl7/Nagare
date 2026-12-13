@@ -12,6 +12,7 @@ import io.github.cyberowl7.nagare.core.model.ActivityBuilder
 import io.github.cyberowl7.nagare.core.model.ActivityFeed
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.WatchStats
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -59,6 +60,13 @@ class ActivityRepository @Inject constructor(
             }
     }.shareIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), replay = 1)
 
+    /** History's numbers ([WatchStats]) from every episode played or marked in Nagare, kept up to date. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val stats: Flow<WatchStats> = progressDao.observeAll().mapLatest { rows ->
+        val genres = animeDao.getAll(rows.map { it.anilistId }.toSet()).associate { it.id to it.toModel().genres }
+        WatchStats.of(rows.map { it.toModel() }, genres, System.currentTimeMillis())
+    }.distinctUntilChanged()
+
     /** Fetches fresh airing times and episode counts for every show the feed could show. */
     suspend fun refresh() {
         val ids = libraryDao.getAll().filter { ListStatus.parse(it.status) != ListStatus.DROPPED }.map { it.anilistId } +
@@ -72,10 +80,18 @@ class ActivityRepository @Inject constructor(
      */
     suspend fun pastAirings(days: Int, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> {
         if (days <= 0) return emptyList()
+        return airedBetween(nowSec - days * 86_400L, nowSec)
+    }
+
+    /** Episodes of library shows that aired since [fromSec] (the start of today, for the schedule), oldest first. */
+    suspend fun airedSince(fromSec: Long, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> =
+        if (fromSec >= nowSec) emptyList() else airedBetween(fromSec, nowSec)
+
+    private suspend fun airedBetween(fromSec: Long, toSec: Long): List<AiredEpisode> {
         val ids = libraryDao.getAll()
             .filter { ListStatus.parse(it.status) in SCHEDULED }
             .map { it.anilistId }
-        return aniList.airedBetween(ids, nowSec - days * 86_400L, nowSec)
+        return aniList.airedBetween(ids, fromSec, toSec)
     }
 
     internal companion object {

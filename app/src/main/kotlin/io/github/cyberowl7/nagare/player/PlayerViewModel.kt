@@ -20,7 +20,11 @@ import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamRanker
+import io.github.cyberowl7.nagare.core.model.ShowPlayback
+import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.model.TrackPick
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
@@ -40,6 +44,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** What the player remembers for the show of media [generation], and the release that media is ([PlayerViewModel.releaseOf]). */
+data class Remembered(val generation: Int, val playback: ShowPlayback, val release: String?)
 
 /** A URL to load, with a counter so the same URL can be reloaded. */
 data class MediaToPlay(val url: String, val headers: Map<String, String>, val startPositionMs: Long, val generation: Int)
@@ -88,6 +95,7 @@ class PlayerViewModel @Inject constructor(
     private val aniSkip: AniSkipClient,
     private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
     private val metadata: io.github.cyberowl7.nagare.core.data.repo.MetadataRepository,
+    private val showPlayback: ShowPlaybackStore,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -378,12 +386,13 @@ class PlayerViewModel @Inject constructor(
         appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }, at = now) }
     }
 
-    fun onEnded(generation: Int, durationMs: Long) {
+    /** [generation]'s media played to its end; the next episode starts if set so, unless [autoNext] is false (sleep timer). */
+    fun onEnded(generation: Int, durationMs: Long, autoNext: Boolean = true) {
         val r = publishedAs(generation)?.request ?: return
         onProgress(generation, durationMs, durationMs, force = true)
         anime?.let { a -> appScope.launch { runCatching { history.record(a, io.github.cyberowl7.nagare.core.model.WatchEventType.ENDED, r.episode) } } }
         viewModelScope.launch {
-            if (settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
+            if (autoNext && settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
         }
     }
 
@@ -488,6 +497,34 @@ class PlayerViewModel @Inject constructor(
         return true
     }
 
+    /** What the player remembers for [generation]'s show, and which release that media is; null for an older media. */
+    suspend fun remembered(generation: Int): Remembered? {
+        val r = publishedAs(generation)?.request ?: return null
+        val saved = attempt { showPlayback.get(r.anilistId) }.getOrNull() ?: ShowPlayback()
+        return Remembered(generation, saved, releaseOf(r))
+    }
+
+    /** The user picked an audio track: this show plays that one from now on, where a release has it. */
+    fun rememberAudio(pick: TrackPick) = rememberForShow { it.copy(audio = pick) }
+
+    /** The user picked a subtitle track. */
+    fun rememberSubtitle(pick: TrackPick) = rememberForShow { it.copy(subtitle = pick, subtitlesOff = false) }
+
+    /** The user turned subtitles off. */
+    fun rememberSubtitlesOff() = rememberForShow { it.copy(subtitlesOff = true) }
+
+    /** The user set [generation]'s subtitle delay: kept for its release only. */
+    fun rememberDelay(generation: Int, ms: Long) {
+        val r = publishedAs(generation)?.request ?: return
+        val release = releaseOf(r) ?: return
+        appScope.launch { attempt { showPlayback.update(r.anilistId) { it.withDelay(release, ms) } } }
+    }
+
+    private fun rememberForShow(edit: (ShowPlayback) -> ShowPlayback) {
+        val id = published?.request?.anilistId ?: return
+        appScope.launch { attempt { showPlayback.update(id, edit) } }
+    }
+
     override fun onCleared() {
         // Only this player's stream: an episode opened in an external player since then keeps streaming.
         appScope.launch { coordinator.release(owner = this@PlayerViewModel) }
@@ -496,6 +533,13 @@ class PlayerViewModel @Inject constructor(
     }
 
     companion object {
+        /**
+         * Which release [r] is, for its subtitle delay: its release group (from the addon, else the file name), else its
+         * torrent. Null for a direct link that names no group.
+         */
+        fun releaseOf(r: PlaybackRequest): String? =
+            TrackMemory.releaseId(r.releaseGroup ?: StreamParser.parseReleaseGroup(r.fileNameHint), r.infoHash)
+
         /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
         const val MARKERS_TIMEOUT_MS = 90_000L
 

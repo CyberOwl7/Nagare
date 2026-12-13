@@ -65,6 +65,31 @@ class ScheduleScreenTest {
             .isEqualTo(listOf("a1-1", "d$d1", "a2-1", "d$d2") to 0)
     }
 
+    @Test
+    fun `today comes first, with what already aired on it, even when nothing airs today`() {
+        val today = day(nowSec)
+        val d1 = day(upcoming[0].atEpochSec)
+        // Around noon, so both are today in any time zone.
+        val noon = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+        val earlierToday = airing(200, noon - 3_600)
+        val laterToday = airing(201, noon + 3_600)
+        val base = schedule(PastAirings.NotLoaded, days = 1)
+        // Nothing today: its heading and a note, then the next airing.
+        assertThat(keys(base.copy(today = today)))
+            .isEqualTo(listOf("past", "nothing-today", "d$today", "a1-1", "d$d1") to 1)
+        assertThat(keys(base.copy(today = today, bottomUp = false)))
+            .isEqualTo(listOf("past", "d$today", "nothing-today", "d$d1", "a1-1") to 1)
+        // Aired earlier today, and more to come: "now" between them.
+        val withToday = base.copy(today = today, airedToday = listOf(earlierToday), days = ScheduleViewModel.byDay(listOf(laterToday) + upcoming.take(1)))
+        assertThat(keys(withToday))
+            .isEqualTo(listOf("past", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 1)
+        // Loaded past releases leave today's to today (no duplicate), and the list still starts at today.
+        val yesterday = airing(101, nowSec - 86_400L)
+        val loaded = withToday.copy(past = PastAirings.Loaded(listOf(yesterday, earlierToday)))
+        assertThat(keys(loaded))
+            .isEqualTo(listOf("past", "p101-1", "pd${day(yesterday.atEpochSec)}", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 3)
+    }
+
     private fun opensWithoutLoadingPast(bottomUp: Boolean) {
         var loads = 0
         compose.setContent {

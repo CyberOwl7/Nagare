@@ -155,6 +155,10 @@ interface ProgressDao {
     @Query("SELECT * FROM episode_progress ORDER BY updatedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int = 1000): Flow<List<EpisodeProgressEntity>>
 
+    /** Every episode's progress, for History's numbers. */
+    @Query("SELECT * FROM episode_progress")
+    fun observeAll(): Flow<List<EpisodeProgressEntity>>
+
     @Upsert
     suspend fun upsert(progress: EpisodeProgressEntity)
 

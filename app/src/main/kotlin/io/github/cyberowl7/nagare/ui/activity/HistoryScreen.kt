@@ -57,6 +57,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
+import io.github.cyberowl7.nagare.core.model.WatchStats
+import androidx.compose.material3.Surface
 import io.github.cyberowl7.nagare.core.data.repo.HistoryItem
 import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
 import io.github.cyberowl7.nagare.core.model.Anime
@@ -101,12 +104,15 @@ data class HistoryState(
     val localTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val remoteTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    /** Numbers from what was played in Nagare; null until read. */
+    val stats: WatchStats? = null,
 )
 
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
     private val history: HistoryRepository,
     private val syncRepository: SyncRepository,
+    activity: ActivityRepository,
     accounts: AccountRepository,
     settings: SettingsRepository,
 ) : ViewModel() {
@@ -130,8 +136,8 @@ class HistoryViewModel @Inject constructor(
         remote,
         loading,
         linked,
-        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
-    ) { local, r, busy, linked, lang ->
+        combine(settings.settings.map { it.titleLanguage }.distinctUntilChanged(), activity.stats) { lang, stats -> lang to stats },
+    ) { local, r, busy, linked, (lang, stats) ->
         val remoteList = r?.getOrNull()
         val events = local.map { it.event }
         HistoryState(
@@ -143,6 +149,7 @@ class HistoryViewModel @Inject constructor(
             localTags = HistoryCompare.localTags(events, if (linked) remoteList else null),
             remoteTags = remoteList?.let { HistoryCompare.remoteTags(it, events) }.orEmpty(),
             titleLanguage = lang,
+            stats = stats,
         )
     }.flowOn(Dispatchers.Default) // Comparing with AniList's list scans every event: off the main thread.
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryState())
@@ -209,8 +216,11 @@ fun HistoryScreen(onOpen: (Int) -> Unit, contentPadding: PaddingValues, vm: Hist
     Column(Modifier.fillMaxSize()) {
         val top = contentPadding.calculateTopPadding()
         val bottom = contentPadding.calculateBottomPadding()
+        val stats = state.stats?.takeUnless { it.isEmpty }
+        if (stats != null) StatsCard(stats, Modifier.padding(start = 16.dp, end = 16.dp, top = top, bottom = 4.dp))
+        val rowTop = if (stats != null) 4.dp else top
         if (state.linked) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = top, bottom = 4.dp)) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = rowTop, bottom = 4.dp)) {
                 HistoryView.entries.forEachIndexed { i, v ->
                     SegmentedButton(selected = view == v, onClick = { view = v }, shape = SegmentedButtonDefaults.itemShape(i, HistoryView.entries.size)) {
                         Text(v.label)
@@ -218,7 +228,7 @@ fun HistoryScreen(onOpen: (Int) -> Unit, contentPadding: PaddingValues, vm: Hist
                 }
             }
         }
-        val padding = PaddingValues(top = if (state.linked) 4.dp else top, bottom = bottom)
+        val padding = PaddingValues(top = if (state.linked) 4.dp else rowTop, bottom = bottom)
         when (shown) {
             HistoryView.LOCAL -> LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                 if (!state.linked) item { Note("Log in to AniList to compare this with what AniList knows.") }
@@ -352,6 +362,55 @@ private fun HistoryRow(
         }
         if (!compact) Text(LocalFormats.current.time(atSec * 1000), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Time watched, episodes, the recent pace and favourite genres, in one line each way it fits. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatsCard(stats: WatchStats, modifier: Modifier = Modifier) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Stat(formatWatchTime(stats.watchedMs), "watched")
+                Stat(stats.episodes.toString(), if (stats.episodes == 1) "episode" else "episodes")
+                Stat(stats.shows.toString(), if (stats.shows == 1) "show" else "shows")
+                Stat(formatPerWeek(stats.perWeek), "a week lately")
+            }
+            if (stats.topGenres.isNotEmpty()) {
+                Text(
+                    "Most watched: " + stats.topGenres.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stat(value: String, label: String) {
+    Column {
+        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** "45 min", "12 h", "3 d 4 h". */
+internal fun formatWatchTime(ms: Long): String {
+    val minutes = ms / 60_000
+    val hours = minutes / 60
+    return when {
+        hours >= 48 -> "${hours / 24} d ${hours % 24} h"
+        hours >= 1 -> "$hours h"
+        else -> "$minutes min"
+    }
+}
+
+/** "2", "1.5", "0.3" episodes. */
+internal fun formatPerWeek(perWeek: Double): String {
+    val tenths = (perWeek * 10 + 0.5).toLong()
+    return if (tenths % 10 == 0L) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
 }
 
 @Composable

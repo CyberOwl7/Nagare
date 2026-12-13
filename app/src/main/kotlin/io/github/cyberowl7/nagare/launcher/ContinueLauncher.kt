@@ -11,12 +11,14 @@ import javax.inject.Singleton
 
 /**
  * Keeps the launcher's "continue" entries up to date: the app icon's long-press shortcuts and the Continue watching
- * widget. Fed by the app shell while it runs (the same list as the floating Continue bar).
+ * widget. Fed by the app shell while it runs (the same list as the floating Continue bar), and every few hours in the
+ * background by [ContinueRefreshWorker].
  */
 @Singleton
 class ContinueLauncher @Inject constructor(@param:ApplicationContext private val context: Context) {
     private var last: List<ContinueEntry>? = null
 
+    @Synchronized
     fun update(entries: List<ContinueEntry>) {
         if (entries == last) return
         last = entries
