@@ -25,12 +25,17 @@ import dagger.assisted.AssistedInject
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlertSettings
+import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.DownloadProgress
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import io.github.cyberowl7.nagare.downloads.DownloadIndex
+import io.github.cyberowl7.nagare.downloads.DownloadTags
+import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -51,12 +56,18 @@ class DownloadWorker @AssistedInject constructor(
     private val engine: TorrentEngine,
     private val settings: SettingsRepository,
     private val library: LibraryRepository,
+    private val streams: StreamRepository,
+    private val index: DownloadIndex,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val request = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() } ?: return Result.failure()
-        val source = request.source as? StreamSource.Torrent ?: return Result.success()
+        val manual = inputData.getBoolean(KEY_MANUAL, false)
         val s = settings.current()
-        if (!s.alerts.autoDownload) return Result.success()
+        // Background downloads stop with their setting; ones the user asked for on a show page don't.
+        if (!manual && !s.alerts.autoDownload) return Result.success()
+        val request = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() }
+            ?: manualRequest()
+            ?: return if (manual && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+        val source = request.source as? StreamSource.Torrent ?: return Result.success()
         // The torrent is busy (streaming, or another of its episodes downloading): try again later, before a
         // notification goes up only to go away at once.
         if (engine.downloadBusy(source)) return Result.retry()
@@ -69,7 +80,9 @@ class DownloadWorker @AssistedInject constructor(
             withContext(Dispatchers.IO) { engine.start(s.torrent) }
             var lastShown = 0L
             var shownPaused: Boolean? = null
+            var size = 0L
             val done = engine.download(source, request.episode, request.title) { p ->
+                size = p.totalBytes
                 val now = System.currentTimeMillis()
                 // Pausing for a stream (and resuming) shows at once; progress at most every 2 s.
                 if (p.paused == shownPaused && now - lastShown < 2_000) return@download
@@ -80,6 +93,9 @@ class DownloadWorker @AssistedInject constructor(
             }
             if (done) {
                 library.rememberStream(request.anilistId, request.episode, request.streamKey)
+                source.validHash?.let { hash ->
+                    index.record(DownloadedEpisode(hash, request.anilistId, request.episode, request.title, size, System.currentTimeMillis()))
+                }
                 notifyDone(request)
                 Result.success()
             } else {
@@ -95,6 +111,21 @@ class DownloadWorker @AssistedInject constructor(
         } finally {
             NotificationManagerCompat.from(applicationContext).cancel(id)
         }
+    }
+
+    /**
+     * A download asked for on a show page names only the episode: its stream is picked now, as playing it would
+     * (the one used last, else the best), among torrents only. Null when no torrent is found (yet).
+     */
+    private suspend fun manualRequest(): PlaybackRequest? {
+        val anilistId = inputData.getInt(KEY_ANIME, -1).takeIf { it > 0 } ?: return null
+        val episode = inputData.getInt(KEY_EPISODE, -1).takeIf { it > 0 } ?: return null
+        val title = inputData.getString(KEY_TITLE) ?: return null
+        val pick = attempt { streams.autoPick(anilistId, episode) }.getOrNull() ?: return null
+        val stream = pick.stream?.takeIf { it.source is StreamSource.Torrent }
+            ?: StreamRanker.pickBest(pick.results.streams.filter { it.source is StreamSource.Torrent }, library.lastStreamKey(anilistId, episode))
+            ?: return null
+        return PlaybackRequest.from(anilistId, episode, title, stream)
     }
 
     private fun foregroundInfo(id: Int, notification: Notification): ForegroundInfo =
@@ -146,6 +177,10 @@ class DownloadWorker @AssistedInject constructor(
         private const val TAG = "NagareDownload"
         private const val CHANNEL = "downloads"
         private const val KEY_REQUEST = "request"
+        private const val KEY_MANUAL = "manual"
+        private const val KEY_ANIME = "anime"
+        private const val KEY_EPISODE = "episode"
+        private const val KEY_TITLE = "title"
         const val KEY_PROGRESS = "progress"
         private const val MAX_ATTEMPTS = 4
         private const val DONE_ID = 1
@@ -182,12 +217,38 @@ class DownloadWorker @AssistedInject constructor(
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .addTag(TAG_ALL)
+                .apply { DownloadTags.of(alert.anime.id, alert.episode, request.title).forEach(::addTag) }
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("download-${alert.anime.id}-${alert.episode}", ExistingWorkPolicy.KEEP, work)
+            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(alert.anime.id, alert.episode), ExistingWorkPolicy.KEEP, work)
         }
 
-        /** Every queued or running episode download. */
+        /**
+         * Queues the download of [episode] of a show, asked for on its page ([title] as the player shows it). Its
+         * stream is picked when the download starts. Over any network unless torrents are set to Wi-Fi only; a
+         * download of the episode already queued stays.
+         */
+        fun enqueueManual(context: Context, anilistId: Int, episode: Int, title: String, wifiOnly: Boolean) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiresStorageNotLow(true)
+                .build()
+            val work = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setInputData(workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title))
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .addTag(TAG_MANUAL)
+                .apply { DownloadTags.of(anilistId, episode, title).forEach(::addTag) }
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(anilistId, episode), ExistingWorkPolicy.KEEP, work)
+        }
+
+        private fun uniqueName(anilistId: Int, episode: Int) = "download-$anilistId-$episode"
+
+        /** Every queued or running background (automatic) episode download. */
         const val TAG_ALL = "episode-download"
+
+        /** Every queued or running download asked for on a show page. */
+        const val TAG_MANUAL = "episode-download-manual"
 
         fun cancelAll(context: Context) {
             WorkManager.getInstance(context).cancelAllWorkByTag(TAG_ALL)

@@ -12,6 +12,7 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.Recommendation
 import io.github.cyberowl7.nagare.core.model.RemoteActivity
 import io.github.cyberowl7.nagare.core.model.RelationType
+import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
 import io.github.cyberowl7.nagare.core.net.bool
 import io.github.cyberowl7.nagare.core.net.double
@@ -379,6 +380,7 @@ class AniListClient(
         }.toString().toRequestBody(JSON)
         val request = Request.Builder().url(endpoint).post(body)
             .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
         // Read and parsed off the caller's thread (see await): a whole AniList list is a big document.

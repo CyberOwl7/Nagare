@@ -1,0 +1,65 @@
+package io.github.cyberowl7.nagare.downloads
+
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** An episode downloaded whole: which torrent ([infoHash]) holds it, for the Downloads screen. */
+@Serializable
+data class DownloadedEpisode(
+    val infoHash: String,
+    val anilistId: Int,
+    val episode: Int,
+    /** As the player shows it: "Show · Episode 3". */
+    val title: String,
+    val sizeBytes: Long,
+    val downloadedAt: Long,
+)
+
+/**
+ * The episodes downloaded in the background, by torrent: the torrent cache itself only knows info hashes. Kept in
+ * a small JSON file; an entry whose files the cache trim (or Clear cache) deleted is left out by the screen.
+ */
+@Singleton
+class DownloadIndex @Inject constructor(@param:ApplicationContext context: Context) {
+    private val file = File(context.filesDir, "downloads.json")
+    private val json = Json { ignoreUnknownKeys = true }
+    private val _entries = MutableStateFlow(load())
+    val entries: StateFlow<List<DownloadedEpisode>> = _entries.asStateFlow()
+
+    fun record(entry: DownloadedEpisode) = change { list ->
+        list.filterNot { it.anilistId == entry.anilistId && it.episode == entry.episode } + entry
+    }
+
+    fun remove(infoHash: String, anilistId: Int, episode: Int) = change { list ->
+        list.filterNot { it.infoHash == infoHash && it.anilistId == anilistId && it.episode == episode }
+    }
+
+    /** Drops entries whose torrent is gone from the cache. */
+    fun prune(kept: (infoHash: String) -> Boolean) = change { list -> list.filter { kept(it.infoHash) } }
+
+    @Synchronized
+    private fun change(edit: (List<DownloadedEpisode>) -> List<DownloadedEpisode>) {
+        val before = _entries.value
+        val after = edit(before)
+        if (after == before) return
+        _entries.update { after }
+        runCatching {
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(json.encodeToString(ListSerializer(DownloadedEpisode.serializer()), after))
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun load(): List<DownloadedEpisode> =
+        runCatching { json.decodeFromString(ListSerializer(DownloadedEpisode.serializer()), file.readText()) }.getOrDefault(emptyList())
+}

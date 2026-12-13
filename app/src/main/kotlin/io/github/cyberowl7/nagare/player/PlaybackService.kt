@@ -43,8 +43,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val CHANNEL = "playback"
-        private const val NOTIFICATION_ID = 2
+        const val CHANNEL = "playback"
+
+        /**
+         * Shared with [StreamingService], so a torrent playing in the app shows one notification: the media one.
+         * Android keeps a notification up while any foreground service still uses its ID, and fills the media
+         * notification into the streaming service's slot whenever Media3 posts it.
+         */
+        const val NOTIFICATION_ID = 2
 
         private var current: MediaSession? = null
         private var instance: PlaybackService? = null

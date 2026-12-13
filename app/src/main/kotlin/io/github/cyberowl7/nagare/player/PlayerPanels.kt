@@ -198,7 +198,13 @@ fun LazyListScope.morePanel(menu: List<PlayerMenuAction>) {
 }
 
 /** Audio, subtitle (and, when there are several, video) tracks. */
-fun LazyListScope.tracksPanel(chrome: PlayerChrome, onSelect: (TrackOption) -> Unit, onSubtitlesOff: () -> Unit, onStyle: () -> Unit) {
+fun LazyListScope.tracksPanel(
+    chrome: PlayerChrome,
+    onSelect: (TrackOption) -> Unit,
+    onSubtitlesOff: () -> Unit,
+    onStyle: () -> Unit,
+    onSubtitleDelay: (Long) -> Unit,
+) {
     header("Audio")
     if (chrome.audio.isEmpty()) item { Text("No audio tracks", Modifier.padding(16.dp), color = Color.White.copy(alpha = 0.6f)) }
     items(chrome.audio, key = { "a-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
@@ -209,11 +215,40 @@ fun LazyListScope.tracksPanel(chrome: PlayerChrome, onSelect: (TrackOption) -> U
     items(chrome.subtitles, key = { "s-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
         OptionRow(t.title, t.detail, t.selected && !chrome.subtitlesOff) { onSelect(t) }
     }
+    item(key = "sub-delay") { SubtitleDelayRow(chrome.subtitleDelayMs, onSubtitleDelay) }
     item(key = "sub-style") { NavRow("Subtitle style", "Size, colour, background, position", onStyle) }
     if (chrome.video.size > 1) {
         header("Video")
         items(chrome.video, key = { "v-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
             OptionRow(t.detail.ifEmpty { t.title }, null, t.selected) { onSelect(t) }
+        }
+    }
+}
+
+/** "+1.2 s", "−0.3 s", "0 s": a subtitle delay as shown. */
+internal fun formatSubtitleDelay(ms: Long): String {
+    if (ms == 0L) return "0 s"
+    val sign = if (ms > 0) "+" else "\u2212"
+    val abs = kotlin.math.abs(ms)
+    return "$sign${abs / 1000}.${(abs % 1000) / 100} s"
+}
+
+/** Subtitle delay: nudges of 0.1 s and 1 s either way, and a reset. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleDelayRow(delayMs: Long, onChange: (Long) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Subtitle delay: ${formatSubtitleDelay(delayMs)}")
+        Text(
+            "Later if they come before the speech, earlier if after. Kept until you leave the player.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.6f),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(-1000L to "\u22121 s", -100L to "\u22120.1 s", 100L to "+0.1 s", 1000L to "+1 s").forEach { (step, label) ->
+                TextButton(onClick = { onChange(delayMs + step) }) { Text(label) }
+            }
+            TextButton(onClick = { onChange(0) }, enabled = delayMs != 0L) { Text("Reset") }
         }
     }
 }

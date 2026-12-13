@@ -102,7 +102,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
             SettingsSection("Artwork", "Artwork", listOf("TMDB API key or read access token", "Backdrops")),
             SettingsSection(
                 "Storage", "Storage",
-                listOf("Episode cache limit", "Episodes on disk", "Artwork cache limit", "Artwork on disk", "Clear cache"),
+                listOf("Downloads", "Episode cache limit", "Episodes on disk", "Artwork cache limit", "Artwork on disk", "Clear cache"),
             ),
         ),
     ),

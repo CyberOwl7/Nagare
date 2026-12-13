@@ -67,6 +67,7 @@ class AniListClientTest {
         val list = client.animeList(42)
         val request = server.takeRequest()
         assertThat(request.headers["Authorization"]).isEqualTo("Bearer tok")
+        assertThat(request.headers["User-Agent"]).startsWith("Nagare")
         assertThat(list).hasSize(1)
         assertThat(list[0].remoteId).isEqualTo(11)
         assertThat(list[0].entry).isEqualTo(LibraryEntry(154587, ListStatus.CURRENT, 3, 8.5, 1_700_000_000_000))

@@ -32,6 +32,7 @@ dependencies {
     api(project(":core:sources"))
     api(project(":core:anilist"))
     api(project(":core:torrent"))
+    implementation(project(":core:net"))
 
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)

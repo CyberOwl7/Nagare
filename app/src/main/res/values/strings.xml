@@ -11,4 +11,7 @@
     <string name="downloads_channel_description">New episodes downloading in the background</string>
     <string name="cancel">Cancel</string>
     <string name="playback_channel">Now playing</string>
+    <string name="widget_continue_title">Continue watching</string>
+    <string name="widget_continue_empty">Nothing to continue. Open Nagare to start a show.</string>
+    <string name="widget_continue_description">Your shows in progress, one tap from the next episode</string>
 </resources>

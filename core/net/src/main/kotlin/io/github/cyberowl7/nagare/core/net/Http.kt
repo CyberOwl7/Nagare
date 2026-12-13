@@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -41,3 +42,15 @@ suspend fun OkHttpClient.getString(url: HttpUrl): String {
 }
 
 const val USER_AGENT = "Nagare (Android; +https://github.com/CyberOwl7/Nagare)"
+
+/**
+ * Adds Nagare's User-Agent to every request that doesn't set its own, so hosts (AniList above all, which may throttle
+ * anonymous clients) can tell Nagare's traffic apart. Requests that name their own User-Agent keep it.
+ */
+object UserAgentInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.header("User-Agent") != null) return chain.proceed(request)
+        return chain.proceed(request.newBuilder().header("User-Agent", USER_AGENT).build())
+    }
+}
