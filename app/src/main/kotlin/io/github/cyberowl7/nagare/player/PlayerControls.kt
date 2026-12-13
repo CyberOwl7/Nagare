@@ -139,6 +139,8 @@ class PlayerChrome {
     var subtitles by mutableStateOf(emptyList<TrackOption>())
     var video by mutableStateOf(emptyList<TrackOption>())
     var subtitlesOff by mutableStateOf(false)
+    /** Subtitle delay ([SubtitleDelay]); positive shows them later. */
+    var subtitleDelayMs by mutableLongStateOf(0L)
     var panel by mutableStateOf(Panel.NONE)
     var message by mutableStateOf<PlayerMessage?>(null)
     var gesture by mutableStateOf<GestureFeedback?>(null)

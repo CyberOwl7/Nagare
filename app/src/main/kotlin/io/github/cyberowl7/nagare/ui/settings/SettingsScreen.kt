@@ -106,6 +106,7 @@ fun SettingsScreen(
     onOpenSchedule: () -> Unit = {},
     onOpenAniList: () -> Unit = {},
     onOpenNetworks: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     vm: SettingsViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -580,6 +581,20 @@ fun SettingsScreen(
             } }
             item(key = "Storage") { Column {
                 Section("Storage")
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onOpenDownloads).padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Downloads")
+                        Text(
+                            "Episodes downloading and on this device, to play or delete",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
                 val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
                 PresetRow(
                     "Episode cache limit",

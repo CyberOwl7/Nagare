@@ -1,10 +1,13 @@
 package io.github.cyberowl7.nagare.ui.details
 
+import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.ArtworkRepository
@@ -108,6 +111,7 @@ class DetailsViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val coordinator: PlaybackCoordinator,
     networks: NetworkSpeedTracker,
+    @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
     val animeId = route.id
@@ -205,6 +209,20 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    /** Episodes from [from] on that are out and not watched yet: what "Download the episodes left" fetches. */
+    fun episodesLeft(s: DetailsState, from: Int): List<Int> =
+        episodeList(s).map { it.number }.filter { it >= from && !s.isWatched(it) }.take(MAX_DOWNLOAD_BATCH)
+
+    /** Queues downloads of [episodes] (see Settings → Storage → Downloads); each picks its stream when it starts. */
+    fun download(episodes: List<Int>) = withAnime { anime ->
+        if (episodes.isEmpty()) return@withAnime
+        val s = state.value
+        val wifiOnly = settings.current().wifiOnly
+        episodes.forEach { DownloadWorker.enqueueManual(context, anime.id, it, s.playbackTitle(anime, it), wifiOnly) }
+        val what = if (episodes.size == 1) (if (anime.isMovie) "the movie" else "episode ${episodes[0]}") else "${episodes.size} episodes"
+        events.trySend(DetailsEvent.Message("Downloading $what. See Settings → Storage → Downloads"))
+    }
+
     fun toggleAlerts() = viewModelScope.launch { settings.setAlertsMuted(animeId, !state.value.alertsMuted) }
 
     /** Lists the streams for [episode] to pick from (a long press, or with auto-pick off). */
@@ -299,5 +317,8 @@ class DetailsViewModel @Inject constructor(
 
     private companion object {
         const val KEY_AUTOPLAYED = "autoPlayed"
+
+        /** At most this many episodes are queued by one "Download the episodes left". */
+        const val MAX_DOWNLOAD_BATCH = 26
     }
 }

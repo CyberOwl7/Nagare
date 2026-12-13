@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -390,6 +391,40 @@ private fun Hero(anime: Anime, state: DetailsState) {
     }
 }
 
+/** Downloads [ep], or every episode left from it, to watch later without waiting (or offline). */
+@Composable
+private fun DownloadButton(state: DetailsState, anime: Anime, ep: Int, vm: DetailsViewModel) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(start = 8.dp)) {
+        Hint("Download") {
+            FilledTonalIconButton(
+                onClick = { open = true },
+                modifier = Modifier.size(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) { Icon(Icons.Filled.Download, contentDescription = "Download") }
+        }
+        val left = remember(state, ep) { vm.episodesLeft(state, ep) }
+        MenuSheet(expanded = open, onDismissRequest = { open = false }) {
+            MenuItem(
+                text = { Text(if (anime.isMovie) "Download the movie" else "Download episode $ep") },
+                onClick = {
+                    open = false
+                    vm.download(listOf(ep))
+                },
+            )
+            if (left.size > 1) {
+                MenuItem(
+                    text = { Text("Download the ${left.size} episodes left (${left.first()}–${left.last()})") },
+                    onClick = {
+                        open = false
+                        vm.download(left)
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** Play/resume, and the list entry: status and how many episodes are watched. */
 @Composable
 private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onMore: () -> Unit) {
@@ -428,6 +463,7 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                         ) { Icon(Icons.Filled.Layers, contentDescription = "Choose a source") }
                     }
                 }
+                DownloadButton(state, anime, ep, vm)
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

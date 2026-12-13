@@ -116,8 +116,11 @@ import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
-import io.github.peerless2012.ass.media.kt.buildWithAssSupport
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.kt.withAssSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -148,6 +151,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
 
     private val chrome = PlayerChrome()
+    /** Kept while the player is open (the next episode is usually the same release, out of sync the same way). */
+    private val subtitleDelay = SubtitleDelay()
     private var playerSession: PlayerSession? = null
     private var sessionPlayer: StepSeekPlayer? = null
 
@@ -299,20 +304,23 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setBackBuffer(30_000, true)
             .build()
         val step = settings.seekStepSeconds * 1000L
+        // ass-media's buildWithAssSupport, spelled out so its renderer factory can shift subtitles (SubtitleDelay).
+        val renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name)
+        val assHandler = AssHandler(renderType, AssHandlerConfig())
+        val assParsers = AssSubtitleParserFactory(assHandler)
+        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withAssMkvSupport(assParsers, assHandler))
+            .setSubtitleParserFactory(assParsers)
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(step)
             .setSeekForwardIncrementMs(step)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSources))
-            .buildWithAssSupport(
-                context = this,
-                renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name),
-                config = AssHandlerConfig(),
-                subtitleView = playerView.subtitleView,
-                dataSourceFactory = dataSources,
-                extractorsFactory = DefaultExtractorsFactory(),
-                renderersFactory = renderers,
-            )
+            .setMediaSourceFactory(mediaSources)
+            .setRenderersFactory(SubtitleDelayRenderersFactory(renderers, assHandler, subtitleDelay))
+            .build()
+        if (renderType == AssRenderType.OVERLAY_CANVAS || renderType == AssRenderType.OVERLAY_OPEN_GL) {
+            playerView.subtitleView?.withAssSupport(assHandler)
+        }
+        assHandler.init(p)
         // Debug mode: every player event (formats, decoders, buffering, dropped frames, errors) into the debug log.
         if (DebugLog.enabled) p.addAnalyticsListener(DebugEventLogger())
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -743,6 +751,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         gestureJob = gestureJob.restartAfter(600) { chrome.gesture = null }
     }
 
+    /** Shifts subtitles by [ms] (later when positive), within [SubtitleDelay.LIMIT_MS]. */
+    private fun setSubtitleDelay(ms: Long) {
+        val d = ms.coerceIn(-SubtitleDelay.LIMIT_MS, SubtitleDelay.LIMIT_MS)
+        subtitleDelay.ms = d
+        chrome.subtitleDelayMs = d
+    }
+
     /** Zooms the picture only; subtitles stay where they are, and readable. */
     private fun setZoom(level: Float) {
         val z = level.coerceIn(1f, MAX_ZOOM)
@@ -1050,6 +1065,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     onSelect = { t -> player?.let { PlayerTracks.select(it, t) } },
                     onSubtitlesOff = { player?.let { PlayerTracks.setSubtitlesOff(it, true) } },
                     onStyle = { c.panel = Panel.SUBTITLE_STYLE },
+                    onSubtitleDelay = ::setSubtitleDelay,
                 )
                 Panel.SUBTITLE_STYLE -> subtitleStylePanel(settings.subtitleStyle) { s -> save { setSubtitleStyle(s) } }
                 Panel.PLAYBACK -> playbackPanel(

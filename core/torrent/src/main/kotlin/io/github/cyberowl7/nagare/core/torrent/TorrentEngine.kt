@@ -1154,6 +1154,28 @@ class TorrentEngine(
 
     fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
 
+    /** Bytes kept on disk for torrent [hash] (a downloaded episode); 0 when nothing is. */
+    fun cachedBytes(hash: String): Long {
+        val dir = cacheDir(hash) ?: return 0
+        return dir.walkBottomUp().filter(File::isFile).sumOf(File::length)
+    }
+
+    /**
+     * Deletes what's kept of torrent [hash] (the Downloads screen). False when it's in use (opening, streaming,
+     * preloading, downloading or leaving the session) and stays.
+     */
+    fun deleteCached(hash: String): Boolean {
+        val dir = cacheDir(hash) ?: return true
+        if (dir.name in inUseHashes()) return false
+        return dir.deleteRecursively()
+    }
+
+    /** The directory of torrent [hash], if it's a valid hash and something is kept there. */
+    private fun cacheDir(hash: String): File? {
+        val h = hash.lowercase().takeIf { StreamSource.isInfoHash(it) } ?: return null
+        return File(saveDir, h).takeIf { it.isDirectory }
+    }
+
     private fun existingHandle(hash: String): TorrentHandle? =
         findHandle(hash)?.takeIf { it.torrentFile() != null }
 

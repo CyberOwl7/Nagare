@@ -25,7 +25,8 @@ import javax.inject.Inject
 
 /**
  * Foreground service that keeps the torrent session alive while streaming, including while another app (an
- * external player) is in front. Its notification has a Stop action.
+ * external player) is in front. Its notification has a Stop action; while the in-app player shows its media
+ * notification, that one takes this one's place (they share an ID).
  */
 @AndroidEntryPoint
 class StreamingService : LifecycleService() {
@@ -95,7 +96,12 @@ class StreamingService : LifecycleService() {
         val stop = PendingIntent.getService(
             this, 0, Intent(this, StreamingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+        // The in-app player's media notification, when it shows, stands for this one too (same ID): keep it as it
+        // is rather than putting the plain "Streaming…" one over it.
+        val media = runCatching {
+            nm.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.notification.channelId == PlaybackService.CHANNEL }
+        }.getOrNull()?.notification
+        val notification: Notification = media ?: NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.streaming_notification, title))
             .setOngoing(true)
@@ -110,7 +116,8 @@ class StreamingService : LifecycleService() {
 
     companion object {
         private const val CHANNEL = "streaming"
-        private const val NOTIFICATION_ID = 1
+        /** The media notification's ID: one notification while a torrent plays in the app ([PlaybackService]). */
+        private const val NOTIFICATION_ID = PlaybackService.NOTIFICATION_ID
         private const val ACTION_KEEP_ALIVE = "keep_alive"
         private const val ACTION_STOP = "stop"
         private const val EXTRA_COUNTED = "counted"

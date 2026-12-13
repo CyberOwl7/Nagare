@@ -34,6 +34,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
+- **Untested on a device (2026-12-13):** subtitle delay (libass overlay and cues), the shared streaming/media
+  notification ID, launcher shortcuts and the Continue watching widget, show-page downloads and the Downloads
+  screen.
 - **Untested on a device, more:** dialog windows' slide animation set from their content (`DialogWindowEffect`, taken
   before the first frame?), spoiler blur and zebra stripes, the Activity scroll bar's drag feel, pacing's effect on
   Discover's first load, the schedule scrolling to the newest past release once loaded, `airedBetween` against the
@@ -49,13 +52,12 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   paths, `markSynced` and the import's `saveKeepingSync`, `ActivityRepository.pastAirings`, the Continue watching cap
   (inline in ActivityScreen) (need a device or a Room test setup).
 - **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers
-  behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, a downloads screen, subtitle delay, zoom panning,
-  MP4 chapters. The AniList login WebView can't be pulled down to close (Back or its button does); a playing torrent
-  shows two notifications (streaming + media), which could merge.
+  behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, an in-app update check, zoom panning, MP4
+  chapters. The AniList login WebView can't be pulled down to close (Back or its button does).
 - **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
   `configure(handle, role, file)` for every `TorrentEngine` hand-off; let the quick stream fetch join the full one;
-  `shareIn(WhileSubscribed)` for the cold `library` flow and `stateIn` for `SettingsRepository.settings`
-  (`current()` right after a setter can read the old value); two rate formatters with different units
+  `shareIn(WhileSubscribed)` for the cold `library` flow (a `stateIn` for `SettingsRepository.settings` must keep
+  `current()` reading DataStore: `SettingsRepositoryTest` checks it reads a setter's value straight back); two rate formatters with different units
   (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes the numbers shown); a
   User-Agent interceptor (AniList requests send none).
 
