@@ -1,31 +1,35 @@
 package io.github.cyberowl7.nagare.core.data
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Rule
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 /**
  * `current()` right after a setter must read what the setter wrote: callers such as the Settings screen's torrent
  * apply (before/after) and Discover's feed edits rely on it. A cached or shared `settings` flow would break this.
  */
 class SettingsRepositoryTest {
-    @get:Rule val tmp = TemporaryFolder()
+    /**
+     * In memory, like DataStore's own contract (an update is visible to `data` once `updateData` returns). A file-backed
+     * one fails on Windows: its write renames a temp file over one a read may still hold open.
+     */
+    private class MemoryDataStore : DataStore<Preferences> {
+        private val state = MutableStateFlow(emptyPreferences())
+        private val lock = Mutex()
+        override val data: Flow<Preferences> = state
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+            lock.withLock { transform(state.value).also { state.value = it } }
+    }
 
-    @After fun tearDown() = scope.cancel()
-
-    private fun repo() = SettingsRepository(
-        PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("settings.preferences_pb").also { it.delete() } },
-    )
+    private fun repo() = SettingsRepository(MemoryDataStore())
 
     @Test
     fun `current reads a setting back right after it is set`() = runBlocking {
