@@ -17,16 +17,15 @@ memory, the sleep timer, History stats, the schedule's today section.
   aired on `today` (test in `ScheduleScreenTest`).
 - **Downloads delete:** `DownloadIndex.prune` writes its JSON file; after a delete it ran on the main thread. Now inside
   the IO block.
+- **Manual downloads kept re-picking their stream:** a download waiting on a busy torrent (a season batch) was requeued
+  every minute naming only the episode, so each run asked the addons again and could switch to another release. The
+  owner decided (2026-12-14) that it sticks with the first pick: `requeue` now passes the picked `PlaybackRequest` to
+  `manualWork` (`KEY_REQUEST` next to `KEY_MANUAL`). A failed run's WorkManager retry still picks again, as before.
 
 ## Found, not changed (worth a branch)
 
 - **Subtitle delay after a seek:** `DelayedTextRenderer` shifts `render()` but not `resetPosition()`. With a positive
   delay, a line that starts less than the delay before the seek target may not show. Check on a device first.
-- **Manual downloads re-pick their stream on every requeue:** a busy torrent requeues each waiting episode every
-  minute, and each run calls `streams.autoPick` again (10-minute cache). A 26-episode batch then asks the addons about
-  2.5 times a minute, and a re-pick can choose another release mid-batch. Carrying the picked `PlaybackRequest` in the
-  requeued work (with `KEY_MANUAL`) would fix both; the current comment says the episode-only form is on purpose, so
-  ask the owner.
 - **`DownloadIndex` reads its file in its constructor**, which runs on the main thread when `DownloadsViewModel` is
   first created. Small file; a lazy load on IO would be cleaner.
 - **`ActivityRepository.stats`** reads the whole `episode_progress` table and every show's genres on each progress
