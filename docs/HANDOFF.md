@@ -186,8 +186,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   it stops itself once the counted starts arrive.
 - A read of a piece that's in but past the file's end (not flushed yet) reads again for up to 5 s
   (`PieceReader.readFile`) rather than end the response mid-file.
-- `DownloadWorker` waits up to 8 min for a busy torrent (another episode of a batch downloading, or streaming)
-  before it retries; manual downloads back off linearly (2 min steps), so a batch's episodes don't wait hours.
+- `DownloadWorker` with a busy torrent (another episode of a batch downloading, or streaming) queues itself again
+  (`requeue`: appended to its own unique work, 1 min initial delay) and succeeds, instead of `Result.retry()`, whose
+  15-minute doubling backoff spread a batch's episodes hours apart and counted towards `MAX_ATTEMPTS`.
 - Reads: the first read isn't a seek (keeps start-up deadlines); a jump lowers the old window; a waiting read asks
   every 400 ms, outside the lock, whether the player hung up (`clientGone`).
 - **Tuning** lives in `Swarm.kt` (trackers, DHT bootstrap, read-ahead, startup pieces, "looks slow" rule) and is

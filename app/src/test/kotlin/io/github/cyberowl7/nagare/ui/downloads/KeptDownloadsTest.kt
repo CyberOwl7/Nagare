@@ -23,18 +23,26 @@ class KeptDownloadsTest {
     }
 
     @Test
-    fun `a single episode shows what's on disk, and what's gone isn't listed`() {
-        val entries = listOf(ep("one", 1, 0), ep("gone", 2, gb))
-        val (kept, total) = keptDownloads(entries) { if (it == "one") 700L else 0L }
-        assertThat(kept.map { it.entry.episode }).containsExactly(1)
-        assertThat(kept.single().bytes).isEqualTo(700L)
-        assertThat(total).isEqualTo(700L)
+    fun `an episode without a recorded size shows what its torrent holds beyond the others`() {
+        val entries = listOf(ep("one", 1, 0), ep("gone", 2, gb), ep("batch", 3, 0), ep("batch", 4, gb))
+        val disk = mapOf("one" to 700L, "batch" to 3 * gb)
+        val (kept, total) = keptDownloads(entries) { disk[it] ?: 0L }
+        assertThat(kept.map { it.entry.episode }).containsExactly(1, 3, 4)
+        assertThat(kept.first { it.entry.episode == 1 }.bytes).isEqualTo(700L)
+        assertThat(kept.first { it.entry.episode == 3 }.bytes).isEqualTo(2 * gb)
+        assertThat(total).isEqualTo(700L + 3 * gb)
+    }
+
+    @Test
+    fun `a single episode shows its own size, not what else of its torrent is cached`() {
+        val (kept, total) = keptDownloads(listOf(ep("batch", 2, gb))) { 4 * gb }
+        assertThat(kept.single().bytes).isEqualTo(gb)
+        assertThat(total).isEqualTo(4 * gb)
     }
 
     @Test
     fun `an episode's recorded size never exceeds its torrent's`() {
-        val entries = listOf(ep("batch", 1, 5 * gb), ep("batch", 2, 0))
-        val (kept, _) = keptDownloads(entries) { gb }
-        assertThat(kept.map { it.bytes }).containsExactly(gb, gb)
+        val (kept, _) = keptDownloads(listOf(ep("batch", 1, 5 * gb))) { gb }
+        assertThat(kept.single().bytes).isEqualTo(gb)
     }
 }

@@ -93,12 +93,19 @@ data class DownloadsState(
 internal fun keptDownloads(entries: List<DownloadedEpisode>, onDisk: (String) -> Long): Pair<List<KeptDownload>, Long> {
     val torrentBytes = entries.map { it.infoHash }.distinct().associateWith(onDisk).filterValues { it > 0 }
     val kept = entries.filter { it.infoHash in torrentBytes }
-    val perTorrent = kept.groupingBy { it.infoHash }.eachCount()
+    val byTorrent = kept.groupBy { it.infoHash }
     val list = kept.map { e ->
         val total = torrentBytes.getValue(e.infoHash)
-        // An older entry without a size, or a single episode: what's on disk.
-        val own = e.sizeBytes.takeIf { it > 0 && perTorrent.getValue(e.infoHash) > 1 }?.coerceAtMost(total) ?: total
-        KeptDownload(e, own, total, perTorrent.getValue(e.infoHash) - 1)
+        val siblings = byTorrent.getValue(e.infoHash)
+        val own = when {
+            e.sizeBytes > 0 -> e.sizeBytes.coerceAtMost(total)
+            // An older entry without a size: what the torrent holds beyond its episodes' known sizes, shared out.
+            else -> {
+                val known = siblings.sumOf { it.sizeBytes.coerceAtLeast(0) }
+                (total - known).coerceAtLeast(0) / siblings.count { it.sizeBytes <= 0 }
+            }
+        }
+        KeptDownload(e, own, total, siblings.size - 1)
     }
     return list to torrentBytes.values.sum()
 }
