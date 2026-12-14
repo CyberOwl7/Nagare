@@ -309,6 +309,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 }
             }
         }
+        // Sound only in the background (BackgroundPlay.AUDIO): the ticker above stops with the screen, so the progress
+        // saves (and the next episode's preload from half-way) go on from here until it's back.
+        lifecycleScope.launch {
+            while (true) {
+                delay(BACKGROUND_PROGRESS_MS)
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) continue
+                val p = player ?: continue
+                if (p.isPlaying) vm.onProgress(loadedGeneration, p.currentPosition, p.duration.coerceAtLeast(0))
+            }
+        }
     }
 
     private fun buildPlayer(settings: AppSettings) {
@@ -1454,6 +1464,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         private const val MAX_ZOOM = 4f
         /** How long the sleep timer fades the sound out before pausing. */
         private const val SLEEP_FADE_MS = 10_000L
+        /** How often progress is reported while only the sound plays in the background (saves are throttled to one per 5 s). */
+        private const val BACKGROUND_PROGRESS_MS = 1_000L
 
         fun intent(context: Context, request: PlaybackRequest): Intent =
             Intent(context, PlayerActivity::class.java).putExtra(EXTRA_REQUEST, request.encode())

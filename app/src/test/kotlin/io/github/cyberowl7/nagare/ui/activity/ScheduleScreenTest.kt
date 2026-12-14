@@ -88,6 +88,9 @@ class ScheduleScreenTest {
         val loaded = withToday.copy(past = PastAirings.Loaded(listOf(yesterday, earlierToday)))
         assertThat(keys(loaded))
             .isEqualTo(listOf("past", "p101-1", "pd${day(yesterday.atEpochSec)}", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 3)
+        // The screen stayed open past midnight: what it read as aired "today" was yesterday's, and stays out of today.
+        val stale = withToday.copy(airedToday = listOf(yesterday, earlierToday))
+        assertThat(keys(stale)).isEqualTo(keys(withToday))
     }
 
     private fun opensWithoutLoadingPast(bottomUp: Boolean) {
