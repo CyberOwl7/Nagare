@@ -157,9 +157,13 @@ class DownloadsViewModel @Inject constructor(
 
     /** Deletes [d]'s files; false when its torrent is in use (playing, say) and stays. */
     fun delete(d: KeptDownload, done: (Boolean) -> Unit) = viewModelScope.launch {
-        val deleted = withContext(Dispatchers.IO) { engine.deleteCached(d.entry.infoHash) }
-        // Other episodes of the same torrent (a season batch) went with it.
-        if (deleted) index.prune { it != d.entry.infoHash }
+        val deleted = withContext(Dispatchers.IO) {
+            engine.deleteCached(d.entry.infoHash).also { ok ->
+                // Other episodes of the same torrent (a season batch) went with it. The index writes its file: off
+                // the main thread.
+                if (ok) index.prune { it != d.entry.infoHash }
+            }
+        }
         done(deleted)
     }
 }

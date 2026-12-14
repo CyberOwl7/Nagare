@@ -206,7 +206,8 @@ internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefa
         addDays(state.days, past = false)
     } else {
         // Today always comes first, with what already aired on it, even when the next airing is days away.
-        val aired = (state.airedToday + loadedPast.orEmpty().filter { dayOf(it) == today })
+        // Read when the screen opened: past midnight, what it found aired yesterday, not today.
+        val aired = (state.airedToday + loadedPast.orEmpty()).filter { dayOf(it) == today }
             .distinctBy { it.anime.id to it.episode }.sortedBy { it.atEpochSec }
         val later = state.days.filter { it.first == today }.flatMap { it.second }
             .filter { a -> aired.none { it.anime.id == a.anime.id && it.episode == a.episode } }
