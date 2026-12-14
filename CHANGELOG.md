@@ -3,6 +3,14 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.18 - 2026-12-14
+
+### Fixed
+- With sound playing in the background, the episode's progress is saved again (and the next episode preloads from half-way), not only when you come back to the player.
+- The schedule left open past midnight no longer lists yesterday's releases under today.
+- Deleting a download no longer writes to storage on the main thread.
+- A downloaded episode waiting for its batch keeps the release it first picked instead of choosing again every minute.
+
 ## 0.7.17 - 2026-12-14
 
 ### Fixed
