@@ -4,7 +4,7 @@
 #   run.ps1 build [release|debug] [-NoInstall]  Builds the arm64-v8a APK into dist/. Asks Release or Debug (Enter =
 #                                               Release) unless given. Then installs it on a phone on USB debugging and
 #                                               opens it, or offers to send it over Wi-Fi (-NoInstall: build only).
-#   run.ps1 rebuild                             Stops Gradle, deletes every build output and cache, then runs the unit
+#   run.ps1 rebuild                             Deletes every build output and cache, then runs the unit
 #                                               tests and builds the debug and (if the release key exists) release APKs
 #                                               without the build cache, re-checking dependencies. Exit code 2: the
 #                                               release build was skipped for lack of a key.
@@ -619,6 +619,25 @@ function Invoke-Build([string[]]$opts) {
     }
 }
 
+# Deletes a folder for rebuild. If a file in it is open, stops the Gradle and Kotlin daemons once (they're the usual
+# holders, and stopping them also ends other projects' builds, which is why it isn't done up front) and tries again.
+function Remove-Locked([string]$path) {
+    try { Remove-Item -Recurse -Force $path; return } catch { }
+    if (-not $script:DaemonsStopped) {
+        $script:DaemonsStopped = $true
+        Note "  A file in it is open; stopping the Gradle and Kotlin daemons (this also ends other projects' builds running now)."
+        Invoke-NativeLenient $Gradlew --stop *> $null
+        if ($OnWindows) {
+            Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -match 'KotlinCompileDaemon' } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
+        Start-Sleep -Seconds 2
+    }
+    try { Remove-Item -Recurse -Force $path }
+    catch { Die "Couldn't delete ${path}: a program has a file in it open. Close Android Studio and any window or app using it, then run this again (it picks up where it stopped). $($_.Exception.Message)" }
+}
+
 # Never touches the release key, local.properties or your changes.
 function Invoke-Rebuild {
     Update-FromGitHub @('rebuild')
@@ -626,13 +645,9 @@ function Invoke-Rebuild {
     Step 'Checking the Android SDK'; Require-Sdk
 
     Step 'Deleting build outputs and caches'
-    Invoke-NativeLenient $Gradlew --stop *> $null
-    if ($OnWindows) {
-        # The Kotlin compile daemon is a separate java process that can keep files in build\ locked; it restarts when needed.
-        Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match 'KotlinCompileDaemon' } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    }
+    # Gradle and Kotlin daemons are shared by every project on this computer: `gradlew --stop` and killing the Kotlin
+    # daemon also end other projects' builds running at the time (and theirs end ours: "Gradle build daemon has been
+    # stopped: stop command received"). So they're stopped only when one holds a file that has to go.
     $names = 'build', '.gradle', '.kotlin', '.cxx', '.externalNativeBuild'
     $dirs = @(Get-ChildItem -Path $Root -Directory -Force -Recurse -ErrorAction SilentlyContinue |
         Where-Object { $names -contains $_.Name -and $_.FullName -notmatch '[\\/]\.git([\\/]|$)' } |
@@ -641,14 +656,10 @@ function Invoke-Rebuild {
     foreach ($d in $dirs) {
         if ($deleted | Where-Object { $d.FullName.StartsWith("$_$([IO.Path]::DirectorySeparatorChar)") }) { continue }
         Write-Host "  $($d.FullName.Substring($Root.Length + 1))"
-        try { Remove-Item -Recurse -Force $d.FullName }
-        catch { Die "Couldn't delete $($d.FullName): a program has a file in it open. Close Android Studio and any window or app using it, then run this again (it picks up where it stopped). $($_.Exception.Message)" }
+        Remove-Locked $d.FullName
         $deleted += $d.FullName
     }
-    if (Test-Path dist) {
-        try { Remove-Item -Recurse -Force dist }
-        catch { Die "Couldn't delete $(Join-Path $Root dist): a program has a file in it open. Close it, then run this again. $($_.Exception.Message)" }
-    }
+    if (Test-Path dist) { Remove-Locked (Join-Path $Root dist) }
 
     $tasks = @(':buildSrc:test', 'test', 'assembleDebug'); $skipped = $null
     $jks = if ($env:NAGARE_KEYSTORE) { $env:NAGARE_KEYSTORE } else { $DefaultKeystore }

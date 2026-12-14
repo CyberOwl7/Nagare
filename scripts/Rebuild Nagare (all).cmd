@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Double-click to rebuild Nagare from scratch: stops Gradle, deletes all build outputs and caches, refreshes the
+rem Double-click to rebuild Nagare from scratch: deletes all build outputs and caches, refreshes the
 rem dependencies, runs the unit tests and builds the debug and (if the release key exists) release APKs into dist\.
 cd /d "%~dp0.."
 rem PowerShell 7 (pwsh) if installed, else the built-in Windows PowerShell 5.1.
