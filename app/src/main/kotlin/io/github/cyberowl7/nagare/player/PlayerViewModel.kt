@@ -49,7 +49,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class Remembered(val generation: Int, val playback: ShowPlayback, val release: String?)
 
 /** A URL to load, with a counter so the same URL can be reloaded. */
-data class MediaToPlay(val url: String, val headers: Map<String, String>, val startPositionMs: Long, val generation: Int)
+data class MediaToPlay(
+    val url: String,
+    val headers: Map<String, String>,
+    val startPositionMs: Long,
+    val generation: Int,
+    /** The stream that played before, opened again after errors ([PlayerViewModel.reconnect]): it carries on as it was. */
+    val reconnected: Boolean = false,
+)
 
 data class PlayerUiState(
     val title: String = "",
@@ -170,7 +177,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
-    private fun start(r: PlaybackRequest, candidates: List<Stream> = emptyList(), tried: Set<String> = emptySet()) {
+    private fun start(
+        r: PlaybackRequest,
+        candidates: List<Stream> = emptyList(),
+        tried: Set<String> = emptySet(),
+        reconnecting: Boolean = false,
+    ) {
         dropPreloadUnless(r)
         setRequest(r)
         // A next-episode lookup still running would otherwise replace what was just chosen.
@@ -186,7 +198,11 @@ class PlayerViewModel @Inject constructor(
             candidates = candidates,
             tried = tried,
             currentKey = key,
-            resolvingText = if (r.isAuto) "Finding streams…" else candidates.firstOrNull { it.key == key }?.let { "Starting ${describe(it)}…" },
+            resolvingText = when {
+                reconnecting -> "Reconnecting…"
+                r.isAuto -> "Finding streams…"
+                else -> candidates.firstOrNull { it.key == key }?.let { "Starting ${describe(it)}…" }
+            },
         )
         prepareJob = viewModelScope.launch {
             attempt {
@@ -212,7 +228,7 @@ class PlayerViewModel @Inject constructor(
                     it.copy(
                         resolving = false,
                         resolvingText = null,
-                        media = MediaToPlay(prepared.url, prepared.headers, resumeAt, generation),
+                        media = MediaToPlay(prepared.url, prepared.headers, resumeAt, generation, reconnected = reconnecting),
                         isTorrent = prepared.isTorrent,
                         hasNextEpisode = ProgressRules.nextEpisode(concrete.episode, a.availableEpisodes) != null && !a.isMovie,
                     )
@@ -406,6 +422,21 @@ class PlayerViewModel @Inject constructor(
     fun retry() {
         val s = _state.value
         start(request, candidates = s.candidates, tried = s.tried - setOfNotNull(s.currentKey))
+    }
+
+    /** Whether the player's report about [generation] is about the media playing now (not one being replaced). */
+    fun isCurrent(generation: Int): Boolean = publishedAs(generation) != null && !_state.value.resolving
+
+    /**
+     * The player couldn't recover [generation]'s stream by preparing it again: opens it again, as Retry does, without
+     * showing an error. It resumes where the player was. False when something else is on its way instead (the next
+     * episode being looked up, say), which a reconnect mustn't cancel.
+     */
+    fun reconnect(generation: Int): Boolean {
+        if (!isCurrent(generation) || _state.value.loadingNext || nextJob?.isActive == true) return false
+        val s = _state.value
+        start(request, candidates = s.candidates, tried = s.tried, reconnecting = true)
+        return true
     }
 
     /**

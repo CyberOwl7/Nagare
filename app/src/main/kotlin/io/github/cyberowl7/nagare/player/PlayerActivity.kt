@@ -207,6 +207,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var keepingScreenOn = false
     private var readyGeneration = -1
 
+    /** What to do about a playback error before it's shown; see [recover]. */
+    private val recovery = PlaybackRecovery()
+
+    /** Whether the loaded media has played (or carries on a stream that had): only then are its errors ridden out. */
+    @Volatile
+    private var playbackStarted = false
+
+    /** What a stream opened again after errors keeps: whether it was playing, and a subtitle file loaded for it. */
+    private class Carried(val playWhenReady: Boolean, val subtitle: MediaItem.SubtitleConfiguration?)
+    private var carried: Carried? = null
+
     /** Direct links go through the disk cache (seeking back and rewatching don't download again); torrents are on disk already. */
     private var useCache = false
     private var lastChapter: Chapter? = null
@@ -327,6 +338,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val assParsers = AssSubtitleParserFactory(assHandler)
         val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withAssMkvSupport(assParsers, assHandler))
             .setSubtitleParserFactory(assParsers)
+            // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
+            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(step)
@@ -349,6 +362,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 chrome.buffering = state == Player.STATE_BUFFERING
                 val duration = p.duration.coerceAtLeast(0)
                 vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, duration)
+                if (state == Player.STATE_READY) playbackStarted = true
                 if (state == Player.STATE_READY && readyGeneration != loadedGeneration && duration > 0) {
                     readyGeneration = loadedGeneration
                     vm.onReady(loadedGeneration, duration)
@@ -391,13 +405,74 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             override fun onPlayerError(error: PlaybackException) {
                 // The on-screen message is a guess from the error code; keep the real cause in logcat.
                 Log.w(TAG, "Playback failed: ${error.errorCodeName}", error)
-                vm.onPlayerError(loadedGeneration, playbackErrorMessage(error))
+                recover(p, error)
             }
         })
         playerView.player = p
         player = p
         sessionPlayer = StepSeekPlayer(p, ::seekStepMs, ::seekBy)
         playerSession = PlayerSession(this, sessionPlayer!!, onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
+    }
+
+    /**
+     * A stream hiccup that got past the load retries: prepared again where it was, or the stream opened again, as
+     * Retry would ([PlaybackRecovery]); the error shows only when that doesn't help.
+     */
+    private fun recover(p: ExoPlayer, error: PlaybackException) {
+        val generation = loadedGeneration
+        DebugLog.log("player") { "error ${error.errorCodeName} (media $generation): ${causeChain(error)}" }
+        // The previous media failing while another is prepared isn't this one's error.
+        if (!vm.isCurrent(generation)) return vm.onPlayerError(generation, playbackErrorMessage(error))
+        // An error before anything played (a dead link, a host that's down) shows at once, as before.
+        when (val action = recovery.onError(playbackStarted && recoverable(error))) {
+            PlaybackRecovery.Action.REPREPARE -> {
+                val wait = PlaybackRecovery.REPREPARE_DELAY_MS
+                DebugLog.log("player") { "recovering: preparing media $generation again in $wait ms" }
+                lifecycleScope.launch {
+                    delay(wait)
+                    // Unless something else was loaded meanwhile, or it already recovered.
+                    if (player === p && loadedGeneration == generation && p.playerError != null) p.prepare()
+                }
+            }
+            PlaybackRecovery.Action.REOPEN -> {
+                DebugLog.log("player") { "recovering: opening the stream of media $generation again" }
+                saveProgress()
+                val subtitle = externalSubtitle?.takeIf { it.first == generation }?.second
+                carried = Carried(p.playWhenReady, subtitle)
+                if (!vm.reconnect(generation)) {
+                    carried = null
+                    vm.onPlayerError(generation, playbackErrorMessage(error))
+                }
+            }
+            PlaybackRecovery.Action.GIVE_UP -> {
+                DebugLog.log("player") { "not recovering from ${error.errorCodeName}: $action" }
+                vm.onPlayerError(generation, playbackErrorMessage(error))
+            }
+        }
+    }
+
+    /** The error and its causes, for the debug log. */
+    private fun causeChain(error: Throwable): String =
+        generateSequence(error) { it.cause.takeIf { c -> c !== it } }.take(4).joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message}" }
+
+    /**
+     * Errors worth trying again: the source's (dropped connections, timeouts, bad responses), a malformed container
+     * (bytes that weren't right yet) and a decoder that failed on such bytes or lost its resources. Not a format the
+     * device can't decode, a container it doesn't support, or a URL it may not open.
+     */
+    private fun recoverable(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+        -> true
+        else -> false
     }
 
     /** The seek step as set now; the player's own increments are fixed when it's built. */
@@ -422,8 +497,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val p = player ?: return
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
-        externalSubtitle = null
-        selectExternal = false
+        // A stream opened again after errors carries on as it was; anything else starts afresh.
+        val carry = carried.takeIf { media.reconnected }
+        carried = null
+        playbackStarted = media.reconnected
+        if (!media.reconnected) recovery.reset()
+        externalSubtitle = carry?.subtitle?.let { media.generation to it }
+        selectExternal = carry?.subtitle != null
         remembered = null
         loadRemembered(media.generation)
         useCache = !isTorrent
@@ -435,7 +515,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.firstFrame = false
         p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
-        p.playWhenReady = true
+        // Paused (by the user, the sleep timer) stays paused.
+        p.playWhenReady = carry?.playWhenReady ?: true
     }
 
     /** Another episode or source is being prepared: stop this one (its stream may be closing), keeping its place. */
@@ -1354,7 +1435,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     } else {
                         OutlinedButton(onClick = { finish() }) { Text("Pick another stream") }
                     }
-                    OutlinedButton(onClick = vm::retry) { Text("Retry") }
+                    OutlinedButton(onClick = { recovery.reset(); vm.retry() }) { Text("Retry") }
                 }
             }
         }

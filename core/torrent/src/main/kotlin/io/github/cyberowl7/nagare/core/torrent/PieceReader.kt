@@ -75,6 +75,8 @@ class PieceReader(
     /** The pieces a player reads before the first frame ([Swarm.startupPieces]); a jump never drops them. */
     startupPieces: List<Int> = emptyList(),
     private val readTimeoutMs: Long = 120_000,
+    /** How long a read waits for the file to reach a piece that's in ([readFile]). */
+    private val shortReadWaitMs: Long = 5_000,
 ) : RangeSource {
     override val mimeType: String = RangeSource.mimeTypeFor(fileName)
 
@@ -163,10 +165,33 @@ class PieceReader(
         // Read at most to the end of this piece so we never return bytes that aren't verified yet.
         val pieceEnd = (piece + 1).toLong() * pieceLength - fileOffset
         val n = minOf(length.toLong(), this.length - position, pieceEnd - position).toInt()
+        if (n <= 0) return 0
         val f = openFile()
-        synchronized(f) {
-            f.seek(position)
-            return f.read(buffer, offset, n).also { if (it > 0 && leads) lastReadEnd = position + it }
+        val got = readFile(f, position, buffer, offset, n, piece, cancelled)
+        if (leads) lastReadEnd = position + got
+        return got
+    }
+
+    /**
+     * Reads [n] bytes (at least one) of [piece] at [position]. A piece that's in, as libtorrent says, can still end
+     * past the end of the file for a moment (a write libtorrent hasn't flushed): the file is read again for a while
+     * rather than end the stream there: an end mid-file cut the server's response short, which the player takes as a
+     * failed load.
+     */
+    private fun readFile(f: RandomAccessFile, position: Long, buffer: ByteArray, offset: Int, n: Int, piece: Int, cancelled: () -> Boolean): Int {
+        val start = System.nanoTime()
+        while (true) {
+            val got = synchronized(f) {
+                f.seek(position)
+                f.read(buffer, offset, n)
+            }
+            if (got > 0) return got
+            if (closed) throw IOException("Stream closed")
+            if (cancelled()) throw IOException("Reader went away")
+            val waited = (System.nanoTime() - start) / 1_000_000
+            if (waited >= shortReadWaitMs) throw IOException("The file ends before piece $piece (at $position) after $waited ms")
+            if (waited < SHORT_READ_POLL_MS) DebugLog.log("reader") { "$fileName: piece $piece is in, but the file ends before $position; reading again" }
+            Thread.sleep(SHORT_READ_POLL_MS)
         }
     }
 
@@ -339,6 +364,8 @@ class PieceReader(
         val FOCUS_AFTER_NS = TimeUnit.MILLISECONDS.toNanos(1_000)
         /** How often to ask whether a reported piece is in the file yet. */
         const val WRITE_POLL_MS = 5L
+        /** How often a read looks again for the file to reach a piece that's in ([readFile]). */
+        const val SHORT_READ_POLL_MS = 50L
     }
 
     override fun close() {
