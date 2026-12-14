@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,7 +62,8 @@ class DownloadIndex @Inject constructor(@param:ApplicationContext context: Conte
         runCatching {
             val tmp = File(file.path + ".tmp")
             tmp.writeText(json.encodeToString(ListSerializer(DownloadedEpisode.serializer()), after))
-            tmp.renameTo(file)
+            // Replaces the old file in one step; File.renameTo won't replace one on every platform (Windows).
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
     }
 

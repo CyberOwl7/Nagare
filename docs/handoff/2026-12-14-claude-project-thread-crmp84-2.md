@@ -20,5 +20,7 @@ The rest of the 0.7.17 review's findings (see the first branch's note), which th
   New integration test `a downloaded episode can be deleted, but not while it streams`; all 65 core:torrent tests
   passed in the cloud (kotlinc recipe in project memory).
 - **New tests:** `DownloadIndexTest`, `ShowPlaybackStoreTest`, `ContinueEntryTest` (entries, intent, `ContinueStore`),
-  `ManualDownloadWorkTest` (`manualWork` is `internal` for it). Still untested: `PlayerViewModel`, the recovery paths
+  `ManualDownloadWorkTest` (`manualWork` is `internal` for it). They found that `DownloadIndex` and `ShowPlaybackStore`
+  saved only once on Windows (`File.renameTo` won't replace a file there): both now use `Files.move(..., REPLACE_EXISTING,
+  ATOMIC_MOVE)`. `TorrentEngine` saves metadata the same old way (Android only, so harmless). Still untested: `PlayerViewModel`, the recovery paths
   inside `PlayerActivity`, `DownloadWorker.doWork` itself (needs its Hilt dependencies).
