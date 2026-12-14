@@ -34,6 +34,9 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
+- **Untested on a device (2026-12-14):** the stream recovery paths (re-prepare, reconnect), the downloads' busy wait,
+  track memory, the sleep timer's fade, subtitle files with libass overlay rendering, pan, the Continue widget's
+  periodic refresh.
 - **Untested on a device (2026-12-13):** subtitle delay (libass overlay and cues), the shared streaming/media
   notification ID, launcher shortcuts and the Continue watching widget, show-page downloads and the Downloads
   screen.
@@ -55,11 +58,11 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, an in-app update check, zoom panning, MP4
   chapters. The AniList login WebView can't be pulled down to close (Back or its button does).
 - **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
-  `configure(handle, role, file)` for every `TorrentEngine` hand-off; let the quick stream fetch join the full one;
-  `shareIn(WhileSubscribed)` for the cold `library` flow (a `stateIn` for `SettingsRepository.settings` must keep
-  `current()` reading DataStore: `SettingsRepositoryTest` checks it reads a setter's value straight back); two rate formatters with different units
-  (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes the numbers shown); a
-  User-Agent interceptor (AniList requests send none).
+  `configure(handle, role, file)` for every `TorrentEngine` hand-off (needs the Linux torrent tests); two rate
+  formatters with different units (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes
+  the numbers shown). Looked at and left (2026-12-13): `shareIn` for `LibraryRepository.library` (only the Library tab
+  collects it), the quick stream fetch joining a full one (a full one already serves a quick one). A `stateIn` for
+  `SettingsRepository.settings` must keep `current()` reading DataStore (`SettingsRepositoryTest`).
 
 ## Decisions (agreed with the owner)
 
@@ -119,6 +122,26 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `CatalogRepository.searchLocal` (every cached `anime` row) first, then AniList's answer merged and re-ranked by
   `rankByTitle` (AniList-only hits, e.g. synonyms, follow in AniList's order); answers are cached 10 min per query.
   Library search (`LibraryViewModel.query`, header field on the Library tab) never touches the network.
+- **Track memory** (`TrackMemory`, `ShowPlaybackStore` → `filesDir/show-playback.json`, 500 shows): only picks made
+  in the tracks panel are saved, never automatic ones or a loaded file. `TrackMemory.match` compares normalized
+  language, then kind (main/signs/commentary), then label; anything ambiguous keeps ExoPlayer's pick. Applied once
+  per media generation (`PlayerActivity.applyRemembered`). The subtitle delay is saved per release
+  (`PlayerViewModel.releaseOf`: release group, else info hash; 8 per show); a direct link with no group keeps it
+  only while the player is open.
+- **Sleep timer** (`SleepTimer`, `Panel.SLEEP`): timed on `lifecycleScope`, fading `player.volume` over the last
+  10 s; end of episode is `onEnded(autoNext = false)`. **Subtitle files:** `OpenDocument("*/*")`, MIME from the
+  extension, added as a `SubtitleConfiguration` (`PlayerTracks.EXTERNAL_ID`) by re-setting the media item at its
+  position. **Pan:** `PlayerActions.pan`, clamped by `panLimits`.
+- **Stats** (`ActivityRepository.stats`, every `episode_progress` row): marked-watched episodes without a duration
+  count as episodes, not time. **Widget:** `ContinueRefreshWorker`, periodic 3 h (KEEP, from `NagareApp`). **Schedule**
+  opens on today (`ScheduleState.today`, aired, "Now", later); `today = null` keeps the old layout for older tests.
+- **Stream hiccups** (PR 74): Media3's default gave up on a failed load after 3 retries in ~3 s, so short hiccups
+  stopped playback and Retry played on. `StreamLoadErrorPolicy`/`LoadRetry`: once the media has played, 10 quiet
+  retries (~30 s, reset on progress; a 4xx refusal 3); before that, Media3's default. `PlaybackRecovery`
+  (`PlayerActivity.recover`): a recoverable error is prepared again in place (3 a minute), then the stream reopened
+  (`PlayerViewModel.reconnect`, "Reconnecting…", once per 5 min), then shown. A reconnect keeps pause and a loaded
+  subtitle file (`MediaToPlay.reconnected`) and never cancels a next-episode lookup. Debug mode logs each error's
+  cause chain and every load retry.
 
 ## Network
 
@@ -161,6 +184,10 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - Background downloads (`DownloadWorker`) yield to any stream and are claimed by `open()`. The streaming service's
   `stop()` only sets `stopWanted` while a `startForegroundService` is undelivered (stopping then crashes the app);
   it stops itself once the counted starts arrive.
+- A read of a piece that's in but past the file's end (not flushed yet) reads again for up to 5 s
+  (`PieceReader.readFile`) rather than end the response mid-file.
+- `DownloadWorker` waits up to 8 min for a busy torrent (another episode of a batch downloading, or streaming)
+  before it retries; manual downloads back off linearly (2 min steps), so a batch's episodes don't wait hours.
 - Reads: the first read isn't a seek (keeps start-up deadlines); a jump lowers the old window; a waiting read asks
   every 400 ms, outside the lock, whether the player hung up (`clientGone`).
 - **Tuning** lives in `Swarm.kt` (trackers, DHT bootstrap, read-ahead, startup pieces, "looks slow" rule) and is

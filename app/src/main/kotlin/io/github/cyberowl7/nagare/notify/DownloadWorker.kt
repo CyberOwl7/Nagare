@@ -41,6 +41,7 @@ import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -68,9 +69,10 @@ class DownloadWorker @AssistedInject constructor(
             ?: manualRequest()
             ?: return if (manual && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
         val source = request.source as? StreamSource.Torrent ?: return Result.success()
-        // The torrent is busy (streaming, or another of its episodes downloading): try again later, before a
-        // notification goes up only to go away at once.
-        if (engine.downloadBusy(source)) return Result.retry()
+        // The torrent is busy (streaming, or another of its episodes downloading, as in a season batch): wait here
+        // for it a while, before a notification goes up only to go away at once. A retry instead came back after
+        // WorkManager's backoff, which doubles from 15 minutes: the episodes of a batch got through hours apart.
+        if (!awaitTorrentFree(source)) return Result.retry()
         val id = notificationId(request)
         // From the background, Android 12+ may refuse the foreground service; the work still runs (WorkManager
         // stops it after 10 minutes) and the next attempt goes on from the pieces already kept.
@@ -111,6 +113,19 @@ class DownloadWorker @AssistedInject constructor(
         } finally {
             NotificationManagerCompat.from(applicationContext).cancel(id)
         }
+    }
+
+    /**
+     * Waits up to [BUSY_WAIT_MS] (under WorkManager's 10 minutes for work without a foreground service) for [source]'s
+     * torrent to be free; true once it is.
+     */
+    private suspend fun awaitTorrentFree(source: StreamSource.Torrent): Boolean {
+        val until = System.currentTimeMillis() + BUSY_WAIT_MS
+        while (engine.downloadBusy(source)) {
+            if (System.currentTimeMillis() >= until) return false
+            delay(BUSY_POLL_MS)
+        }
+        return true
     }
 
     /**
@@ -183,6 +198,11 @@ class DownloadWorker @AssistedInject constructor(
         private const val KEY_TITLE = "title"
         const val KEY_PROGRESS = "progress"
         private const val MAX_ATTEMPTS = 4
+        /** How long a download waits for its busy torrent before it retries later, and how often it looks. */
+        private const val BUSY_WAIT_MS = 8 * 60_000L
+        private const val BUSY_POLL_MS = 5_000L
+        /** A manual download's retry delay: grows by this much each time, not doubling (see [awaitTorrentFree]). */
+        private const val MANUAL_BACKOFF_MINUTES = 2L
         private const val DONE_ID = 1
 
         /**
@@ -235,7 +255,9 @@ class DownloadWorker @AssistedInject constructor(
             val work = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title))
                 .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                // Queued with others of the same show, which usually share a batch torrent and take turns: linear, so
+                // the later ones don't wait hours.
+                .setBackoffCriteria(BackoffPolicy.LINEAR, MANUAL_BACKOFF_MINUTES, TimeUnit.MINUTES)
                 .addTag(TAG_MANUAL)
                 .apply { DownloadTags.of(anilistId, episode, title).forEach(::addTag) }
                 .build()

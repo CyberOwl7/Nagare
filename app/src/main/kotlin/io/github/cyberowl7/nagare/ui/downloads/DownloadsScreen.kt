@@ -72,15 +72,35 @@ data class QueuedDownload(
     val manual: Boolean,
 )
 
-/** An episode on disk, with what it takes now. */
-data class KeptDownload(val entry: DownloadedEpisode, val bytes: Long)
+/**
+ * An episode on disk: its own size ([bytes]), and what its torrent takes ([torrentBytes]) with [othersInTorrent] other
+ * episodes listed from the same one (a batch); deleting it deletes the whole torrent.
+ */
+data class KeptDownload(val entry: DownloadedEpisode, val bytes: Long, val torrentBytes: Long = bytes, val othersInTorrent: Int = 0)
 
 data class DownloadsState(
     val loaded: Boolean = false,
     val queued: List<QueuedDownload> = emptyList(),
     val kept: List<KeptDownload> = emptyList(),
-) {
-    val keptBytes: Long get() = kept.sumOf { it.bytes }
+    /** What the kept downloads take on disk, each torrent counted once. */
+    val keptBytes: Long = 0,
+)
+
+/**
+ * The [entries] still on disk, where [onDisk] gives what a torrent takes (0 when it's gone), and what they take in all.
+ * Episodes of one batch torrent share its folder: each shows its own recorded size, and the torrent counts once.
+ */
+internal fun keptDownloads(entries: List<DownloadedEpisode>, onDisk: (String) -> Long): Pair<List<KeptDownload>, Long> {
+    val torrentBytes = entries.map { it.infoHash }.distinct().associateWith(onDisk).filterValues { it > 0 }
+    val kept = entries.filter { it.infoHash in torrentBytes }
+    val perTorrent = kept.groupingBy { it.infoHash }.eachCount()
+    val list = kept.map { e ->
+        val total = torrentBytes.getValue(e.infoHash)
+        // An older entry without a size, or a single episode: what's on disk.
+        val own = e.sizeBytes.takeIf { it > 0 && perTorrent.getValue(e.infoHash) > 1 }?.coerceAtMost(total) ?: total
+        KeptDownload(e, own, total, perTorrent.getValue(e.infoHash) - 1)
+    }
+    return list to torrentBytes.values.sum()
 }
 
 @HiltViewModel
@@ -102,12 +122,12 @@ class DownloadsViewModel @Inject constructor(
             .map { (info, isManual) -> queuedOf(info, isManual) }
             .sortedWith(compareByDescending<QueuedDownload> { it.running }.thenBy { it.title })
         // What the cache trim or Clear cache deleted isn't listed (and is forgotten).
-        val kept = entries.mapNotNull { e -> engine.cachedBytes(e.infoHash).takeIf { it > 0 }?.let { KeptDownload(e, it) } }
+        val (kept, keptBytes) = keptDownloads(entries, engine::cachedBytes)
         if (kept.size != entries.size) {
             val present = kept.map { it.entry.infoHash }.toSet()
             index.prune { it in present }
         }
-        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt })
+        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt }, keptBytes = keptBytes)
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState())
 
     private fun queuedOf(info: WorkInfo, manual: Boolean): QueuedDownload {
@@ -190,7 +210,12 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
         SlideAlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete download?") },
-            text = { Text("${d.entry.title} (${formatBytes(d.bytes)}) is deleted from this device. Watching it later streams it again.") },
+            text = {
+                val what = if (d.othersInTorrent == 0) "${d.entry.title} (${formatBytes(d.bytes)}) is deleted"
+                else "${d.entry.title} comes in one download with ${d.othersInTorrent} other " +
+                    "episode${if (d.othersInTorrent == 1) "" else "s"} listed here: all of it (${formatBytes(d.torrentBytes)}) is deleted"
+                Text("$what from this device. Watching it later streams it again.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
