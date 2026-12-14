@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.shareIn
 import java.time.ZoneId
@@ -61,10 +62,19 @@ class ActivityRepository @Inject constructor(
     }.shareIn(scope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), replay = 1)
 
     /** History's numbers ([WatchStats]) from every episode played or marked in Nagare, kept up to date. */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val stats: Flow<WatchStats> = progressDao.observeAll().mapLatest { rows ->
-        val genres = animeDao.getAll(rows.map { it.anilistId }.toSet()).associate { it.id to it.toModel().genres }
-        WatchStats.of(rows.map { it.toModel() }, genres, System.currentTimeMillis())
+    val stats: Flow<WatchStats> = flow {
+        // A progress save during playback changes one row: the shows' genres are read again only when the shows change
+        // (or some weren't cached yet).
+        var genresFor: Set<Int>? = null
+        var genres: Map<Int, List<String>> = emptyMap()
+        progressDao.observeAll().collect { rows ->
+            val ids = rows.mapTo(HashSet()) { it.anilistId }
+            if (ids != genresFor || genres.size < ids.size) {
+                genres = animeDao.getAll(ids).associate { it.id to it.toModel().genres }
+                genresFor = ids
+            }
+            emit(WatchStats.of(rows.map { it.toModel() }, genres, System.currentTimeMillis()))
+        }
     }.distinctUntilChanged()
 
     /** Fetches fresh airing times and episode counts for every show the feed could show. */

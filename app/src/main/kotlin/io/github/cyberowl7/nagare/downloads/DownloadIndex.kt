@@ -3,8 +3,9 @@ package io.github.cyberowl7.nagare.downloads
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -33,8 +34,11 @@ data class DownloadedEpisode(
 class DownloadIndex @Inject constructor(@param:ApplicationContext context: Context) {
     private val file = File(context.filesDir, "downloads.json")
     private val json = Json { ignoreUnknownKeys = true }
-    private val _entries = MutableStateFlow(load())
-    val entries: StateFlow<List<DownloadedEpisode>> = _entries.asStateFlow()
+    /** Read on first use, not in the constructor: the Downloads screen's view model is created on the main thread. */
+    private val _entries by lazy { MutableStateFlow(load()) }
+
+    /** The recorded episodes; collecting it reads the file first, on the collector's dispatcher. */
+    val entries: Flow<List<DownloadedEpisode>> = flow { emitAll(_entries) }
 
     fun record(entry: DownloadedEpisode) = change { list ->
         list.filterNot { it.anilistId == entry.anilistId && it.episode == entry.episode } + entry

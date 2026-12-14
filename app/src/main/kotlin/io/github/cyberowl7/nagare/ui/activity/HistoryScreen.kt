@@ -104,8 +104,6 @@ data class HistoryState(
     val localTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val remoteTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
-    /** Numbers from what was played in Nagare; null until read. */
-    val stats: WatchStats? = null,
 )
 
 @HiltViewModel
@@ -136,8 +134,8 @@ class HistoryViewModel @Inject constructor(
         remote,
         loading,
         linked,
-        combine(settings.settings.map { it.titleLanguage }.distinctUntilChanged(), activity.stats) { lang, stats -> lang to stats },
-    ) { local, r, busy, linked, (lang, stats) ->
+        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
+    ) { local, r, busy, linked, lang ->
         val remoteList = r?.getOrNull()
         val events = local.map { it.event }
         HistoryState(
@@ -149,10 +147,16 @@ class HistoryViewModel @Inject constructor(
             localTags = HistoryCompare.localTags(events, if (linked) remoteList else null),
             remoteTags = remoteList?.let { HistoryCompare.remoteTags(it, events) }.orEmpty(),
             titleLanguage = lang,
-            stats = stats,
         )
     }.flowOn(Dispatchers.Default) // Comparing with AniList's list scans every event: off the main thread.
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryState())
+
+    /**
+     * The numbers at the top; null until read. Apart from [state]: they change with every progress save during
+     * playback, which mustn't compare the whole history with AniList's again.
+     */
+    val stats: StateFlow<WatchStats?> = activity.stats.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
         refresh()
@@ -210,13 +214,14 @@ fun HistoryActions(button: @Composable (ImageVector, String, () -> Unit) -> Unit
 @Composable
 fun HistoryScreen(onOpen: (Int) -> Unit, contentPadding: PaddingValues, vm: HistoryViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val watchStats by vm.stats.collectAsStateWithLifecycle()
     var view by rememberSaveable { mutableStateOf(HistoryView.SPLIT) }
     val shown = if (state.linked) view else HistoryView.LOCAL
     val lang = state.titleLanguage
     Column(Modifier.fillMaxSize()) {
         val top = contentPadding.calculateTopPadding()
         val bottom = contentPadding.calculateBottomPadding()
-        val stats = state.stats?.takeUnless { it.isEmpty }
+        val stats = watchStats?.takeUnless { it.isEmpty }
         if (stats != null) StatsCard(stats, Modifier.padding(start = 16.dp, end = 16.dp, top = top, bottom = 4.dp))
         val rowTop = if (stats != null) 4.dp else top
         if (state.linked) {

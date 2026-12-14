@@ -285,6 +285,28 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `a downloaded episode can be deleted, but not while it streams`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        assertThat(e.download(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        assertThat(e.cachedBytes(source.infoHash)).isAtLeast(seeded.ep1.length())
+
+        val stream = e.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)
+        assertThat(e.deleteCached(source.infoHash)).isFalse()
+        assertThat(File(cache, source.infoHash).exists()).isTrue()
+        e.close(stream)
+
+        // Once the closed stream has left the session (kept files: it was downloaded whole), it goes.
+        val deadline = System.currentTimeMillis() + 20_000
+        while (!e.deleteCached(source.infoHash) && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertThat(File(cache, source.infoHash).exists()).isFalse()
+        assertThat(cache.list().orEmpty().filter { it.endsWith(".deleting") }).isEmpty()
+        assertThat(e.cachedBytes(source.infoHash)).isEqualTo(0)
+    }
+
+    @Test
     fun `until its start-up pieces are in, nothing else of the episode is asked for, and a jump moves the hold`() = runBlocking {
         // With 80+ peers each on another piece, the first one took 26 s at 2 MB/s (owner's debug log).
         val seeded = seedBatch(ep2Bytes = 8_000_000)

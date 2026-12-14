@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.launcher
 
 import android.content.Context
 import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -46,13 +47,18 @@ class ContinueRefreshWorker @AssistedInject constructor(
         private const val REFRESH_TIMEOUT_MS = 60_000L
         const val INTERVAL_HOURS = 3L
 
-        /** Every [INTERVAL_HOURS] hours from now on; a schedule already in place is kept. */
+        /**
+         * Every [INTERVAL_HOURS] hours, while the battery isn't low (it refreshes the whole library from AniList). A
+         * schedule already in place keeps its timing and takes these constraints ([ExistingPeriodicWorkPolicy.UPDATE]).
+         */
         fun schedule(context: Context) {
             runCatching {
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     PERIODIC,
-                    ExistingPeriodicWorkPolicy.KEEP,
-                    PeriodicWorkRequestBuilder<ContinueRefreshWorker>(INTERVAL_HOURS, TimeUnit.HOURS).build(),
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    PeriodicWorkRequestBuilder<ContinueRefreshWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+                        .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+                        .build(),
                 )
             }
         }

@@ -1167,7 +1167,17 @@ class TorrentEngine(
     fun deleteCached(hash: String): Boolean {
         val dir = cacheDir(hash) ?: return true
         if (dir.name in inUseHashes()) return false
-        return dir.deleteRecursively()
+        // Claimed again and moved aside under the claim lock, so a download or stream claiming the torrent since then
+        // either counts as in use or starts afresh in a new folder (a torrent only joins the session once claimed).
+        // The slow delete runs outside it.
+        val doomed = File(saveDir, "${dir.name}$DELETING_SUFFIX")
+        synchronized(claimLock) {
+            if (owners.containsKey(dir.name)) return false
+            doomed.deleteRecursively()
+            if (!dir.renameTo(doomed)) return false
+        }
+        doomed.deleteRecursively()
+        return true
     }
 
     /** The directory of torrent [hash], if it's a valid hash and something is kept there. */
@@ -1260,6 +1270,8 @@ class TorrentEngine(
     }
 
     internal companion object {
+        /** A deleted download's folder while its files go ([deleteCached]); not a hash, so nothing else takes it for one. */
+        private const val DELETING_SUFFIX = ".deleting"
         /** Seconds between progress re-checks of a complete file. */
         const val COMPLETE_RECHECK_TICKS = 10
 
