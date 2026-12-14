@@ -170,7 +170,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Starts [r]; [candidates] are the episode's other streams when already known, [tried] the ones to skip. */
-    private fun start(r: PlaybackRequest, candidates: List<Stream> = emptyList(), tried: Set<String> = emptySet()) {
+    private fun start(
+        r: PlaybackRequest,
+        candidates: List<Stream> = emptyList(),
+        tried: Set<String> = emptySet(),
+        reconnecting: Boolean = false,
+    ) {
         dropPreloadUnless(r)
         setRequest(r)
         // A next-episode lookup still running would otherwise replace what was just chosen.
@@ -186,7 +191,11 @@ class PlayerViewModel @Inject constructor(
             candidates = candidates,
             tried = tried,
             currentKey = key,
-            resolvingText = if (r.isAuto) "Finding streams…" else candidates.firstOrNull { it.key == key }?.let { "Starting ${describe(it)}…" },
+            resolvingText = when {
+                reconnecting -> "Reconnecting…"
+                r.isAuto -> "Finding streams…"
+                else -> candidates.firstOrNull { it.key == key }?.let { "Starting ${describe(it)}…" }
+            },
         )
         prepareJob = viewModelScope.launch {
             attempt {
@@ -406,6 +415,19 @@ class PlayerViewModel @Inject constructor(
     fun retry() {
         val s = _state.value
         start(request, candidates = s.candidates, tried = s.tried - setOfNotNull(s.currentKey))
+    }
+
+    /** Whether the player's report about [generation] is about the media playing now (not one being replaced). */
+    fun isCurrent(generation: Int): Boolean = publishedAs(generation) != null && !_state.value.resolving
+
+    /**
+     * The player couldn't recover [generation]'s stream by preparing it again: opens it again, as Retry does, without
+     * showing an error. It resumes where the player was.
+     */
+    fun reconnect(generation: Int) {
+        if (!isCurrent(generation)) return
+        val s = _state.value
+        start(request, candidates = s.candidates, tried = s.tried, reconnecting = true)
     }
 
     /**

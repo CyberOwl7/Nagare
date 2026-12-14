@@ -298,5 +298,32 @@ class PieceReaderTest {
         r.read(0, ByteArray(10), 0, 10)
     }
 
+    @Test
+    fun `a piece that's in but past the file's end yet is read once the file reaches it`() {
+        val access = FakeAccess().apply { have += 0 }
+        // libtorrent says the piece is in; the file doesn't have its bytes for a moment.
+        val f = tmp.newFile("late.mkv")
+        val r = PieceReader(f, fileOffset = 0, length = 1000, pieceLength = 100, numPieces = 10, access = access)
+        val bytes = ByteArray(100) { (it + 1).toByte() }
+        val writer = thread {
+            Thread.sleep(200)
+            f.writeBytes(bytes)
+        }
+        val buf = ByteArray(100)
+        val n = r.read(0, buf, 0, 100)
+        writer.join()
+        assertThat(n).isGreaterThan(0)
+        assertThat(buf.copyOf(n)).isEqualTo(bytes.copyOf(n))
+    }
+
+    @Test
+    fun `a file that never reaches a piece that's in fails the read instead of ending the stream`() {
+        val access = FakeAccess().apply { have += 5 }
+        val f = tmp.newFile("short.mkv").apply { writeBytes(ByteArray(100)) }
+        val r = PieceReader(f, fileOffset = 0, length = 1000, pieceLength = 100, numPieces = 10, access = access, shortReadWaitMs = 300)
+        val e = runCatching { r.read(500, ByteArray(10), 0, 10) }.exceptionOrNull()
+        assertThat(e).isInstanceOf(IOException::class.java)
+    }
+
     private fun FakeAccess.addAll(range: IntRange) = range.forEach { have += it }
 }
