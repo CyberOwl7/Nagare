@@ -16,6 +16,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -68,9 +69,11 @@ class DownloadWorker @AssistedInject constructor(
             ?: manualRequest()
             ?: return if (manual && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
         val source = request.source as? StreamSource.Torrent ?: return Result.success()
-        // The torrent is busy (streaming, or another of its episodes downloading): try again later, before a
-        // notification goes up only to go away at once.
-        if (engine.downloadBusy(source)) return Result.retry()
+        // The torrent is busy (streaming, or another of its episodes downloading, as in a season batch): queued again
+        // to look in a minute, before a notification goes up only to go away at once. Result.retry() came back
+        // after WorkManager's backoff, which doubles from 15 minutes: a batch's episodes got through hours apart, and
+        // each wait counted towards MAX_ATTEMPTS.
+        if (engine.downloadBusy(source)) return requeue(request, manual, s.wifiOnly, s.alerts.downloadWhileChargingOnly)
         val id = notificationId(request)
         // From the background, Android 12+ may refuse the foreground service; the work still runs (WorkManager
         // stops it after 10 minutes) and the next attempt goes on from the pieces already kept.
@@ -100,8 +103,7 @@ class DownloadWorker @AssistedInject constructor(
                 Result.success()
             } else {
                 // The torrent became busy or a stream took it over: try again later instead of dropping the episode.
-                // Not a failure, so not capped by MAX_ATTEMPTS (WorkManager's backoff stops growing at 5 hours).
-                Result.retry()
+                requeue(request, manual, s.wifiOnly, s.alerts.downloadWhileChargingOnly)
             }
         } catch (e: CancellationException) {
             throw e
@@ -111,6 +113,18 @@ class DownloadWorker @AssistedInject constructor(
         } finally {
             NotificationManagerCompat.from(applicationContext).cancel(id)
         }
+    }
+
+    /**
+     * Queues this download again, to start in [BUSY_RETRY_MS] once this run ends (appended to its own unique work),
+     * and ends this run: a fresh attempt count, and no backoff. A manual one keeps naming only the episode.
+     */
+    private fun requeue(request: PlaybackRequest, manual: Boolean, wifiOnly: Boolean, chargingOnly: Boolean): Result {
+        val work = if (manual) manualWork(request.anilistId, request.episode, inputData.getString(KEY_TITLE) ?: request.title, wifiOnly, BUSY_RETRY_MS)
+        else autoWork(request, chargingOnly, BUSY_RETRY_MS)
+        WorkManager.getInstance(applicationContext)
+            .enqueueUniqueWork(uniqueName(request.anilistId, request.episode), ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+        return Result.success()
     }
 
     /**
@@ -183,6 +197,8 @@ class DownloadWorker @AssistedInject constructor(
         private const val KEY_TITLE = "title"
         const val KEY_PROGRESS = "progress"
         private const val MAX_ATTEMPTS = 4
+        /** How soon a download whose torrent is busy looks again. */
+        private const val BUSY_RETRY_MS = 60_000L
         private const val DONE_ID = 1
 
         /**
@@ -206,20 +222,25 @@ class DownloadWorker @AssistedInject constructor(
         fun enqueue(context: Context, alert: ReleaseAlert.Streamable, title: String, settings: ReleaseAlertSettings) {
             if (alert.stream.source !is StreamSource.Torrent) return
             val request = PlaybackRequest.from(alert.anime.id, alert.episode, PlaybackRequest.title(title, alert.episode, alert.anime.isMovie), alert.stream)
+            val work = autoWork(request, settings.downloadWhileChargingOnly)
+            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(alert.anime.id, alert.episode), ExistingWorkPolicy.KEEP, work)
+        }
+
+        private fun autoWork(request: PlaybackRequest, chargingOnly: Boolean, delayMs: Long = 0): OneTimeWorkRequest {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.UNMETERED)
                 .setRequiresStorageNotLow(true)
                 .setRequiresBatteryNotLow(true)
-                .setRequiresCharging(settings.downloadWhileChargingOnly)
+                .setRequiresCharging(chargingOnly)
                 .build()
-            val work = OneTimeWorkRequestBuilder<DownloadWorker>()
+            return OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf(KEY_REQUEST to request.encode()))
                 .setConstraints(constraints)
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .addTag(TAG_ALL)
-                .apply { DownloadTags.of(alert.anime.id, alert.episode, request.title).forEach(::addTag) }
+                .apply { DownloadTags.of(request.anilistId, request.episode, request.title).forEach(::addTag) }
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(alert.anime.id, alert.episode), ExistingWorkPolicy.KEEP, work)
         }
 
         /**
@@ -228,18 +249,23 @@ class DownloadWorker @AssistedInject constructor(
          * download of the episode already queued stays.
          */
         fun enqueueManual(context: Context, anilistId: Int, episode: Int, title: String, wifiOnly: Boolean) {
+            val work = manualWork(anilistId, episode, title, wifiOnly)
+            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(anilistId, episode), ExistingWorkPolicy.KEEP, work)
+        }
+
+        private fun manualWork(anilistId: Int, episode: Int, title: String, wifiOnly: Boolean, delayMs: Long = 0): OneTimeWorkRequest {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresStorageNotLow(true)
                 .build()
-            val work = OneTimeWorkRequestBuilder<DownloadWorker>()
+            return OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setInputData(workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title))
                 .setConstraints(constraints)
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .addTag(TAG_MANUAL)
                 .apply { DownloadTags.of(anilistId, episode, title).forEach(::addTag) }
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(anilistId, episode), ExistingWorkPolicy.KEEP, work)
         }
 
         private fun uniqueName(anilistId: Int, episode: Int) = "download-$anilistId-$episode"
