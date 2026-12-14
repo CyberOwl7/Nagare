@@ -36,7 +36,7 @@ internal class PlaybackRecovery(private val now: () -> Long = System::currentTim
         return Action.GIVE_UP
     }
 
-    /** The user pressed Retry or started something else: a fresh allowance. */
+    /** The user pressed Retry, or something else was loaded: a fresh allowance. */
     fun reset() {
         reprepares.clear()
         reopenedAt = null
@@ -61,7 +61,7 @@ internal class PlaybackRecovery(private val now: () -> Long = System::currentTim
  */
 internal object LoadRetry {
     /** Retries of one load before its error reaches the player; the count starts over once a retry makes progress. */
-    const val MAX_RETRIES = 20
+    const val MAX_RETRIES = 10
 
     /** Retries of a load the server refused (403, 404, 410...): a link that expired doesn't come back. */
     const val MAX_REFUSED_RETRIES = 3

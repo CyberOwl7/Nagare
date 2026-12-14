@@ -14,7 +14,10 @@ import io.github.cyberowl7.nagare.core.model.DebugLog
  * fatal at once, as in Media3; [PlaybackRecovery] deals with those.
  */
 @OptIn(UnstableApi::class)
-internal class StreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
+internal class StreamLoadErrorPolicy(
+    /** Whether the media has played: until then (a dead link, a host that's down) Media3's default count applies. */
+    private val started: () -> Boolean,
+) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         if (super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET) return C.TIME_UNSET
         val count = loadErrorInfo.errorCount
@@ -24,5 +27,6 @@ internal class StreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
         return LoadRetry.delayMs(count)
     }
 
-    override fun getMinimumLoadableRetryCount(dataType: Int): Int = LoadRetry.MAX_RETRIES
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (started()) LoadRetry.MAX_RETRIES else super.getMinimumLoadableRetryCount(dataType)
 }

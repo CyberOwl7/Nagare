@@ -167,7 +167,7 @@ class PieceReader(
         val n = minOf(length.toLong(), this.length - position, pieceEnd - position).toInt()
         if (n <= 0) return 0
         val f = openFile()
-        val got = readFile(f, position, buffer, offset, n, piece)
+        val got = readFile(f, position, buffer, offset, n, piece, cancelled)
         if (leads) lastReadEnd = position + got
         return got
     }
@@ -178,7 +178,7 @@ class PieceReader(
      * rather than end the stream there: an end mid-file cut the server's response short, which the player takes as a
      * failed load.
      */
-    private fun readFile(f: RandomAccessFile, position: Long, buffer: ByteArray, offset: Int, n: Int, piece: Int): Int {
+    private fun readFile(f: RandomAccessFile, position: Long, buffer: ByteArray, offset: Int, n: Int, piece: Int, cancelled: () -> Boolean): Int {
         val start = System.nanoTime()
         while (true) {
             val got = synchronized(f) {
@@ -187,6 +187,7 @@ class PieceReader(
             }
             if (got > 0) return got
             if (closed) throw IOException("Stream closed")
+            if (cancelled()) throw IOException("Reader went away")
             val waited = (System.nanoTime() - start) / 1_000_000
             if (waited >= shortReadWaitMs) throw IOException("The file ends before piece $piece (at $position) after $waited ms")
             if (waited < SHORT_READ_POLL_MS) DebugLog.log("reader") { "$fileName: piece $piece is in, but the file ends before $position; reading again" }

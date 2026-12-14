@@ -51,7 +51,7 @@ class PlaybackRecoveryTest {
     fun `loads are retried patiently, refusals only a few times`() {
         assertThat(LoadRetry.delayMs(1)).isEqualTo(0)
         assertThat(LoadRetry.delayMs(2)).isEqualTo(1_000)
-        assertThat(LoadRetry.delayMs(20)).isEqualTo(4_000)
+        assertThat(LoadRetry.delayMs(LoadRetry.MAX_RETRIES)).isEqualTo(4_000)
         assertThat(LoadRetry.retries(responseCode = null, errorCount = 15)).isTrue()
         assertThat(LoadRetry.retries(responseCode = 503, errorCount = 15)).isTrue()
         assertThat(LoadRetry.retries(responseCode = 408, errorCount = 15)).isTrue()

@@ -210,6 +210,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     /** What to do about a playback error before it's shown; see [recover]. */
     private val recovery = PlaybackRecovery()
 
+    /** Whether the loaded media has played (or carries on a stream that had): only then are its errors ridden out. */
+    @Volatile
+    private var playbackStarted = false
+
+    /** What a stream opened again after errors keeps: whether it was playing, and a subtitle file loaded for it. */
+    private class Carried(val playWhenReady: Boolean, val subtitle: MediaItem.SubtitleConfiguration?)
+    private var carried: Carried? = null
+
     /** Direct links go through the disk cache (seeking back and rewatching don't download again); torrents are on disk already. */
     private var useCache = false
     private var lastChapter: Chapter? = null
@@ -331,7 +339,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withAssMkvSupport(assParsers, assHandler))
             .setSubtitleParserFactory(assParsers)
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
-            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy())
+            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(step)
@@ -354,6 +362,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 chrome.buffering = state == Player.STATE_BUFFERING
                 val duration = p.duration.coerceAtLeast(0)
                 vm.onBufferingChanged(state == Player.STATE_BUFFERING || state == Player.STATE_IDLE, duration)
+                if (state == Player.STATE_READY) playbackStarted = true
                 if (state == Player.STATE_READY && readyGeneration != loadedGeneration && duration > 0) {
                     readyGeneration = loadedGeneration
                     vm.onReady(loadedGeneration, duration)
@@ -414,7 +423,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         DebugLog.log("player") { "error ${error.errorCodeName} (media $generation): ${causeChain(error)}" }
         // The previous media failing while another is prepared isn't this one's error.
         if (!vm.isCurrent(generation)) return vm.onPlayerError(generation, playbackErrorMessage(error))
-        when (val action = recovery.onError(recoverable(error))) {
+        // An error before anything played (a dead link, a host that's down) shows at once, as before.
+        when (val action = recovery.onError(playbackStarted && recoverable(error))) {
             PlaybackRecovery.Action.REPREPARE -> {
                 val wait = PlaybackRecovery.REPREPARE_DELAY_MS
                 DebugLog.log("player") { "recovering: preparing media $generation again in $wait ms" }
@@ -427,7 +437,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             PlaybackRecovery.Action.REOPEN -> {
                 DebugLog.log("player") { "recovering: opening the stream of media $generation again" }
                 saveProgress()
-                vm.reconnect(generation)
+                val subtitle = externalSubtitle?.takeIf { it.first == generation }?.second
+                carried = Carried(p.playWhenReady, subtitle)
+                if (!vm.reconnect(generation)) {
+                    carried = null
+                    vm.onPlayerError(generation, playbackErrorMessage(error))
+                }
             }
             PlaybackRecovery.Action.GIVE_UP -> {
                 DebugLog.log("player") { "not recovering from ${error.errorCodeName}: $action" }
@@ -482,8 +497,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val p = player ?: return
         if (media.generation == loadedGeneration) return
         loadedGeneration = media.generation
-        externalSubtitle = null
-        selectExternal = false
+        // A stream opened again after errors carries on as it was; anything else starts afresh.
+        val carry = carried.takeIf { media.reconnected }
+        carried = null
+        playbackStarted = media.reconnected
+        if (!media.reconnected) recovery.reset()
+        externalSubtitle = carry?.subtitle?.let { media.generation to it }
+        selectExternal = carry?.subtitle != null
         remembered = null
         loadRemembered(media.generation)
         useCache = !isTorrent
@@ -495,7 +515,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.firstFrame = false
         p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
-        p.playWhenReady = true
+        // Paused (by the user, the sleep timer) stays paused.
+        p.playWhenReady = carry?.playWhenReady ?: true
     }
 
     /** Another episode or source is being prepared: stop this one (its stream may be closing), keeping its place. */
