@@ -11,6 +11,8 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,7 +43,8 @@ class ShowPlaybackStore @Inject constructor(@param:ApplicationContext context: C
                 runCatching {
                     val tmp = File(file.path + ".tmp")
                     tmp.writeText(json.encodeToString(serializer, kept))
-                    tmp.renameTo(file)
+                    // Replaces the old file in one step; File.renameTo won't replace one on every platform (Windows).
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 }
             }
         }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.hilt.work.HiltWorker
@@ -255,7 +256,8 @@ class DownloadWorker @AssistedInject constructor(
         }
 
         /** [picked]: the stream an earlier run of it chose, kept; null picks one when it starts. */
-        private fun manualWork(
+        @VisibleForTesting
+        internal fun manualWork(
             anilistId: Int,
             episode: Int,
             title: String,
