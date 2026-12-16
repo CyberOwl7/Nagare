@@ -147,6 +147,9 @@ class PlayerChrome {
     var subtitleDelayMs by mutableLongStateOf(0L)
     /** The delay is remembered for this release of the show (not only while the player is open). */
     var subtitleDelayRemembered by mutableStateOf(false)
+    /** Subtitles found online for the media playing (Find subtitles online); null until asked. */
+    var onlineSubtitles by mutableStateOf<List<io.github.cyberowl7.nagare.core.model.SubtitleLink>?>(null)
+    var findingSubtitles by mutableStateOf(false)
     /** The sleep timer: off, at the end of the episode, or at a time. */
     var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
     /** How long until a timed sleep timer pauses, updated each second. */

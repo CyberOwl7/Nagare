@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- The torrent stream server only listens on loopback and speaks plain HTTP. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
+    <!--
+        Plain HTTP is allowed: the torrent stream server listens on 127.0.0.1 and speaks HTTP, and Stremio addons can be
+        self-hosted on the home network (http://192.168.x.x:7000) or hand out http:// stream links. A domain-config
+        can't name IP ranges, so it can't be narrowed to private networks. Nagare's own services (AniList, TMDB,
+        ani.zip, AniSkip, GitHub) are all called over HTTPS.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

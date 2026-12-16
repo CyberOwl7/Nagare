@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.data.repo
 
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.model.Stream
@@ -93,6 +94,19 @@ class StreamRepository @Inject constructor(
         val ep = meta.episodes.firstOrNull { it.number == episode }
         val results = aggregator.fetch(enabled, meta.mapping, ep, episode, anime.isMovie, settleMs = if (quick) QUICK_SETTLE_MS else null)
         return results.copy(streams = StreamRanker.rank(results.streams, settings.current().stream))
+    }
+
+    /**
+     * Subtitle files online for [episode]: from the addons' "subtitles" resource, plus [withStream]'s own (the stream
+     * playing). Asked for by hand in the player, so nothing is cached.
+     */
+    suspend fun subtitles(anilistId: Int, episode: Int, withStream: List<SubtitleLink> = emptyList()): List<SubtitleLink> {
+        val anime = catalog.cached(anilistId) ?: catalog.refresh(anilistId)
+        val enabled = addons.enabledAddons()
+        val meta = metadata.metadata(anilistId)
+        if (enabled.isEmpty() || meta.mapping.kitsuId == null && meta.mapping.imdbId == null) return withStream
+        val ep = meta.episodes.firstOrNull { it.number == episode }
+        return (withStream + aggregator.subtitles(enabled, meta.mapping, ep, episode, anime.isMovie)).distinctBy { it.url }
     }
 
     /** [stream] is null when [results] hold nothing to play. */

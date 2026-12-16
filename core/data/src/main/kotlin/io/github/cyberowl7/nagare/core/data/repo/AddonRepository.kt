@@ -24,7 +24,8 @@ class AddonRepository @Inject constructor(
     /** Installs (or updates) the addon at [url]. Throws [IOException] with a user-readable message on failure. */
     suspend fun add(url: String): Addon {
         val manifest = client.fetchManifest(url)
-        if (!manifest.providesStreams) throw IOException("${manifest.name} doesn't provide streams")
+        // A subtitles addon (OpenSubtitles) is welcome too: the player's Find subtitles online asks it.
+        if (!manifest.providesStreams && !manifest.providesSubtitles) throw IOException("${manifest.name} provides neither streams nor subtitles")
         val existing = dao.getAll().firstOrNull { it.transportUrl == manifest.transportUrl }
         val addon = manifest.copy(enabled = existing?.enabled ?: true, position = existing?.position ?: dao.nextPosition())
         dao.upsert(AddonEntity.from(addon))

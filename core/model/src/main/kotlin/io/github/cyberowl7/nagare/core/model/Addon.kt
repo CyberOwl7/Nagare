@@ -16,6 +16,11 @@ data class Addon(
     val streamIdPrefixes: List<String>,
     val enabled: Boolean = true,
     val position: Int = 0,
+    /**
+     * The manifest lists the "subtitles" resource. Read when installing only (not stored): the player asks every
+     * enabled addon for subtitles, and the ones without them answer 404.
+     */
+    val providesSubtitles: Boolean = false,
 ) {
     val providesStreams: Boolean get() = streamTypes.isNotEmpty()
 

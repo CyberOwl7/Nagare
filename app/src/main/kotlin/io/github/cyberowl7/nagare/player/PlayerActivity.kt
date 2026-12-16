@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.player
 
+import androidx.core.net.toUri
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import android.app.ActivityOptions
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -528,6 +530,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // What's downloaded of this episode stays in the cache until it ends or the player closes.
         MediaCache.pin(if (isTorrent) null else media.url)
         chrome.handledSkips = emptySet()
+        // Found for the episode before; a reconnect is the same episode.
+        if (!media.reconnected) chrome.onlineSubtitles = null
         lastChapter = null
         httpFactory.setDefaultRequestProperties(media.headers)
         chrome.firstFrame = false
@@ -609,9 +613,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** Adds the subtitle file at [uri] to the episode playing, and picks it. */
     private fun loadSubtitleFile(uri: Uri) {
-        val p = player ?: return
-        val current = p.currentMediaItem
-        if (current == null || loadedGeneration == -1) {
+        if (player?.currentMediaItem == null || loadedGeneration == -1) {
             showMessage("Wait for the episode to start, then load the file")
             return
         }
@@ -620,10 +622,36 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             showMessage("Pick an .ass, .ssa, .srt or .vtt file")
             return
         }
+        addSubtitle(uri, mime, "File · " + name.substringBeforeLast('.'))
+    }
+
+    /** Asks the addons for this episode's subtitles (and lists the stream's own); the tracks panel shows them. */
+    private fun findSubtitlesOnline() {
+        val generation = loadedGeneration
+        chrome.findingSubtitles = true
+        lifecycleScope.launch {
+            val found = vm.findSubtitles()
+            chrome.findingSubtitles = false
+            if (loadedGeneration != generation) return@launch
+            found.onSuccess { chrome.onlineSubtitles = it }
+                .onFailure { showMessage("Couldn't find subtitles: ${it.message}") }
+        }
+    }
+
+    /** Loads [link] like a file from the phone (it replaces one loaded before). */
+    private fun loadOnlineSubtitle(link: SubtitleLink) {
+        if (player?.currentMediaItem == null || loadedGeneration == -1) return
+        addSubtitle(link.url.toUri(), link.mimeType, "${subtitleLanguage(link.lang)} · ${link.addonName}")
+    }
+
+    /** Adds the subtitles at [uri] to the episode playing, prepared again where it was, and picks them once they show. */
+    private fun addSubtitle(uri: Uri, mime: String, label: String) {
+        val p = player ?: return
+        val current = p.currentMediaItem ?: return
         val config = MediaItem.SubtitleConfiguration.Builder(uri)
             .setMimeType(mime)
             .setId(PlayerTracks.EXTERNAL_ID)
-            .setLabel("File · " + name.substringBeforeLast('.'))
+            .setLabel(label)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
         externalSubtitle = loadedGeneration to config
@@ -1350,6 +1378,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                         vm.rememberDelay(loadedGeneration, subtitleDelay.ms)
                     },
                     onLoadFile = { runCatching { pickSubtitleFile.launch(arrayOf("*/*")) }.onFailure { showMessage("No file picker on this device") } },
+                    onFindOnline = ::findSubtitlesOnline,
+                    onPickOnline = ::loadOnlineSubtitle,
                 )
                 Panel.SUBTITLE_STYLE -> subtitleStylePanel(settings.subtitleStyle) { s -> save { setSubtitleStyle(s) } }
                 Panel.PLAYBACK -> playbackPanel(

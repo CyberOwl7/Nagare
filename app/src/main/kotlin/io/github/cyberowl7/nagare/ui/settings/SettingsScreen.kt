@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.update.UpdateCheck
+import io.github.cyberowl7.nagare.update.openRelease
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Close
@@ -666,8 +668,40 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
+                UpdateRow(vm)
             } }
         }
+    }
+}
+
+/** Settings → About: Check for updates, what it found, and Download when there's a newer release. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UpdateRow(vm: SettingsViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<UpdateCheck?>(null) }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !checking, onClick = {
+                checking = true
+                scope.launch {
+                    result = vm.checkForUpdates()
+                    checking = false
+                }
+            }) { Text(if (checking) "Checking…" else "Check for updates") }
+            (result as? UpdateCheck.Available)?.let { update ->
+                Button(onClick = { openRelease(context, update) }) { Text("Download ${update.version}") }
+            }
+        }
+        val line = when (val r = result) {
+            is UpdateCheck.Available -> "Nagare ${r.version} is out."
+            UpdateCheck.UpToDate -> "This is the newest version."
+            is UpdateCheck.Failed -> "Couldn't check: ${r.message}"
+            null -> "Nagare also looks for a new version on its own, twice a day at most."
+        }
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

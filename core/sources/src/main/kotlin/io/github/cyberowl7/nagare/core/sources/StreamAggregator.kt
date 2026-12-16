@@ -5,8 +5,11 @@ import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.IdMapping
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamQueryPlanner
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -77,6 +80,39 @@ class StreamAggregator(
             }
         }
         StreamResults(streams, failures, usable.size, complete = received == usable.size)
+    }
+
+    /**
+     * Subtitle files for one episode from every enabled addon, in parallel: subtitle addons (OpenSubtitles) and stream
+     * addons alike, since only the install knew which list the resource; the others answer 404 or nothing. Each addon
+     * is asked for its ids in order of preference until one has subtitles. Duplicates (by URL) are dropped.
+     */
+    suspend fun subtitles(
+        addons: List<Addon>,
+        mapping: IdMapping,
+        episode: Episode?,
+        episodeNumber: Int,
+        isMovie: Boolean,
+    ): List<SubtitleLink> = coroutineScope {
+        addons.filter { it.enabled }.map { addon ->
+            async {
+                withTimeoutOrNull(perAddonTimeoutMs) {
+                    // Every id the show has: a subtitles addon's prefixes weren't stored (they're its streams' ones).
+                    val queries = StreamQueryPlanner.plan(addon.copy(streamTypes = emptyList(), streamIdPrefixes = emptyList()), mapping, episode, episodeNumber, isMovie)
+                    for (q in queries) {
+                        val found = try {
+                            client.fetchSubtitles(addon, q)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            continue
+                        }
+                        if (found.isNotEmpty()) return@withTimeoutOrNull found
+                    }
+                    emptyList()
+                }.orEmpty()
+            }
+        }.awaitAll().flatten().distinctBy { it.url }
     }
 
     private suspend fun fetchOne(

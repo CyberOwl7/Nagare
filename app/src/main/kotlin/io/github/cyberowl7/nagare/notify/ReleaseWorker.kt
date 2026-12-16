@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -23,7 +22,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import io.github.cyberowl7.nagare.MainActivity
+import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
@@ -137,17 +136,17 @@ object ReleaseNotifier {
         // tag and id together, so one show's never replaces another's (an id built from both overflowed).
         val tag = "release-${alert.anime.id}" + if (alert is ReleaseAlert.Reminder) "-reminder" else ""
         postNotification(context, tag, alert.episode, builder.build())
-        // Up to 0.7.5 the slot was an id with no tag: take that one down too, so "ready" still replaces an "out"
-        // posted before the update. Remove after the next release.
-        if (alert !is ReleaseAlert.Reminder) NotificationManagerCompat.from(context).cancel(alert.anime.id * 1000 + alert.episode % 1000)
     }
 
     /** Opens the show page of [animeId] and, given an [episode], plays it. */
-    internal fun pending(context: Context, animeId: Int, episode: Int?, requestCode: Int): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra(MainActivity.EXTRA_OPEN_ANIME, animeId)
-            .apply { episode?.let { putExtra(MainActivity.EXTRA_PLAY_EPISODE, it) } }
+    internal fun pending(
+        context: Context,
+        animeId: Int,
+        episode: Int?,
+        requestCode: Int,
+        from: String = ShowIntents.FROM_RELEASE,
+    ): PendingIntent {
+        val intent = ShowIntents.open(context, animeId, episode, from)
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

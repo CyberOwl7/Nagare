@@ -125,7 +125,8 @@ class DetailsViewModel @Inject constructor(
     /** The network in use, to tell how each torrent in the stream list would play on it. */
     val networkOutlook: StateFlow<NetworkOutlook> = networks.outlook
 
-    private val local = MutableStateFlow(DetailsState(ratePromptDismissed = ratingPrompts.dismissed(route.id)))
+    // The card stays hidden until the dismissed list is read (off the main thread), so it never flashes up.
+    private val local = MutableStateFlow(DetailsState(ratePromptDismissed = true))
     private val events = Channel<DetailsEvent>(Channel.BUFFERED)
     val eventFlow = events.receiveAsFlow()
     private var streamJob: Job? = null
@@ -144,6 +145,10 @@ class DetailsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsState())
 
     init {
+        viewModelScope.launch {
+            val dismissed = ratingPrompts.dismissed(animeId)
+            local.update { it.copy(ratePromptDismissed = dismissed) }
+        }
         // Start the torrent session now, so DHT knows peers by the time an episode is picked.
         viewModelScope.launch { attempt { coordinator.warmUp() } }
         viewModelScope.launch {
@@ -275,8 +280,8 @@ class DetailsViewModel @Inject constructor(
     fun setScore(score: Double?) = withAnime { library.setScore(it, score) }
 
     fun dismissRatePrompt() {
-        ratingPrompts.dismiss(animeId)
         local.update { it.copy(ratePromptDismissed = true) }
+        viewModelScope.launch { ratingPrompts.dismiss(animeId) }
     }
 
     /** Marks [episode] watched, or unwatched when it shows as watched (by its mark, or by the list's progress). */

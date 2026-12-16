@@ -56,6 +56,24 @@ enum class StreamTag(val label: String) {
     CACHED("Cached"),
 }
 
+/** A subtitle file online, from an addon: with a stream, or from a subtitles addon (OpenSubtitles). */
+data class SubtitleLink(
+    val url: String,
+    /** As the addon gives it: usually an ISO 639-2 code ("eng", "jpn"), sometimes a name. */
+    val lang: String,
+    /** The addon it came from. */
+    val addonName: String,
+) {
+    /** The MIME type Media3 needs, from the URL's extension; SubRip when it has none (what subtitle addons serve). */
+    val mimeType: String
+        get() = when (url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()) {
+            "vtt" -> "text/vtt"
+            "ass", "ssa" -> "text/x-ssa"
+            "ttml", "dfxp", "xml" -> "application/ttml+xml"
+            else -> "application/x-subrip"
+        }
+}
+
 /** One playable option for an episode, as returned by an addon and parsed for display and ranking. */
 data class Stream(
     val addonId: String,
@@ -73,6 +91,8 @@ data class Stream(
     val fileName: String? = null,
     val tags: Set<StreamTag> = emptySet(),
     val bingeGroup: String? = null,
+    /** Subtitle files the addon sent with this stream. */
+    val subtitles: List<SubtitleLink> = emptyList(),
 ) {
     /** Stable identity used to remember the user's pick and to de-duplicate across addons. */
     val key: String

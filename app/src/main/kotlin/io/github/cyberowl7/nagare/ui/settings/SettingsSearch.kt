@@ -111,7 +111,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
         listOf(
             SettingsSection("Data", "Data", listOf("Back up", "Restore", "Undo last restore", "Clear watch history")),
             SettingsSection("Debug", "Debug", listOf("Debug mode", "Debug log", "Share debug log")),
-            SettingsSection("About", "About", listOf("Version", "Build", "License")),
+            SettingsSection("About", "About", listOf("Version", "Build", "License", "Check for updates")),
         ),
     ),
 )

@@ -79,7 +79,6 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   - targetSdk 36 (lint `OldTargetApi`): raising it changes platform behaviour and needs a device test.
   - Lint `PictureInPictureIssue`: auto-enter is enabled only while playing (`pipParams(autoEnter = isPlaying)`).
   - Lint `DiscouragedApi` (`sensorLandscape`): ignored on large screens from Android 16, which is fine.
-  - Clearing a score isn't sent: nothing in the app clears one, and sending 0 could wipe a score set on the website.
 - `MainActivity` is `singleTop`, not `singleTask`: `singleTask` cleared the player when the launcher icon was tapped
   after going home. Side effect: a release notification or `stremio://` link opened while the player is up opens the
   start screen over it (Back returns to the player).
@@ -157,8 +156,8 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 ## Torrent engine (core:torrent)
 
 - **Local stream server binds `127.0.0.1` explicitly.** Android's `getLoopbackAddress()` always returns `::1`,
-  which made unbracketed URLs and was blocked by `network_security_config.xml` (cleartext only to `127.0.0.1` and
-  `localhost`). ExoPlayer showed it as "too few peers". Player errors are logged under logcat tag `NagarePlayer`.
+  which made unbracketed URLs and was blocked by `network_security_config.xml` (then cleartext only to `127.0.0.1` and
+  `localhost`; now allowed everywhere for home-network addons). ExoPlayer showed it as "too few peers". Player errors are logged under logcat tag `NagarePlayer`.
 - **Close/reopen:** `close()` schedules a teardown after `REOPEN_GRACE_MS` (3 s); a reopen of the same hash reclaims
   the live handle or waits for removal (`torrent_removed_alert` / `_deleted_alert`, 15 s fallback). Removing with
   `delete_files` straight away corrupted reopened streams.

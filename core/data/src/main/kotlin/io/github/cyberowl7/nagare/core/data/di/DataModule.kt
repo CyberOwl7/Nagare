@@ -28,6 +28,7 @@ import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
+import io.github.cyberowl7.nagare.core.sources.GitHubReleaseClient
 import io.github.cyberowl7.nagare.core.sources.SpeedTestClient
 import io.github.cyberowl7.nagare.core.sources.StreamAggregator
 import io.github.cyberowl7.nagare.core.sources.StremioAddonClient
@@ -113,6 +114,9 @@ object DataModule {
 
     @Provides @Singleton
     fun chapterReader(http: OkHttpClient) = ChapterReader(http)
+
+    @Provides @Singleton
+    fun releaseClient(http: OkHttpClient) = GitHubReleaseClient(http)
 
     @Provides @Singleton
     fun streamServer() = LocalStreamServer()

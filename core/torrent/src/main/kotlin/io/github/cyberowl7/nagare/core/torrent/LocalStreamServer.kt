@@ -196,7 +196,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
 
         /**
          * 127.0.0.1, not [InetAddress.getLoopbackAddress]: on Android that returns the IPv6 loopback `::1`, and the
-         * player then failed every request (the URL wasn't valid, and cleartext is only allowed for 127.0.0.1).
+         * player then failed every request (the URL wasn't valid, and cleartext was then only allowed for 127.0.0.1).
          */
         val IPV4_LOOPBACK: InetAddress = InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1))
 

@@ -24,24 +24,36 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Shows whose "Rate it?" card was closed without a score: it doesn't come back for them. */
 @Singleton
 class RatingPrompts @Inject constructor(@param:ApplicationContext context: Context) {
-    private val prefs = context.getSharedPreferences("rating_prompts", Context.MODE_PRIVATE)
+    private val prefs by lazy { context.getSharedPreferences("rating_prompts", Context.MODE_PRIVATE) }
 
-    fun dismissed(anilistId: Int): Boolean = anilistId.toString() in prefs.getStringSet(KEY, emptySet()).orEmpty()
+    suspend fun dismissed(anilistId: Int): Boolean = withContext(Dispatchers.IO) { synchronized(this@RatingPrompts) { anilistId in read() } }
 
-    fun dismiss(anilistId: Int) {
-        val ids = prefs.getStringSet(KEY, emptySet()).orEmpty() + anilistId.toString()
-        // The newest few hundred are plenty; a set can't grow forever.
-        prefs.edit().putStringSet(KEY, ids.toList().takeLast(MAX).toSet()).apply()
+    suspend fun dismiss(anilistId: Int) = withContext(Dispatchers.IO) {
+        synchronized(this@RatingPrompts) {
+            prefs.edit().putString(KEY_ORDERED, keep(read(), anilistId).joinToString(",")).remove(KEY_OLD).apply()
+        }
     }
 
-    private companion object {
-        const val KEY = "dismissed"
+    /** Oldest first. Before 0.7.20 the ids were an unordered string set: read once, then rewritten in order. */
+    private fun read(): List<Int> {
+        prefs.getString(KEY_ORDERED, null)?.let { raw -> return raw.split(',').mapNotNull { it.toIntOrNull() } }
+        return prefs.getStringSet(KEY_OLD, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }
+    }
+
+    companion object {
+        private const val KEY_OLD = "dismissed"
+        private const val KEY_ORDERED = "dismissed_ordered"
         const val MAX = 500
+
+        /** [ids] with [id] moved to the end (the newest), the oldest dropped past [MAX]. */
+        fun keep(ids: List<Int>, id: Int): List<Int> = (ids - id + id).takeLast(MAX)
     }
 }
 
