@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -205,6 +206,8 @@ fun LazyListScope.tracksPanel(
     onStyle: () -> Unit,
     onSubtitleDelay: (Long) -> Unit,
     onLoadFile: () -> Unit,
+    onFindOnline: () -> Unit,
+    onPickOnline: (SubtitleLink) -> Unit,
 ) {
     header("Audio")
     if (chrome.audio.isEmpty()) item { Text("No audio tracks", Modifier.padding(16.dp), color = Color.White.copy(alpha = 0.6f)) }
@@ -217,6 +220,22 @@ fun LazyListScope.tracksPanel(
         OptionRow(t.title, t.detail, t.selected && !chrome.subtitlesOff) { onSelect(t) }
     }
     item(key = "sub-file") { NavRow("Load from a file…", "An .ass, .ssa, .srt or .vtt file on this phone, for this episode", onLoadFile) }
+    val online = chrome.onlineSubtitles
+    item(key = "sub-online") {
+        NavRow(
+            if (chrome.findingSubtitles) "Finding subtitles…" else "Find subtitles online",
+            when {
+                online == null -> "From your addons, e.g. OpenSubtitles (add it in Settings → Stream sources)"
+                online.isEmpty() -> "None found for this episode"
+                else -> "${online.size} found"
+            },
+        ) { if (!chrome.findingSubtitles) onFindOnline() }
+    }
+    online?.take(MAX_ONLINE_SUBTITLES)?.let { links ->
+        items(links, key = { "so-${it.url}" }) { link ->
+            OptionRow(subtitleLanguage(link.lang), link.addonName, false) { onPickOnline(link) }
+        }
+    }
     item(key = "sub-delay") { SubtitleDelayRow(chrome.subtitleDelayMs, chrome.subtitleDelayRemembered, onSubtitleDelay) }
     item(key = "sub-style") { NavRow("Subtitle style", "Size, colour, background, position", onStyle) }
     if (chrome.video.size > 1) {
@@ -225,6 +244,15 @@ fun LazyListScope.tracksPanel(
             OptionRow(t.detail.ifEmpty { t.title }, null, t.selected) { onSelect(t) }
         }
     }
+}
+
+/** Online subtitles listed at most; the rest are seldom wanted (an addon can send hundreds). */
+private const val MAX_ONLINE_SUBTITLES = 40
+
+/** "English" for "eng" or "en"; the code itself when it isn't one. */
+internal fun subtitleLanguage(code: String): String {
+    val name = runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.getDefault()) }.getOrNull()
+    return name?.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) } ?: code
 }
 
 /** "+1.2 s", "−0.3 s", "0 s": a subtitle delay as shown. */

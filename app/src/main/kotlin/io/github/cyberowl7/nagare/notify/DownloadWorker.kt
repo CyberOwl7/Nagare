@@ -34,8 +34,10 @@ import io.github.cyberowl7.nagare.core.model.StreamRanker
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.DownloadProgress
+import io.github.cyberowl7.nagare.core.torrent.NotEnoughSpaceException
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.downloads.DownloadIndex
+import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.player.PlaybackRequest
@@ -108,9 +110,19 @@ class DownloadWorker @AssistedInject constructor(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NotEnoughSpaceException) {
+            // Trying again won't help until space is freed: say so once and stop.
+            Log.w(TAG, "No room for ${request.title}", e)
+            notifyFailed(request, e.message ?: "Not enough free space")
+            Result.failure()
         } catch (e: Exception) {
             Log.w(TAG, "Download of ${request.title} failed", e)
-            if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            if (runAttemptCount < MAX_ATTEMPTS) {
+                Result.retry()
+            } else {
+                notifyFailed(request, e.message ?: "It failed several times")
+                Result.failure()
+            }
         } finally {
             NotificationManagerCompat.from(applicationContext).cancel(id)
         }
@@ -178,11 +190,26 @@ class DownloadWorker @AssistedInject constructor(
 
     private fun notifyDone(request: PlaybackRequest) {
         ensureChannel(applicationContext)
-        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, request.episode, doneTag(request).hashCode())
+        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, request.episode, doneTag(request).hashCode(), ShowIntents.FROM_DOWNLOAD)
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${request.title} is downloaded")
             .setContentText("Ready to play, no waiting")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        postNotification(applicationContext, doneTag(request), DONE_ID, n)
+    }
+
+    /** A download that gave up: on the same slot as "downloaded", so a later success replaces it. */
+    private fun notifyFailed(request: PlaybackRequest, reason: String) {
+        ensureChannel(applicationContext)
+        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, null, doneTag(request).hashCode() + 1, ShowIntents.FROM_DOWNLOAD)
+        val n = NotificationCompat.Builder(applicationContext, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Couldn't download ${request.title}")
+            .setContentText(reason)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

@@ -22,6 +22,7 @@ import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamRanker
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.ShowPlayback
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.TrackPick
@@ -235,6 +236,13 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { e -> _state.update { it.copy(resolving = false, resolvingText = null, error = e.message ?: "Couldn't start playback") } }
         }
+    }
+
+    /** Subtitles online for the episode playing: the stream's own, then every addon's (Find subtitles online). */
+    suspend fun findSubtitles(): Result<List<SubtitleLink>> {
+        val r = published?.request ?: request
+        val own = _state.value.current?.subtitles.orEmpty()
+        return attempt { streams.subtitles(r.anilistId, r.episode, own) }
     }
 
     /** Finds the streams for an auto request and picks the best; null (with the error shown) when there's none. */

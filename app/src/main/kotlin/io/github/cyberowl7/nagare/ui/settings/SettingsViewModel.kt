@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.update.UpdateCheck
+import io.github.cyberowl7.nagare.update.UpdateChecker
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -55,6 +57,7 @@ class SettingsViewModel @Inject constructor(
     private val debug: DebugMode,
     @param:ApplicationContext private val context: Context,
     private val backups: BackupManager,
+    private val updates: UpdateChecker,
     sync: SyncRepository,
     addons: AddonRepository,
 ) : ViewModel() {
@@ -64,6 +67,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _diskUsage = MutableStateFlow(DiskUsage())
     val diskUsage: StateFlow<DiskUsage> = _diskUsage.asStateFlow()
+
+    /** Settings → About: looks for a newer release now. */
+    suspend fun checkForUpdates(): UpdateCheck = updates.checkNow()
 
     /** Bundles the debug log with Android's exit record and logcat ([DebugMode.export]), to share. */
     suspend fun exportDebugLog(): File = withContext(Dispatchers.IO) { debug.export() }

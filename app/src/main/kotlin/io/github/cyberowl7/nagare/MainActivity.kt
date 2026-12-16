@@ -33,6 +33,9 @@ import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
 import io.github.cyberowl7.nagare.debug.DebugMode
+import io.github.cyberowl7.nagare.launcher.ShowIntents
+import io.github.cyberowl7.nagare.update.UpdateChecker
+import io.github.cyberowl7.nagare.update.UpdateDialog
 import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var accounts: AccountRepository
 
     @Inject lateinit var debugMode: DebugMode
+    @Inject lateinit var updates: UpdateChecker
 
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -70,6 +74,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             handleIntent(intent)
         }
+        // A new release on GitHub, at most twice a day; shown over whatever screen is up.
+        if (savedInstanceState == null) lifecycleScope.launch { updates.checkIfDue() }
         // The streaming notification (with its Stop button) needs this on Android 13+.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -101,6 +107,8 @@ class MainActivity : ComponentActivity() {
                         val controller = rememberNavController()
                         nav = controller
                         NagareNavHost(controller, current, continueShow)
+                        val update by updates.offer.collectAsStateWithLifecycle()
+                        update?.let { UpdateDialog(it, onDismiss = updates::dismiss) }
                         var crash by remember { mutableStateOf<String?>(null) }
                         LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.pending(context) } }
                         crash?.let { report ->
@@ -147,7 +155,9 @@ class MainActivity : ComponentActivity() {
         // From a release notification: open the show, or start the episode.
         val animeId = intent?.getIntExtra(EXTRA_OPEN_ANIME, -1) ?: -1
         if (animeId > 0) {
-            val route = DetailsRoute(animeId, intent?.getIntExtra(EXTRA_PLAY_EPISODE, -1)?.takeIf { it > 0 })
+            // Only Nagare's own widgets, shortcuts and notifications may start an episode: this activity is exported.
+            val episode = intent?.takeIf { ShowIntents.mayPlay(this, it) }?.getIntExtra(EXTRA_PLAY_EPISODE, -1)?.takeIf { it > 0 }
+            val route = DetailsRoute(animeId, episode)
             intent?.removeExtra(EXTRA_OPEN_ANIME)
             nav?.navigate(route) ?: run { pendingDetails = route }
         }

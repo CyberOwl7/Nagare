@@ -813,6 +813,10 @@ class TorrentEngine(
             (displaced as? Preload)?.job?.cancel()
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
+            // Checked before fetching: a full disk would otherwise stop libtorrent with a file error part way.
+            if (!fitsOnDisk(hash, file.size)) {
+                throw NotEnoughSpaceException("Not enough free space for ${file.size / (1L shl 20)} MB (keeping ${MIN_FREE_BYTES shr 30} GB free)")
+            }
             synchronized(claimLock) {
                 if (!owns(hash, download)) return@withContext false
                 handle.prioritizeFiles(onlyFile(info.files().numFiles(), file.index))
@@ -823,6 +827,7 @@ class TorrentEngine(
                 handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
             }
             var paused: Boolean? = null
+            val watch = DownloadWatch(DOWNLOAD_STALL_MS, System.currentTimeMillis())
             while (owns(hash, download)) {
                 val seen = streamChanges.value
                 val yielding = yieldsToStream(hash)
@@ -836,6 +841,17 @@ class TorrentEngine(
                 if (done >= file.size) {
                     dir.setLastModified(System.currentTimeMillis())
                     return@withContext true
+                }
+                // libtorrent stops a torrent on a disk or file error and waits; so would this loop, until the worker
+                // was stopped. The pieces so far stay for the next attempt.
+                val error = st.errorCode()
+                if (error.isError) {
+                    val message = error.message.orEmpty()
+                    if (message.contains("space", ignoreCase = true)) throw NotEnoughSpaceException("The disk is full: $message")
+                    throw IOException("Download stopped: $message")
+                }
+                if (watch.stalled(done, yielding, System.currentTimeMillis())) {
+                    throw IOException("No progress for ${DOWNLOAD_STALL_MS / 60_000} minutes (${st.numPeers()} peers)")
                 }
                 // Wakes early when a stream starts or ends, so the download never holds back a starting stream.
                 withTimeoutOrNull(DOWNLOAD_POLL_MS) { streamChanges.first { it != seen } }
@@ -1298,6 +1314,8 @@ class TorrentEngine(
         const val PRELOAD_YIELD_CHECK_MS = 1_000L
         const val DOWNLOAD_METADATA_TIMEOUT_MS = 5 * 60_000L
         const val DOWNLOAD_POLL_MS = 1_000L
+        /** A background download with no new bytes for this long (while not paused for a stream) gives up for now. */
+        const val DOWNLOAD_STALL_MS = 10 * 60_000L
         /** File priorities normally apply within milliseconds; don't hold a stream back if that's never seen. */
         const val FILE_PRIORITY_TIMEOUT_MS = 1_000L
         const val HAVE_FILE = ".nagare-pieces"

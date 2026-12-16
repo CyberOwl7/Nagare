@@ -5,6 +5,7 @@ import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamQuery
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.net.getString
 import io.github.cyberowl7.nagare.core.net.string
 import io.github.cyberowl7.nagare.core.net.stringList
@@ -46,15 +47,22 @@ class StremioAddonClient(private val http: OkHttpClient) {
         val topPrefixes = root.stringList("idPrefixes")
         var streamTypes = emptyList<String>()
         var streamPrefixes = emptyList<String>()
+        var subtitles = false
         (root["resources"] as? JsonArray)?.forEach { resource ->
             when (resource) {
-                is JsonPrimitive -> if (resource.contentOrNull == "stream") {
-                    streamTypes = topTypes
-                    streamPrefixes = topPrefixes
+                is JsonPrimitive -> {
+                    if (resource.contentOrNull == "stream") {
+                        streamTypes = topTypes
+                        streamPrefixes = topPrefixes
+                    }
+                    if (resource.contentOrNull == "subtitles") subtitles = true
                 }
-                is JsonObject -> if (resource.string("name") == "stream") {
-                    streamTypes = resource.stringList("types").ifEmpty { topTypes }
-                    streamPrefixes = if ("idPrefixes" in resource) resource.stringList("idPrefixes") else topPrefixes
+                is JsonObject -> {
+                    if (resource.string("name") == "stream") {
+                        streamTypes = resource.stringList("types").ifEmpty { topTypes }
+                        streamPrefixes = if ("idPrefixes" in resource) resource.stringList("idPrefixes") else topPrefixes
+                    }
+                    if (resource.string("name") == "subtitles") subtitles = true
                 }
                 else -> Unit
             }
@@ -68,6 +76,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
             logoUrl = root.string("logo"),
             streamTypes = streamTypes,
             streamIdPrefixes = streamPrefixes,
+            providesSubtitles = subtitles,
         )
     }
 
@@ -120,8 +129,25 @@ class StremioAddonClient(private val http: OkHttpClient) {
             fileName = parsed.fileName,
             tags = parsed.tags,
             bingeGroup = hints?.string("bingeGroup"),
+            subtitles = parseSubtitles(addon, obj["subtitles"]),
         )
     }
+
+    /** Subtitles for an episode from the addon's "subtitles" resource; empty when it has none for it. */
+    suspend fun fetchSubtitles(addon: Addon, query: StreamQuery): List<SubtitleLink> {
+        val id = URLEncoder.encode(query.id, "UTF-8").replace("%3A", ":")
+        val body = get("${addon.transportUrl}/subtitles/${query.type}/$id.json")
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw IOException("Bad subtitles response", it) }
+        return parseSubtitles(addon, root["subtitles"])
+    }
+
+    /** A Stremio subtitles list: `[{"id", "url", "lang"}]`; entries without an http(s) URL are skipped. */
+    internal fun parseSubtitles(addon: Addon, element: JsonElement?): List<SubtitleLink> =
+        (element as? JsonArray).orEmpty().mapNotNull { item ->
+            val o = item as? JsonObject ?: return@mapNotNull null
+            val url = o.string("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return@mapNotNull null
+            SubtitleLink(url, o.string("lang")?.takeIf { it.isNotBlank() } ?: "und", addon.name)
+        }
 
     private suspend fun get(url: String): String = http.getString(url.toHttpUrl())
 }

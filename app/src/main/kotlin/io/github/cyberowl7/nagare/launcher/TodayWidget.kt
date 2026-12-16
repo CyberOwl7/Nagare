@@ -128,12 +128,9 @@ class TodayWidget : AppWidgetProvider() {
         /** Opens the show's page. */
         private fun openShow(context: Context, animeId: Int): PendingIntent = PendingIntent.getActivity(
             context,
-            // Apart from the Continue widget's (keyed by show id) and the app-opening one.
-            100_000 + animeId,
-            Intent(context, MainActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(MainActivity.EXTRA_OPEN_ANIME, animeId),
+            animeId,
+            // Its own data URI: the Continue widget's rows use the same request codes (show ids).
+            ShowIntents.open(context, animeId, null, ShowIntents.FROM_TODAY),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }

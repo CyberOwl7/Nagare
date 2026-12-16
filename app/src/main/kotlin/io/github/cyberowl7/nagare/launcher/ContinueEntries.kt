@@ -3,7 +3,6 @@ package io.github.cyberowl7.nagare.launcher
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import io.github.cyberowl7.nagare.MainActivity
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import kotlinx.serialization.Serializable
@@ -17,15 +16,11 @@ data class ContinueEntry(val animeId: Int, val title: String, val episode: Int, 
     val detail: String get() = if (behind > 1) "Episode $episode · $behind left" else "Episode $episode"
 
     /** Opens the show and starts [episode], as the Continue watching bar's play button does. */
-    fun playIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
-        .setAction(Intent.ACTION_VIEW)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        .putExtra(MainActivity.EXTRA_OPEN_ANIME, animeId)
-        .putExtra(MainActivity.EXTRA_PLAY_EPISODE, episode)
+    fun playIntent(context: Context): Intent = ShowIntents.open(context, animeId, episode, ShowIntents.FROM_CONTINUE)
 
     fun playPendingIntent(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
-        // One per show, so the widget's rows don't share (and overwrite) one PendingIntent.
+        // The data URI (ShowIntents) already keeps each show's apart; the id spreads them over request codes too.
         animeId,
         playIntent(context),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
