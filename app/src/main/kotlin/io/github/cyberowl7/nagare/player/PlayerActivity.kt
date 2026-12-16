@@ -170,6 +170,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private val pickSubtitleFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::loadSubtitleFile) }
 
     private var sleepJob: Job? = null
+
+    /** Volume boost (this sitting only) and night mode (a setting) on the player's sound. */
+    private val audioEffects = AudioEffects()
     private var playerSession: PlayerSession? = null
     private var sessionPlayer: StepSeekPlayer? = null
 
@@ -273,6 +276,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 settingsRepository.settings.collect {
                     val stepChanged = it.seekStepSeconds != settings.seekStepSeconds
                     settings = it
+                    audioEffects.night = it.nightMode
                     if (stepChanged) sessionPlayer?.stepChanged()
                     applyLook(it)
                     backToPip.isEnabled = it.pipOnBack
@@ -412,6 +416,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = audioEffects.attach(audioSessionId)
+
             override fun onPlayerError(error: PlaybackException) {
                 // The on-screen message is a guess from the error code; keep the real cause in logcat.
                 Log.w(TAG, "Playback failed: ${error.errorCodeName}", error)
@@ -420,6 +426,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         })
         playerView.player = p
         player = p
+        audioEffects.night = settings.nightMode
+        audioEffects.attach(p.audioSessionId)
         sessionPlayer = StepSeekPlayer(p, ::seekStepMs, ::seekBy)
         playerSession = PlayerSession(this, sessionPlayer!!, onNext = vm::playNext, onClose = ::finish).also { it.update(settings, vm.state.value.hasNextEpisode) }
     }
@@ -1152,6 +1160,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         saveProgress()
         if (isFinishing) MediaCache.pin(null)
         runCatching { unregisterReceiver(pipReceiver) }
+        audioEffects.release()
         playerSession?.release()
         playerSession = null
         sessionPlayer = null
@@ -1354,6 +1363,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     onSkipMode = { m -> save { setSkipMode(m) } },
                     onGesturePage = { c.panel = Panel.GESTURES },
                     onSources = { c.panel = Panel.SOURCES },
+                    boost = c.boost,
+                    night = settings.nightMode,
+                    onBoost = { level ->
+                        audioEffects.boost = level
+                        c.boost = audioEffects.boost
+                    },
+                    onNight = { on ->
+                        // At once; the setting follows.
+                        settings = settings.copy(nightMode = on)
+                        audioEffects.night = on
+                        save { setNightMode(on) }
+                    },
                 )
                 Panel.GESTURES -> gesturesPanel(settings.gestures) { g -> save { setPlayerGestures(g) } }
                 Panel.CHAPTERS -> chaptersPanel(state.chapters, c.positionMs) { ms ->

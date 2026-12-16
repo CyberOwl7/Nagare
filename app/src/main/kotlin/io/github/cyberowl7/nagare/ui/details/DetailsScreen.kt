@@ -206,6 +206,15 @@ private fun DetailsContent(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (staged.isEmpty()) 32.dp else 160.dp)) {
         item { Hero(anime, state) }
         item { Actions(state, anime, vm, onMore) }
+        if (state.askToRate) {
+            item(key = "rate") {
+                RatePromptCard(
+                    onRate = { vm.setScore(it.toDouble()) },
+                    onDismiss = vm::dismissRatePrompt,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
         if (anime.genres.isNotEmpty()) {
             item {
                 FlowRow(
@@ -429,6 +438,10 @@ private fun DownloadButton(state: DetailsState, anime: Anime, ep: Int, vm: Detai
 @Composable
 private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onMore: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var scoring by remember { mutableStateOf(false) }
+    if (scoring) {
+        ScoreDialog(state.entry?.rating, onPick = { vm.setScore(it) }, onDismiss = { scoring = false })
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         state.nextEpisode?.let { ep ->
             val resume = state.progress[ep]?.takeIf { !it.watched && it.positionMs > 0 }
@@ -471,7 +484,9 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                 FilledTonalButton(onClick = { menu = true }, shape = MaterialTheme.shapes.medium) {
                     Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(state.entry?.status?.label ?: "Add to library")
+                    Text(
+                        state.entry?.let { e -> e.status.label + (e.rating?.let { " · ★ ${formatScore(it)}" } ?: "") } ?: "Add to library",
+                    )
                 }
                 // What the menu shows is frozen while it's open, so it doesn't change as it slides away after a choice.
                 val menuEntry = remember { arrayOfNulls<LibraryEntry>(1) }
@@ -489,6 +504,13 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
                     }
                     if (menuEntry[0] != null) {
                         HorizontalDivider()
+                        MenuItem(
+                            text = { Text(menuEntry[0]?.rating?.let { "Your score: ${formatScore(it)} / 10" } ?: "Rate it") },
+                            onClick = {
+                                menu = false
+                                scoring = true
+                            },
+                        )
                         MenuItem(text = { Text("Remove from library") }, onClick = {
                             menu = false
                             vm.removeFromList()

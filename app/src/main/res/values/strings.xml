@@ -14,4 +14,7 @@
     <string name="widget_continue_title">Continue watching</string>
     <string name="widget_continue_empty">Nothing to continue. Open Nagare to start a show.</string>
     <string name="widget_continue_description">Your shows in progress, one tap from the next episode</string>
+    <string name="widget_today_title">Airing today</string>
+    <string name="widget_today_empty">Nothing from your library airs today.</string>
+    <string name="widget_today_description">Today\'s episodes of your shows, with their times</string>
 </resources>

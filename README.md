@@ -34,6 +34,9 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - Badges for new episodes.
   - A floating **Continue watching** bar on Discover and Library: one tap plays the next episode. The same list is
     in the app icon's shortcuts and a home-screen widget, refreshed in the background every few hours.
+  - An **Airing today** widget lists today's episodes of your shows by time.
+  - **Pick something for me** in the Planning list suggests a show, weighted by its score and your favourite genres.
+  - Rate shows (a "Rate it?" card when you finish one, or the list menu); scores sync to AniList.
   - **Customizable Discover feed** (the tune button): show, hide and reorder rows, pin genre rows, and choose
     whether shows already in your library appear.
   - **Size options** (Compact, Standard, Comfy) in Settings → Appearance.
@@ -109,6 +112,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - A button saves the current frame as a PNG in Pictures/Nagare.
   - Remembers, per show, the audio and subtitle tracks you pick (matched by language, kind and name, so another
     release with its tracks in another order still gets the right ones) and the subtitle delay of each release.
+  - Volume boost for quiet releases, and night mode that evens out loud scenes and quiet dialogue (Android 9+).
   - Load subtitles from a file (.ass, .ssa, .srt, .vtt); a sleep timer (end of episode or 15 to 90 minutes, fading
     out); drag with two fingers to move a zoomed picture.
   - Direct (debrid) streams are cached on disk (512 MB), so seeking back doesn't download again.

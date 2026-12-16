@@ -380,11 +380,29 @@ fun LazyListScope.playbackPanel(
     onSkipMode: (SkipMode) -> Unit,
     onGesturePage: () -> Unit,
     onSources: () -> Unit,
+    boost: Int = 0,
+    night: Boolean = false,
+    onBoost: (Int) -> Unit = {},
+    onNight: (Boolean) -> Unit = {},
 ) {
     header("Speed")
     item(key = "speed") {
         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SPEEDS.forEach { s -> FilterChip(selected = chrome.speed == s, onClick = { onSpeed(s) }, label = { Text(speedLabel(s)) }) }
+        }
+    }
+    header("Sound")
+    item(key = "boost") {
+        Column {
+            Text("Volume boost, for quiet releases", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            Chips(AudioEffects.BOOST_LEVELS.map { it.label }, AudioEffects.BOOST_LEVELS[boost.coerceIn(0, AudioEffects.BOOST_LEVELS.lastIndex)].label) { n ->
+                onBoost(AudioEffects.BOOST_LEVELS.indexOfFirst { it.label == n })
+            }
+        }
+    }
+    if (AudioEffects.nightSupported) {
+        item(key = "night") {
+            SwitchLine("Night mode", night, hint = "Evens out loud scenes and quiet dialogue") { onNight(it) }
         }
     }
     header("Picture")
