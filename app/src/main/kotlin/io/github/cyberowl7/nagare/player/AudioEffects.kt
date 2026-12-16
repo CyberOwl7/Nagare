@@ -5,7 +5,6 @@ import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.media3.common.C
 
 /** A volume boost choice: its name and its gain in millibels. */
 data class SoundBoost(val label: String, val gainMb: Int)
@@ -16,7 +15,7 @@ data class SoundBoost(val label: String, val gainMb: Int)
  * effect a device refuses is left off; playback goes on without it.
  */
 class AudioEffects {
-    private var sessionId = C.AUDIO_SESSION_ID_UNSET
+    private var sessionId = NO_SESSION
     private var enhancer: LoudnessEnhancer? = null
     private var dynamics: Any? = null
 
@@ -46,11 +45,11 @@ class AudioEffects {
         enhancer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { (dynamics as? DynamicsProcessing)?.release() }
         dynamics = null
-        sessionId = C.AUDIO_SESSION_ID_UNSET
+        sessionId = NO_SESSION
     }
 
     private fun apply() {
-        if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
+        if (sessionId == NO_SESSION) return
         val gain = BOOST_LEVELS[boost].gainMb
         if (gain > 0) {
             val e = enhancer ?: runCatching { LoudnessEnhancer(sessionId) }.onFailure { Log.w(TAG, "No volume boost", it) }.getOrNull()?.also { enhancer = it }
@@ -76,6 +75,9 @@ class AudioEffects {
     }
 
     companion object {
+        /** No audio session yet (ExoPlayer's C.AUDIO_SESSION_ID_UNSET is 0 too, but it is an unstable API). */
+        private const val NO_SESSION = 0
+
         private const val TAG = "NagarePlayer"
 
         val BOOST_LEVELS = listOf(SoundBoost("Off", 0), SoundBoost("Low", 300), SoundBoost("Medium", 600), SoundBoost("High", 1000))
