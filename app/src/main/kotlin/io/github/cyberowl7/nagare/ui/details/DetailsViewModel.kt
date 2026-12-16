@@ -79,7 +79,12 @@ data class DetailsState(
     val alertsMuted: Boolean = false,
     /** How much of an episode counts as watched (Settings). */
     val completionThreshold: Float = ProgressRules.DEFAULT_COMPLETION_THRESHOLD,
+    /** The "Rate it?" card was closed for this show. */
+    val ratePromptDismissed: Boolean = false,
 ) {
+    /** A finished show without a score asks for one, until rated or closed. */
+    val askToRate: Boolean get() = entry?.status == ListStatus.COMPLETED && entry?.rating == null && !ratePromptDismissed
+
     /** The episode the big play button starts. */
     val nextEpisode: Int?
         get() {
@@ -111,6 +116,7 @@ class DetailsViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val coordinator: PlaybackCoordinator,
     networks: NetworkSpeedTracker,
+    private val ratingPrompts: RatingPrompts,
     @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
@@ -119,7 +125,7 @@ class DetailsViewModel @Inject constructor(
     /** The network in use, to tell how each torrent in the stream list would play on it. */
     val networkOutlook: StateFlow<NetworkOutlook> = networks.outlook
 
-    private val local = MutableStateFlow(DetailsState())
+    private val local = MutableStateFlow(DetailsState(ratePromptDismissed = ratingPrompts.dismissed(route.id)))
     private val events = Channel<DetailsEvent>(Channel.BUFFERED)
     val eventFlow = events.receiveAsFlow()
     private var streamJob: Job? = null
@@ -264,6 +270,14 @@ class DetailsViewModel @Inject constructor(
     fun setProgress(progress: Int) = withAnime { library.setProgress(it, progress) }
 
     fun removeFromList() = withAnime { library.remove(it.id) }
+
+    /** The user's score out of 10; null clears it. Rating also retires the "Rate it?" card. */
+    fun setScore(score: Double?) = withAnime { library.setScore(it, score) }
+
+    fun dismissRatePrompt() {
+        ratingPrompts.dismiss(animeId)
+        local.update { it.copy(ratePromptDismissed = true) }
+    }
 
     /** Marks [episode] watched, or unwatched when it shows as watched (by its mark, or by the list's progress). */
     private val _staged = MutableStateFlow<Map<Int, Boolean>>(emptyMap())

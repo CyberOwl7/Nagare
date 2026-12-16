@@ -75,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -150,6 +151,8 @@ class PlayerChrome {
     var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
     /** How long until a timed sleep timer pauses, updated each second. */
     var sleepLeftMs by mutableLongStateOf(0L)
+    /** The volume boost ([AudioEffects.BOOST_LEVELS] index), for this sitting. */
+    var boost by mutableIntStateOf(0)
     /** Where the zoomed picture is moved to, in pixels from the middle ([PlayerActions.pan]). */
     var panX by mutableFloatStateOf(0f)
     var panY by mutableFloatStateOf(0f)

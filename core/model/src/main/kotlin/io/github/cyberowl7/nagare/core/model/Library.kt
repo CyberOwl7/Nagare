@@ -17,7 +17,10 @@ data class LibraryEntry(
     val score: Double? = null,
     /** Last change, epoch millis. */
     val updatedAt: Long,
-)
+) {
+    /** The user's score out of 10, when they gave one (a cleared score waits as 0 until synced). */
+    val rating: Double? get() = score?.takeIf { it > 0 }
+}
 
 /** Local playback state for one episode. */
 data class EpisodeProgress(

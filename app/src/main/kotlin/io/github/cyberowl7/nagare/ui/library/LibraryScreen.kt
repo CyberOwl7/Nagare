@@ -58,6 +58,15 @@ import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.PlanningPick
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Casino
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.TitleQuery
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,6 +92,8 @@ data class LibraryState(
     val pendingSync: Int = 0,
     val account: Account? = null,
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
+    /** The genres watched most, for "Pick something for me". */
+    val favouriteGenres: List<String> = emptyList(),
 )
 
 @HiltViewModel
@@ -91,10 +102,13 @@ class LibraryViewModel @Inject constructor(
     sync: SyncRepository,
     accounts: AccountRepository,
     settings: SettingsRepository,
+    activity: ActivityRepository,
     private val syncRequester: SyncRequester,
 ) : ViewModel() {
-    val state: StateFlow<LibraryState> = combine(library.library, sync.pendingCount, accounts.account, settings.settings) { items, pending, account, s ->
-        LibraryState(items, pending, account, s.titleLanguage)
+    val state: StateFlow<LibraryState> = combine(
+        library.library, sync.pendingCount, accounts.account, settings.settings, activity.stats.map { it.topGenres }.distinctUntilChanged(),
+    ) { items, pending, account, s, genres ->
+        LibraryState(items, pending, account, s.titleLanguage, genres)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     /**
@@ -226,7 +240,7 @@ private fun StatusPage(
             LibrarySort.UPDATED -> list.sortedByDescending { it.entry.updatedAt }
             LibrarySort.TITLE -> list.map { it.anime!!.title.preferred(state.titleLanguage).lowercase() to it }
                 .sortedBy { it.first }.map { it.second }
-            LibrarySort.SCORE -> list.sortedByDescending { it.entry.score ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
+            LibrarySort.SCORE -> list.sortedByDescending { it.entry.rating ?: it.anime!!.averageScore?.div(10.0) ?: 0.0 }
             LibrarySort.AIRING -> list.sortedBy { it.anime!!.nextAiringAtEpochSec ?: Long.MAX_VALUE }
         }
         if (searching) {
@@ -277,6 +291,11 @@ private fun StatusPage(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            if (status == ListStatus.PLANNING && !searching && items.size > 1) {
+                item(key = "pick", span = { GridItemSpan(maxLineSpan) }) {
+                    PickForMe(items.mapNotNull { it.anime }, state.favouriteGenres, state.titleLanguage, onOpen)
+                }
+            }
             items(items, key = { it.entry.anilistId }) { item ->
                 val anime = item.anime!!
                 val watched = item.entry.progress
@@ -335,4 +354,48 @@ private fun NoMatches(
         }
         Button(onClick = { onSearchDiscover(query) }, modifier = Modifier.padding(top = 16.dp)) { Text("Search AniList") }
     }
+}
+
+/** "Pick something for me": a show from the list at random, weighted by its score and the user's favourite genres. */
+@Composable
+private fun PickForMe(shows: List<Anime>, favouriteGenres: List<String>, lang: TitleLanguage, onOpen: (Int) -> Unit) {
+    var picked by remember { mutableStateOf<Anime?>(null) }
+    androidx.compose.material3.OutlinedButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres) }, modifier = Modifier.fillMaxWidth()) {
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Casino, null)
+        Text("Pick something for me", modifier = Modifier.padding(start = 8.dp))
+    }
+    val show = picked ?: return
+    io.github.cyberowl7.nagare.ui.components.SlideAlertDialog(
+        onDismissRequest = { picked = null },
+        title = { Text("How about this?") },
+        text = {
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                io.github.cyberowl7.nagare.ui.components.Artwork(
+                    show.coverUrl,
+                    Modifier.size(width = 72.dp, height = 102.dp).clip(MaterialTheme.shapes.small),
+                    show.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+                )
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text(show.title.preferred(lang), style = MaterialTheme.typography.titleMedium)
+                    val line = listOfNotNull(
+                        show.averageScore?.let { "★ ${it / 10.0}" },
+                        show.episodes?.let { if (it == 1) "1 episode" else "$it episodes" },
+                    ).joinToString(" · ")
+                    if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (show.genres.isNotEmpty()) {
+                        Text(show.genres.take(4).joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                picked = null
+                onOpen(show.id)
+            }) { Text("Open") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres, avoid = show.id) }) { Text("Another") }
+        },
+    )
 }

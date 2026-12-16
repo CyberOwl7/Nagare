@@ -183,6 +183,17 @@ class LibraryRepository @Inject constructor(
         save(LibraryEntry(anime.id, status, clamped, current?.score, System.currentTimeMillis()), sync)
     }
 
+    /**
+     * Sets the user's own score for a show in the library, out of 10 (AniList's POINT_10_DECIMAL); null clears it. A
+     * cleared score is kept as 0 until synced, so AniList clears it too (scoreRaw 0); AniList then reports none.
+     */
+    suspend fun setScore(anime: Anime, score: Double?, sync: Boolean = true) {
+        val current = libraryDao.get(anime.id)?.toModel() ?: return
+        val value = score?.coerceIn(MIN_SCORE, 10.0) ?: if (current.score != null) 0.0 else return
+        if (value == current.score) return
+        save(current.copy(score = value, updatedAt = System.currentTimeMillis()), sync)
+    }
+
     suspend fun remove(anilistId: Int, sync: Boolean = true) {
         val existing = libraryDao.get(anilistId) ?: return
         libraryDao.delete(anilistId)
@@ -205,5 +216,10 @@ class LibraryRepository @Inject constructor(
         if (!sync) return
         syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, System.currentTimeMillis()))
         syncRequester.requestSync()
+    }
+
+    private companion object {
+        /** The lowest score that counts as one; 0 means cleared. */
+        const val MIN_SCORE = 0.1
     }
 }

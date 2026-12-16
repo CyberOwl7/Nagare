@@ -66,6 +66,8 @@ class SyncRepositoryTest {
     private var refuse: Int? = null
     /** AniList answers saves with a server error, as during an outage. */
     private var savesDown = false
+    /** The scoreRaw each save sent, oldest first (null when it sent none). */
+    private val sentScores = mutableListOf<Int?>()
 
     private val show = Anime(1, AnimeTitle("Show"), episodes = 12)
 
@@ -89,6 +91,7 @@ class SyncRepositoryTest {
                     "SaveMediaListEntry" in body && save.find(body)!!.groupValues[1].toInt() == refuse ->
                         MockResponse(code = 400, body = """{"errors":[{"message":"Validation error.","status":400}],"data":null}""")
                     "SaveMediaListEntry" in body -> {
+                        sentScores += Regex(""""scoreRaw":(\d+)""").find(body)?.groupValues?.get(1)?.toInt()
                         val (mediaId, status, progress) = save.find(body)!!.destructured
                         val id = remote[mediaId.toInt()]?.first ?: nextRemoteId++
                         remote[mediaId.toInt()] = Triple(id, status, progress.toInt())
@@ -155,6 +158,23 @@ class SyncRepositoryTest {
         // The pulled anime is cached, so it shows in the library offline.
         assertThat(entries.size).isEqualTo(2)
         assertThat(library.library.first().first { it.entry.anilistId == 2 }.anime?.title?.romaji).isEqualTo("Anime 2")
+    }
+
+    @Test
+    fun `a score is sent out of 100, and clearing it sends 0`() = runBlocking {
+        login()
+        library.setStatus(show, ListStatus.COMPLETED)
+        library.setScore(show, 8.0)
+        assertThat(library.entry(show.id).first()?.rating).isEqualTo(8.0)
+        sync.sync()
+        assertThat(sentScores.last()).isEqualTo(80)
+        library.setScore(show, null)
+        assertThat(library.entry(show.id).first()?.rating).isNull()
+        sync.sync()
+        assertThat(sentScores.last()).isEqualTo(0)
+        // Not in the library: nothing to rate.
+        library.setScore(Anime(99, AnimeTitle("Other")), 5.0)
+        assertThat(library.entry(99).first()).isNull()
     }
 
     @Test

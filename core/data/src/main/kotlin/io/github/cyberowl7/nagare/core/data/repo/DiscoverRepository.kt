@@ -17,7 +17,7 @@ class DiscoverRepository @Inject constructor(private val aniList: AniListClient)
      */
     suspend fun suggestions(library: List<LibraryItem>, limit: Int = 30): List<Suggestion> {
         val seeds = library
-            .filter { it.anime != null && it.entry.status in SEED_STATUSES && (it.entry.score ?: 10.0) >= 6.0 }
+            .filter { it.anime != null && it.entry.status in SEED_STATUSES && (it.entry.rating ?: 10.0) >= 6.0 }
             .sortedByDescending { it.entry.updatedAt }
             .take(15)
         if (seeds.isEmpty()) return emptyList()

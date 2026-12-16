@@ -17,10 +17,12 @@ import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /**
- * Keeps the Continue watching widget and the launcher shortcuts current while the app isn't open: every few hours
+ * Keeps the Continue watching and Airing today widgets and the launcher shortcuts current while the app isn't open: every few hours
  * (and when a widget is placed) it refreshes airing times and episode counts, when online, and redraws them from the
  * library, which an AniList sync or another device may have changed since.
  */
@@ -35,9 +37,18 @@ class ContinueRefreshWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         // Offline or AniList slow: the library as it is still updates the widget.
         attempt { withTimeoutOrNull(REFRESH_TIMEOUT_MS) { activity.refresh() } }
-        val entries = attempt { ContinueEntry.of(activity.feed.first().unfinished, settings.current().titleLanguage) }.getOrNull()
-            ?: return Result.success()
-        launcher.update(entries)
+        val lang = attempt { settings.current().titleLanguage }.getOrNull() ?: return Result.success()
+        val feed = attempt { activity.feed.first() }.getOrNull() ?: return Result.success()
+        launcher.update(ContinueEntry.of(feed.unfinished, lang))
+        // Airing today: what already aired today (from AniList, when online) and the next airings of each show.
+        val zone = ZoneId.systemDefault()
+        val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()
+        val aired = attempt { withTimeoutOrNull(REFRESH_TIMEOUT_MS) { activity.airedSince(startOfDay) } }.getOrNull()
+            ?.map { TodayEntry(it.anime.id, it.anime.title.preferred(lang), it.episode, it.airingAtSec) }
+        val upcoming = feed.upcoming.map { TodayEntry(it.anime.id, it.anime.title.preferred(lang), it.episode, it.airingAtEpochSec) }
+        // Offline, today's aired ones stored earlier stay.
+        val kept = aired ?: TodayStore.read(applicationContext).filter { it.atEpochSec in startOfDay..(System.currentTimeMillis() / 1000) }
+        TodayWidget.update(applicationContext, kept + upcoming)
         return Result.success()
     }
 

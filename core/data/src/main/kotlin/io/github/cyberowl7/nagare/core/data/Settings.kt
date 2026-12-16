@@ -232,6 +232,8 @@ data class AppSettings(
      * on only while playing or loading.
      */
     val keepScreenOn: Boolean = false,
+    /** Night mode: loud scenes are evened out with quiet dialogue (a compressor on the player's sound, Android 9+). */
+    val nightMode: Boolean = false,
     /** How far the notification's and the picture-in-picture window's seek buttons jump, in seconds. */
     val seekStepSeconds: Int = 10,
     val notification: PlayerNotification = PlayerNotification(),
@@ -384,6 +386,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val pipOnBack = booleanPreferencesKey("pip_on_back")
         val pipSeekButtons = booleanPreferencesKey("pip_seek_buttons")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
+        val nightMode = booleanPreferencesKey("night_mode")
         val seekStep = intPreferencesKey("seek_step_s")
         val notifEnabled = booleanPreferencesKey("notif_enabled")
         val notifSeek = booleanPreferencesKey("notif_seek")
@@ -427,6 +430,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             pipOnBack = p[K.pipOnBack] ?: d.pipOnBack,
             pipSeekButtons = p[K.pipSeekButtons] ?: d.pipSeekButtons,
             keepScreenOn = p[K.keepScreenOn] ?: d.keepScreenOn,
+            nightMode = p[K.nightMode] ?: d.nightMode,
             seekStepSeconds = p[K.seekStep] ?: d.seekStepSeconds,
             notification = PlayerNotification(
                 enabled = p[K.notifEnabled] ?: d.notification.enabled,
@@ -627,6 +631,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setPipOnBack(v: Boolean) = store.edit { it[K.pipOnBack] = v }
     suspend fun setPipSeekButtons(v: Boolean) = store.edit { it[K.pipSeekButtons] = v }
     suspend fun setKeepScreenOn(v: Boolean) = store.edit { it[K.keepScreenOn] = v }
+    suspend fun setNightMode(v: Boolean) = store.edit { it[K.nightMode] = v }
     suspend fun setSeekStepSeconds(v: Int) = store.edit { it[K.seekStep] = v.coerceIn(1, 120) }
     suspend fun setPlayerGestures(v: PlayerGestures) = store.edit {
         it[K.playerGestures] = v.swipes

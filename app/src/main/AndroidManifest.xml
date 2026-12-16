@@ -98,6 +98,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_continue_info" />
         </receiver>
+        <!-- Home-screen widget: today's airings (launcher/TodayWidget). -->
+        <receiver
+            android:name=".launcher.TodayWidget"
+            android:exported="false"
+            android:label="@string/widget_today_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.appwidget.action.APPWIDGET_ENABLED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_info" />
+        </receiver>
 
         <!-- Shares saved video frames on Android 8-9. -->
         <provider
