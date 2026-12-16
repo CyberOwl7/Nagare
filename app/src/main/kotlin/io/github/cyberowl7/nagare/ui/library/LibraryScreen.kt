@@ -64,6 +64,7 @@ import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Casino
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
