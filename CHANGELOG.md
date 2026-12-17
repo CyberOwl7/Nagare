@@ -3,6 +3,33 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.20 - 2026-12-17
+
+### Added
+- Update check: Nagare looks for a new version on GitHub twice a day at most and offers it (Download, or Skip this
+  version); Settings → About has Check for updates.
+- Find subtitles online in the player's Audio & subtitles panel: the subtitles your addons offer for the episode,
+  including a subtitles addon such as OpenSubtitles, which can now be added in Stream sources.
+- A notification when a background download gives up (no room on the phone, or it kept failing).
+- Rate shows: a "Rate it?" card on a finished show's page (one tap on a star, or Not now), and Your score in the list
+  menu to change or clear it. Scores sync to AniList; clearing one clears it there too. The list button shows it.
+- Volume boost (Off, Low, Medium, High) and night mode, which evens out loud scenes and quiet dialogue (Android 9+), in
+  the player's Playback panel. Night mode is remembered; the boost lasts while the player is open.
+- "Airing today" home-screen widget: today's episodes of your shows by time, the ones already out marked, a tap
+  opens the show.
+- "Pick something for me" at the top of the Planning list: a show at random, likelier the better rated and the more
+  of your most watched genres it has; Another for a new pick.
+
+### Changed
+- Stream addons on your home network (plain `http://` addresses) work.
+- Background downloads stop when the torrent stops with an error or gets nothing for 10 minutes, and check for free
+  space first, instead of waiting until Android stops them.
+
+### Fixed
+- A tap on the Airing today or Continue watching widget could open another show when both widgets were placed.
+- A show's "Rate it?" card could come back after being closed, once many had been closed.
+- Other apps can no longer start an episode through Nagare (opening a show page still works).
+
 ## 0.7.19 - 2026-12-15
 
 ### Changed
