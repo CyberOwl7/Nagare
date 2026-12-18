@@ -90,6 +90,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheEvictor
@@ -156,6 +157,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(30_000)
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
+
+    /** The playing stream's headers (an addon's proxyHeaders); sent with its requests, never to online subtitles. */
+    @Volatile private var streamHeaders: Map<String, String> = emptyMap()
+
+    /** Online subtitle files picked this sitting: another host, so the stream's headers (credentials) stay off them. */
+    private val foreignUris = java.util.concurrent.ConcurrentHashMap.newKeySet<Uri>()
 
     private val chrome = PlayerChrome()
     /** Set from what's remembered for the show's release ([Remembered]); for a release that can't be told, kept while the player is open. */
@@ -331,7 +338,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        val upstream = DefaultDataSource.Factory(this, httpFactory)
+        val http = ResolvingDataSource.Factory(httpFactory) { spec ->
+            val headers = streamHeaders
+            if (headers.isEmpty() || spec.uri in foreignUris) spec else spec.withAdditionalHeaders(headers)
+        }
+        val upstream = DefaultDataSource.Factory(this, http)
         val cached = CacheDataSource.Factory()
             .setCache(MediaCache.get(this))
             .setUpstreamDataSourceFactory(upstream)
@@ -533,7 +544,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Found for the episode before; a reconnect is the same episode.
         if (!media.reconnected) chrome.onlineSubtitles = null
         lastChapter = null
-        httpFactory.setDefaultRequestProperties(media.headers)
+        streamHeaders = media.headers
         chrome.firstFrame = false
         p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
@@ -640,7 +651,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** Loads [link] like a file from the phone (it replaces one loaded before). */
     private fun loadOnlineSubtitle(link: SubtitleLink) {
-        addSubtitle(link.url.toUri(), onlineSubtitleMimeType(link.url), "${subtitleLanguage(link.lang)} · ${link.addonName}")
+        val uri = link.url.toUri()
+        foreignUris += uri
+        addSubtitle(uri, onlineSubtitleMimeType(link.url), "${subtitleLanguage(link.lang)} · ${link.addonName}")
     }
 
     /** Whether an episode is loaded and playing far enough to take a subtitle file. */

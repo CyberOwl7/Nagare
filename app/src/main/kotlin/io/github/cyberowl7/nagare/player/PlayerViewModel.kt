@@ -247,7 +247,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Finds the streams for an auto request and picks the best; null (with the error shown) when there's none. */
     private suspend fun resolve(r: PlaybackRequest): PlaybackRequest? {
-        if (addons.enabledAddons().isEmpty()) {
+        if (!addons.hasStreamSource()) {
             _state.update { it.copy(resolving = false, error = "No stream sources yet. Add a Stremio addon in Settings → Stream sources.") }
             return null
         }

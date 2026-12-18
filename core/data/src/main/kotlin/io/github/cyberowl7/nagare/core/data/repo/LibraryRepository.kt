@@ -185,11 +185,18 @@ class LibraryRepository @Inject constructor(
 
     /**
      * Sets the user's own score for a show in the library, out of 10 (AniList's POINT_10_DECIMAL); null clears it. A
-     * cleared score is kept as 0 until synced, so AniList clears it too (scoreRaw 0); AniList then reports none.
+     * cleared score is kept as 0 until synced, so AniList clears it too (scoreRaw 0); AniList then reports none. An
+     * entry AniList doesn't have from here yet clears to none: a 0 pushed at a later login would wipe a score set on
+     * the website.
      */
     suspend fun setScore(anime: Anime, score: Double?, sync: Boolean = true) {
-        val current = libraryDao.get(anime.id)?.toModel() ?: return
-        val value = score?.coerceIn(MIN_SCORE, 10.0) ?: if (current.score != null) 0.0 else return
+        val entity = libraryDao.get(anime.id) ?: return
+        val current = entity.toModel()
+        val value = score?.coerceIn(MIN_SCORE, 10.0) ?: when {
+            current.rating == null -> return
+            sync && entity.remoteId != null -> 0.0
+            else -> null
+        }
         if (value == current.score) return
         save(current.copy(score = value, updatedAt = System.currentTimeMillis()), sync)
     }

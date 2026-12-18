@@ -73,7 +73,7 @@ class ReleaseRepository @Inject constructor(
         val plan = ReleaseAlerts.plan(shows, muted, snapshots, posted, nowSec, alertSettings)
 
         val alerts = plan.alerts.toMutableList()
-        if (plan.streamChecks.isNotEmpty() && addons.enabledAddons().isNotEmpty()) {
+        if (plan.streamChecks.isNotEmpty() && addons.hasStreamSource()) {
             // A few at a time: one by one, a slow addon (up to its timeout per check) could push a run past
             // WorkManager's limit, and then nothing is recorded and the next run repeats it all.
             val permits = Semaphore(PARALLEL_STREAM_CHECKS)

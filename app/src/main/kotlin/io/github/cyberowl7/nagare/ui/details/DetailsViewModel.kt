@@ -191,7 +191,7 @@ class DetailsViewModel @Inject constructor(
      */
     private fun preloadNextUp() = viewModelScope.launch {
         attempt {
-            if (!settings.current().autoPickStream || addons.enabledAddons().isEmpty()) return@attempt
+            if (!settings.current().autoPickStream || !addons.hasStreamSource()) return@attempt
             val s = state.first { it.anime != null }
             val anime = s.anime ?: return@attempt
             val episode = s.nextEpisode ?: return@attempt
@@ -243,7 +243,7 @@ class DetailsViewModel @Inject constructor(
         streamJob = viewModelScope.launch {
             val last = library.lastStreamKey(animeId, episode)
             val sheet = attempt {
-                if (addons.enabledAddons().isEmpty()) {
+                if (!addons.hasStreamSource()) {
                     StreamSheet(episode, loading = false, noAddons = true)
                 } else {
                     val r = streams.streams(animeId, episode)
