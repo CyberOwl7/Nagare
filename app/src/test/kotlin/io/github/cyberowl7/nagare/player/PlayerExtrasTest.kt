@@ -17,6 +17,15 @@ class PlayerExtrasTest {
     }
 
     @Test
+    fun `online subtitles are typed by the URL's extension, query left out, SubRip without one`() {
+        assertThat(onlineSubtitleMimeType("https://s.example/a.vtt")).isEqualTo(MimeTypes.TEXT_VTT)
+        assertThat(onlineSubtitleMimeType("https://s.example/a.ASS?token=1")).isEqualTo(MimeTypes.TEXT_SSA)
+        assertThat(onlineSubtitleMimeType("https://s.example/a.ttml")).isEqualTo(MimeTypes.APPLICATION_TTML)
+        assertThat(onlineSubtitleMimeType("https://subs.example/en/download/file/1234")).isEqualTo(MimeTypes.APPLICATION_SUBRIP)
+        assertThat(onlineSubtitleMimeType("https://subs.v1.example/file")).isEqualTo(MimeTypes.APPLICATION_SUBRIP)
+    }
+
+    @Test
     fun `a zoomed picture moves only as far as the zoom adds`() {
         assertThat(panLimits(1000, 500, 1f)).isEqualTo(0f to 0f)
         assertThat(panLimits(1000, 500, 2f)).isEqualTo(500f to 250f)

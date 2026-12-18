@@ -106,7 +106,7 @@ class LibraryViewModel @Inject constructor(
     private val syncRequester: SyncRequester,
 ) : ViewModel() {
     val state: StateFlow<LibraryState> = combine(
-        library.library, sync.pendingCount, accounts.account, settings.settings, activity.stats.map { it.topGenres }.distinctUntilChanged(),
+        library.library, sync.pendingCount, accounts.account, settings.settings, activity.stats.map { it.topGenres }.distinctUntilChanged().flowOn(Dispatchers.Default),
     ) { items, pending, account, s, genres ->
         LibraryState(items, pending, account, s.titleLanguage, genres)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())

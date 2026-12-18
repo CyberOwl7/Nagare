@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -120,7 +119,7 @@ object ReleaseNotifier {
                 (title + if (settings.alerts.whenStreamable) " · you'll hear when a good stream is up" else "")
             is ReleaseAlert.Streamable -> "Episode ${alert.episode} is ready to watch" to "$title · ${PlayerViewModel.describe(alert.stream)}"
         }
-        val open = pending(context, alert.anime.id, null, requestCode = alert.key.hashCode())
+        val open = ShowIntents.pending(context, alert.anime.id, null, ShowIntents.FROM_RELEASE, requestCode = alert.key.hashCode())
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(heading)
@@ -130,24 +129,12 @@ object ReleaseNotifier {
             .setAutoCancel(true)
             .setCategory(if (alert is ReleaseAlert.Reminder) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_RECOMMENDATION)
         if (alert !is ReleaseAlert.Reminder) {
-            builder.addAction(0, context.getString(R.string.play), pending(context, alert.anime.id, alert.episode, requestCode = alert.key.hashCode() + 1))
+            builder.addAction(0, context.getString(R.string.play), ShowIntents.pending(context, alert.anime.id, alert.episode, ShowIntents.FROM_RELEASE, requestCode = alert.key.hashCode() + 1))
         }
         // "Ready" replaces "out" for the same episode; reminders have their own slot. A notification is known by its
         // tag and id together, so one show's never replaces another's (an id built from both overflowed).
         val tag = "release-${alert.anime.id}" + if (alert is ReleaseAlert.Reminder) "-reminder" else ""
         postNotification(context, tag, alert.episode, builder.build())
-    }
-
-    /** Opens the show page of [animeId] and, given an [episode], plays it. */
-    internal fun pending(
-        context: Context,
-        animeId: Int,
-        episode: Int?,
-        requestCode: Int,
-        from: String = ShowIntents.FROM_RELEASE,
-    ): PendingIntent {
-        val intent = ShowIntents.open(context, animeId, episode, from)
-        return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }
 

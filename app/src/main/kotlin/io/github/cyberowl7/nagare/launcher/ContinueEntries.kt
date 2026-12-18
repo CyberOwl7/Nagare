@@ -6,8 +6,6 @@ import android.content.Intent
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
 
 /** One show to continue, as the launcher shortcuts and the home-screen widget show it. */
 @Serializable
@@ -18,13 +16,8 @@ data class ContinueEntry(val animeId: Int, val title: String, val episode: Int, 
     /** Opens the show and starts [episode], as the Continue watching bar's play button does. */
     fun playIntent(context: Context): Intent = ShowIntents.open(context, animeId, episode, ShowIntents.FROM_CONTINUE)
 
-    fun playPendingIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-        context,
-        // The data URI (ShowIntents) already keeps each show's apart; the id spreads them over request codes too.
-        animeId,
-        playIntent(context),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
+    fun playPendingIntent(context: Context): PendingIntent =
+        ShowIntents.pending(context, animeId, episode, ShowIntents.FROM_CONTINUE, requestCode = animeId)
 
     companion object {
         /** How many shows the shortcuts and the widget offer. */
@@ -37,17 +30,4 @@ data class ContinueEntry(val animeId: Int, val title: String, val episode: Int, 
 }
 
 /** The latest entries, kept for the widget, which may update while the app isn't running. */
-internal object ContinueStore {
-    private const val PREFS = "continue_widget"
-    private const val KEY = "entries"
-    private val json = Json { ignoreUnknownKeys = true }
-
-    fun read(context: Context): List<ContinueEntry> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
-        return runCatching { json.decodeFromString(ListSerializer(ContinueEntry.serializer()), raw) }.getOrDefault(emptyList())
-    }
-
-    fun write(context: Context, entries: List<ContinueEntry>) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json.encodeToString(ListSerializer(ContinueEntry.serializer()), entries)).apply()
-    }
-}
+internal val ContinueStore = WidgetStore("continue_widget", ContinueEntry.serializer())

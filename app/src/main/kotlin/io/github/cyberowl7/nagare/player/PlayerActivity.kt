@@ -90,6 +90,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheEvictor
@@ -156,6 +157,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(30_000)
         .setReadTimeoutMs(120_000) // torrent pieces can take a while to arrive
+
+    /** The playing stream's headers (an addon's proxyHeaders); sent with its requests, never to online subtitles. */
+    @Volatile private var streamHeaders: Map<String, String> = emptyMap()
+
+    /** Online subtitle files picked this sitting: another host, so the stream's headers (credentials) stay off them. */
+    private val foreignUris = java.util.concurrent.ConcurrentHashMap.newKeySet<Uri>()
 
     private val chrome = PlayerChrome()
     /** Set from what's remembered for the show's release ([Remembered]); for a release that can't be told, kept while the player is open. */
@@ -331,7 +338,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        val upstream = DefaultDataSource.Factory(this, httpFactory)
+        val http = ResolvingDataSource.Factory(httpFactory) { spec ->
+            val headers = streamHeaders
+            if (headers.isEmpty() || spec.uri in foreignUris) spec else spec.withAdditionalHeaders(headers)
+        }
+        val upstream = DefaultDataSource.Factory(this, http)
         val cached = CacheDataSource.Factory()
             .setCache(MediaCache.get(this))
             .setUpstreamDataSourceFactory(upstream)
@@ -533,7 +544,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Found for the episode before; a reconnect is the same episode.
         if (!media.reconnected) chrome.onlineSubtitles = null
         lastChapter = null
-        httpFactory.setDefaultRequestProperties(media.headers)
+        streamHeaders = media.headers
         chrome.firstFrame = false
         p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
@@ -613,7 +624,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** Adds the subtitle file at [uri] to the episode playing, and picks it. */
     private fun loadSubtitleFile(uri: Uri) {
-        if (player?.currentMediaItem == null || loadedGeneration == -1) {
+        if (!canAddSubtitle()) {
             showMessage("Wait for the episode to start, then load the file")
             return
         }
@@ -640,12 +651,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** Loads [link] like a file from the phone (it replaces one loaded before). */
     private fun loadOnlineSubtitle(link: SubtitleLink) {
-        if (player?.currentMediaItem == null || loadedGeneration == -1) return
-        addSubtitle(link.url.toUri(), link.mimeType, "${subtitleLanguage(link.lang)} · ${link.addonName}")
+        val uri = link.url.toUri()
+        foreignUris += uri
+        addSubtitle(uri, onlineSubtitleMimeType(link.url), "${subtitleLanguage(link.lang)} · ${link.addonName}")
     }
+
+    /** Whether an episode is loaded and playing far enough to take a subtitle file. */
+    private fun canAddSubtitle() = player?.currentMediaItem != null && loadedGeneration != -1
 
     /** Adds the subtitles at [uri] to the episode playing, prepared again where it was, and picks them once they show. */
     private fun addSubtitle(uri: Uri, mime: String, label: String) {
+        if (!canAddSubtitle()) return
         val p = player ?: return
         val current = p.currentMediaItem ?: return
         val config = MediaItem.SubtitleConfiguration.Builder(uri)
@@ -1396,8 +1412,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     boost = c.boost,
                     night = settings.nightMode,
                     onBoost = { level ->
+                        c.boost = level
                         audioEffects.boost = level
-                        c.boost = audioEffects.boost
                     },
                     onNight = { on ->
                         // At once; the setting follows.
@@ -1636,8 +1652,13 @@ internal fun subtitleMimeType(name: String): String? = when (name.substringAfter
     "ass", "ssa" -> androidx.media3.common.MimeTypes.TEXT_SSA
     "srt" -> androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
     "vtt" -> androidx.media3.common.MimeTypes.TEXT_VTT
+    "ttml", "dfxp", "xml" -> androidx.media3.common.MimeTypes.APPLICATION_TTML
     else -> null
 }
+
+/** An online subtitle's MIME type, from its URL's extension; SubRip when it has none (what subtitle addons serve). */
+internal fun onlineSubtitleMimeType(url: String): String =
+    subtitleMimeType(url.substringBefore('?').substringAfterLast('/')) ?: androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
 
 /**
  * How far a picture of [width]×[height] px zoomed by [zoom] can move from the middle each way before an edge comes in:

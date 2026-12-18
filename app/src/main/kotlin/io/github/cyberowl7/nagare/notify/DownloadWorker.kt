@@ -189,27 +189,23 @@ class DownloadWorker @AssistedInject constructor(
     }
 
     private fun notifyDone(request: PlaybackRequest) {
-        ensureChannel(applicationContext)
-        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, request.episode, doneTag(request).hashCode(), ShowIntents.FROM_DOWNLOAD)
-        val n = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${request.title} is downloaded")
-            .setContentText("Ready to play, no waiting")
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        postNotification(applicationContext, doneTag(request), DONE_ID, n)
+        postDone(request, request.episode, "${request.title} is downloaded", "Ready to play, no waiting")
     }
 
     /** A download that gave up: on the same slot as "downloaded", so a later success replaces it. */
     private fun notifyFailed(request: PlaybackRequest, reason: String) {
+        postDone(request, null, "Couldn't download ${request.title}", reason)
+    }
+
+    /** Given an [episode], a tap plays it; without, it opens the show (the data URI keeps the two apart). */
+    private fun postDone(request: PlaybackRequest, episode: Int?, title: String, text: String) {
         ensureChannel(applicationContext)
-        val open = ReleaseNotifier.pending(applicationContext, request.anilistId, null, doneTag(request).hashCode() + 1, ShowIntents.FROM_DOWNLOAD)
+        val open = ShowIntents.pending(applicationContext, request.anilistId, episode, ShowIntents.FROM_DOWNLOAD, requestCode = doneTag(request).hashCode())
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Couldn't download ${request.title}")
-            .setContentText(reason)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

@@ -49,22 +49,14 @@ class StremioAddonClient(private val http: OkHttpClient) {
         var streamPrefixes = emptyList<String>()
         var subtitles = false
         (root["resources"] as? JsonArray)?.forEach { resource ->
-            when (resource) {
-                is JsonPrimitive -> {
-                    if (resource.contentOrNull == "stream") {
-                        streamTypes = topTypes
-                        streamPrefixes = topPrefixes
-                    }
-                    if (resource.contentOrNull == "subtitles") subtitles = true
+            // A resource is a name, or an object with its own types and id prefixes.
+            val detail = resource as? JsonObject
+            when ((resource as? JsonPrimitive)?.contentOrNull ?: detail?.string("name")) {
+                "stream" -> {
+                    streamTypes = detail?.stringList("types")?.ifEmpty { null } ?: topTypes
+                    streamPrefixes = if (detail != null && "idPrefixes" in detail) detail.stringList("idPrefixes") else topPrefixes
                 }
-                is JsonObject -> {
-                    if (resource.string("name") == "stream") {
-                        streamTypes = resource.stringList("types").ifEmpty { topTypes }
-                        streamPrefixes = if ("idPrefixes" in resource) resource.stringList("idPrefixes") else topPrefixes
-                    }
-                    if (resource.string("name") == "subtitles") subtitles = true
-                }
-                else -> Unit
+                "subtitles" -> subtitles = true
             }
         }
         return Addon(
@@ -81,10 +73,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
     }
 
     suspend fun fetchStreams(addon: Addon, query: StreamQuery): List<Stream> {
-        val id = URLEncoder.encode(query.id, "UTF-8").replace("%3A", ":")
-        val body = get("${addon.transportUrl}/stream/${query.type}/$id.json")
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw IOException("Bad stream response", it) }
-        val streams = root["streams"] as? JsonArray ?: return emptyList()
+        val streams = fetchResource(addon, "stream", query)["streams"] as? JsonArray ?: return emptyList()
         return streams.mapNotNull { (it as? JsonObject)?.let { obj -> parseStream(addon, obj) } }
     }
 
@@ -134,11 +123,14 @@ class StremioAddonClient(private val http: OkHttpClient) {
     }
 
     /** Subtitles for an episode from the addon's "subtitles" resource; empty when it has none for it. */
-    suspend fun fetchSubtitles(addon: Addon, query: StreamQuery): List<SubtitleLink> {
+    suspend fun fetchSubtitles(addon: Addon, query: StreamQuery): List<SubtitleLink> =
+        parseSubtitles(addon, fetchResource(addon, "subtitles", query)["subtitles"])
+
+    /** The addon's [resource] for [query] (`/stream/series/kitsu:1:5.json`), as JSON. */
+    private suspend fun fetchResource(addon: Addon, resource: String, query: StreamQuery): JsonObject {
         val id = URLEncoder.encode(query.id, "UTF-8").replace("%3A", ":")
-        val body = get("${addon.transportUrl}/subtitles/${query.type}/$id.json")
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw IOException("Bad subtitles response", it) }
-        return parseSubtitles(addon, root["subtitles"])
+        val body = get("${addon.transportUrl}/$resource/${query.type}/$id.json")
+        return runCatching { json.parseToJsonElement(body).jsonObject }.getOrElse { throw IOException("Bad $resource response", it) }
     }
 
     /** A Stremio subtitles list: `[{"id", "url", "lang"}]`; entries without an http(s) URL are skipped. */

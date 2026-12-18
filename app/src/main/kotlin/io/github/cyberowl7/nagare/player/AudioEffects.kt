@@ -22,12 +22,15 @@ class AudioEffects {
     /** How much louder ([BOOST_LEVELS] index; 0 is off). */
     var boost = 0
         set(value) {
-            field = value.coerceIn(0, BOOST_LEVELS.lastIndex)
+            val level = value.coerceIn(0, BOOST_LEVELS.lastIndex)
+            if (level == field) return
+            field = level
             apply()
         }
 
     var night = false
         set(value) {
+            if (value == field) return
             field = value
             apply()
         }

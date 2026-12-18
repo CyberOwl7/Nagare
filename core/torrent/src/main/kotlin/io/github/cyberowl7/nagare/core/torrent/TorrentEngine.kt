@@ -814,7 +814,7 @@ class TorrentEngine(
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             // Checked before fetching: a full disk would otherwise stop libtorrent with a file error part way.
-            if (!fitsOnDisk(hash, file.size)) {
+            if (!fitsOnDisk(hash, handle, file.index, file.size)) {
                 throw NotEnoughSpaceException("Not enough free space for ${file.size / (1L shl 20)} MB (keeping ${MIN_FREE_BYTES shr 30} GB free)")
             }
             synchronized(claimLock) {
@@ -847,10 +847,11 @@ class TorrentEngine(
                 val error = st.errorCode()
                 if (error.isError) {
                     val message = error.message.orEmpty()
-                    if (message.contains("space", ignoreCase = true)) throw NotEnoughSpaceException("The disk is full: $message")
+                    if (error.value == ENOSPC || message.contains("space", ignoreCase = true)) throw NotEnoughSpaceException("The disk is full: $message")
                     throw IOException("Download stopped: $message")
                 }
-                if (watch.stalled(done, yielding, System.currentTimeMillis())) {
+                // Bytes arriving, not pieces finished: a slow download spread over big pieces can finish none for long.
+                if (watch.stalled(st.totalPayloadDownload(), yielding, System.currentTimeMillis())) {
                     throw IOException("No progress for ${DOWNLOAD_STALL_MS / 60_000} minutes (${st.numPeers()} peers)")
                 }
                 // Wakes early when a stream starts or ends, so the download never holds back a starting stream.
@@ -932,7 +933,7 @@ class TorrentEngine(
                 val storage = info.files()
                 val head = Swarm.startupPieces(storage.fileOffset(file.index), file.size, info.pieceLength(), Swarm.PRELOAD_HEAD_BYTES).toSet()
                 // A whole file that doesn't fit stays a head-only preload.
-                val all = whole && fitsOnDisk(hash, file.size).also { fits ->
+                val all = whole && fitsOnDisk(hash, handle, file.index, file.size).also { fits ->
                     if (!fits) DebugLog.log("torrent") { "preload $hash: ${file.size} bytes don't fit on disk, fetching the start only" }
                 }
                 // The file stays wanted and only its other pieces are skipped. Pieces of a skipped file go to
@@ -1002,10 +1003,14 @@ class TorrentEngine(
         synchronized(claimLock) { owners[hash] as? Preload }?.job?.cancel()
     }
 
-    /** Whether the disk has room for the rest of [bytes] of [hash] and still [MIN_FREE_BYTES] to spare. */
-    private fun fitsOnDisk(hash: String, bytes: Long): Boolean {
+    /**
+     * Whether the disk has room for the rest of file [fileIndex] ([bytes] long) of [hash] and still [MIN_FREE_BYTES] to
+     * spare. What's had is that file's own verified pieces: the folder's size counts a batch's other episodes, and
+     * files libtorrent sized ahead, as if they were this file's.
+     */
+    private fun fitsOnDisk(hash: String, handle: TorrentHandle, fileIndex: Int, bytes: Long): Boolean {
         val dir = File(saveDir, hash).apply { mkdirs() }
-        val have = dir.walkBottomUp().filter(File::isFile).sumOf(File::length)
+        val have = runCatching { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(fileIndex) }.getOrNull() ?: 0L
         return dir.usableSpace - (bytes - have).coerceAtLeast(0) >= MIN_FREE_BYTES
     }
 
@@ -1309,6 +1314,8 @@ class TorrentEngine(
         const val WHOLE_PRELOAD_MAX_MS = 2 * 60 * 60_000L
         /** Free space a whole preload leaves on the disk. */
         const val MIN_FREE_BYTES = 1L shl 30
+        /** The system's "no space left on device" (errno 28 on Linux and Android). */
+        private const val ENOSPC = 28
         /** What a preload may download while another torrent plays: next to nothing, but its peers stay connected. */
         const val PRELOAD_HELD_BYTES_PER_SEC = 4 * 1024
         const val PRELOAD_YIELD_CHECK_MS = 1_000L

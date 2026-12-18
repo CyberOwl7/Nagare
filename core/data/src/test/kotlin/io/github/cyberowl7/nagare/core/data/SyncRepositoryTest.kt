@@ -178,6 +178,14 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun `a score cleared before AniList has the entry is none, not a 0 that a later login would push`() = runBlocking {
+        library.setStatus(show, ListStatus.COMPLETED)
+        library.setScore(show, 8.0)
+        library.setScore(show, null)
+        assertThat(db.libraryDao().get(show.id)!!.score).isNull()
+    }
+
+    @Test
     fun `remote edits win for synced entries and removals propagate`() = runBlocking {
         login()
         db.libraryDao().upsert(LibraryEntryEntity(1, "CURRENT", 2, null, 1, remoteId = 100, everSynced = true))

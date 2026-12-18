@@ -21,6 +21,9 @@ class AddonRepository @Inject constructor(
 
     suspend fun enabledAddons(): List<Addon> = dao.getAll().map { it.toModel() }.filter { it.enabled }
 
+    /** Whether an enabled addon gives streams: a subtitles-only one (OpenSubtitles) can't play anything. */
+    suspend fun hasStreamSource(): Boolean = enabledAddons().any { it.providesStreams }
+
     /** Installs (or updates) the addon at [url]. Throws [IOException] with a user-readable message on failure. */
     suspend fun add(url: String): Addon {
         val manifest = client.fetchManifest(url)

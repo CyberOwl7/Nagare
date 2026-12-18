@@ -1,18 +1,12 @@
 package io.github.cyberowl7.nagare.launcher
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
-import io.github.cyberowl7.nagare.MainActivity
 import io.github.cyberowl7.nagare.R
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -42,21 +36,7 @@ data class TodayEntry(val animeId: Int, val title: String, val episode: Int, val
 }
 
 /** What the widget draws from: kept in preferences, since it redraws without the app running. */
-internal object TodayStore {
-    private const val PREFS = "today_widget"
-    private const val KEY = "entries"
-    private val json = Json { ignoreUnknownKeys = true }
-
-    fun read(context: Context): List<TodayEntry> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
-        return runCatching { json.decodeFromString(ListSerializer(TodayEntry.serializer()), raw) }.getOrDefault(emptyList())
-    }
-
-    fun write(context: Context, entries: List<TodayEntry>) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY, json.encodeToString(ListSerializer(TodayEntry.serializer()), entries)).apply()
-    }
-}
+internal val TodayStore = WidgetStore("today_widget", TodayEntry.serializer())
 
 /**
  * Home-screen widget: today's episodes of library shows, by time, the aired ones marked. Drawn from what
@@ -65,7 +45,7 @@ internal object TodayStore {
  */
 class TodayWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val views = views(context)
+        val views = views(context, TodayStore.read(context))
         ids.forEach { manager.updateAppWidget(it, views) }
     }
 
@@ -74,64 +54,51 @@ class TodayWidget : AppWidgetProvider() {
     }
 
     companion object {
+        private class Row(val row: Int, val time: Int, val title: Int, val detail: Int)
+
         private val ROWS = listOf(
-            Triple(R.id.today_row_1, R.id.today_time_1, R.id.today_title_1) to R.id.today_detail_1,
-            Triple(R.id.today_row_2, R.id.today_time_2, R.id.today_title_2) to R.id.today_detail_2,
-            Triple(R.id.today_row_3, R.id.today_time_3, R.id.today_title_3) to R.id.today_detail_3,
-            Triple(R.id.today_row_4, R.id.today_time_4, R.id.today_title_4) to R.id.today_detail_4,
-            Triple(R.id.today_row_5, R.id.today_time_5, R.id.today_title_5) to R.id.today_detail_5,
-            Triple(R.id.today_row_6, R.id.today_time_6, R.id.today_title_6) to R.id.today_detail_6,
+            Row(R.id.today_row_1, R.id.today_time_1, R.id.today_title_1, R.id.today_detail_1),
+            Row(R.id.today_row_2, R.id.today_time_2, R.id.today_title_2, R.id.today_detail_2),
+            Row(R.id.today_row_3, R.id.today_time_3, R.id.today_title_3, R.id.today_detail_3),
+            Row(R.id.today_row_4, R.id.today_time_4, R.id.today_title_4, R.id.today_detail_4),
+            Row(R.id.today_row_5, R.id.today_time_5, R.id.today_title_5, R.id.today_detail_5),
+            Row(R.id.today_row_6, R.id.today_time_6, R.id.today_title_6, R.id.today_detail_6),
         )
 
         /** Stores [entries] and redraws every placed widget. */
         fun update(context: Context, entries: List<TodayEntry>) {
             TodayStore.write(context, entries)
-            refresh(context)
+            redrawWidgets(context, TodayWidget::class.java) { views(context, entries) }
         }
 
         fun refresh(context: Context) {
-            val manager = AppWidgetManager.getInstance(context) ?: return
-            val ids = runCatching { manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java)) }.getOrNull()
-            if (ids == null || ids.isEmpty()) return
-            manager.updateAppWidget(ids, views(context))
+            redrawWidgets(context, TodayWidget::class.java) { views(context, TodayStore.read(context)) }
         }
 
-        private fun views(context: Context): RemoteViews {
+        private fun views(context: Context, stored: List<TodayEntry>): RemoteViews {
             val now = System.currentTimeMillis() / 1000
-            val entries = TodayEntry.forDay(TodayStore.read(context), LocalDate.now(), now)
+            val entries = TodayEntry.forDay(stored, LocalDate.now(), now)
             val views = RemoteViews(context.packageName, R.layout.widget_today)
-            val openApp = PendingIntent.getActivity(
-                context, 1, Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+            val openApp = openAppPendingIntent(context, 1)
             views.setOnClickPendingIntent(R.id.today_header, openApp)
             views.setOnClickPendingIntent(R.id.today_empty, openApp)
             views.setViewVisibility(R.id.today_empty, if (entries.isEmpty()) View.VISIBLE else View.GONE)
             val timeFormat = android.text.format.DateFormat.getTimeFormat(context)
-            ROWS.forEachIndexed { i, (ids, detail) ->
-                val (row, time, title) = ids
+            ROWS.forEachIndexed { i, r ->
                 val e = entries.getOrNull(i)
                 if (e == null) {
-                    views.setViewVisibility(row, View.GONE)
+                    views.setViewVisibility(r.row, View.GONE)
                     return@forEachIndexed
                 }
                 val aired = e.atEpochSec <= now
-                views.setViewVisibility(row, View.VISIBLE)
-                views.setTextViewText(time, timeFormat.format(Date(e.atEpochSec * 1000)))
-                views.setTextViewText(title, e.title)
-                views.setTextViewText(detail, if (aired) "Ep ${e.episode} · out" else "Ep ${e.episode}")
-                views.setOnClickPendingIntent(row, openShow(context, e.animeId))
+                views.setViewVisibility(r.row, View.VISIBLE)
+                views.setTextViewText(r.time, timeFormat.format(Date(e.atEpochSec * 1000)))
+                views.setTextViewText(r.title, e.title)
+                views.setTextViewText(r.detail, if (aired) "Ep ${e.episode} · out" else "Ep ${e.episode}")
+                // Its own data URI: the Continue widget's rows use the same request codes (show ids).
+                views.setOnClickPendingIntent(r.row, ShowIntents.pending(context, e.animeId, null, ShowIntents.FROM_TODAY, requestCode = e.animeId))
             }
             return views
         }
-
-        /** Opens the show's page. */
-        private fun openShow(context: Context, animeId: Int): PendingIntent = PendingIntent.getActivity(
-            context,
-            animeId,
-            // Its own data URI: the Continue widget's rows use the same request codes (show ids).
-            ShowIntents.open(context, animeId, null, ShowIntents.FROM_TODAY),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
     }
 }
