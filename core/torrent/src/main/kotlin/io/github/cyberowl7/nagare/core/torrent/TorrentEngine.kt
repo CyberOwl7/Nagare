@@ -847,7 +847,7 @@ class TorrentEngine(
                 val error = st.errorCode()
                 if (error.isError) {
                     val message = error.message.orEmpty()
-                    if (error.value() == ENOSPC || message.contains("space", ignoreCase = true)) throw NotEnoughSpaceException("The disk is full: $message")
+                    if (error.value == ENOSPC || message.contains("space", ignoreCase = true)) throw NotEnoughSpaceException("The disk is full: $message")
                     throw IOException("Download stopped: $message")
                 }
                 // Bytes arriving, not pieces finished: a slow download spread over big pieces can finish none for long.
