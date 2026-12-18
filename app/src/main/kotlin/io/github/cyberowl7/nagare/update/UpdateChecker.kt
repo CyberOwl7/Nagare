@@ -20,7 +20,10 @@ import javax.inject.Singleton
 
 /** What a check for a new Nagare found. */
 sealed interface UpdateCheck {
-    data class Available(val release: LatestRelease, val version: String) : UpdateCheck
+    data class Available(val release: LatestRelease) : UpdateCheck {
+        /** "0.7.20" for the tag "v0.7.20". */
+        val version: String get() = release.tag.removePrefix("v")
+    }
     data object UpToDate : UpdateCheck
     data class Failed(val message: String) : UpdateCheck
 }
@@ -74,12 +77,8 @@ class UpdateChecker @Inject constructor(
         withContext(Dispatchers.IO) { prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply() }
         result.fold(
             onSuccess = { release ->
-                val version = release?.tag?.removePrefix("v")
-                if (release != null && version != null && AppVersion.isNewer(version, current)) {
-                    UpdateCheck.Available(release, version)
-                } else {
-                    UpdateCheck.UpToDate
-                }
+                val available = release?.let { UpdateCheck.Available(it) }
+                if (available != null && AppVersion.isNewer(available.version, current)) available else UpdateCheck.UpToDate
             },
             onFailure = { e ->
                 Log.i(TAG, "Update check failed", e)

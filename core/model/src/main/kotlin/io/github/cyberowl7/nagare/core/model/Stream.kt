@@ -63,16 +63,7 @@ data class SubtitleLink(
     val lang: String,
     /** The addon it came from. */
     val addonName: String,
-) {
-    /** The MIME type Media3 needs, from the URL's extension; SubRip when it has none (what subtitle addons serve). */
-    val mimeType: String
-        get() = when (url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()) {
-            "vtt" -> "text/vtt"
-            "ass", "ssa" -> "text/x-ssa"
-            "ttml", "dfxp", "xml" -> "application/ttml+xml"
-            else -> "application/x-subrip"
-        }
-}
+)
 
 /** One playable option for an episode, as returned by an addon and parsed for display and ranking. */
 data class Stream(

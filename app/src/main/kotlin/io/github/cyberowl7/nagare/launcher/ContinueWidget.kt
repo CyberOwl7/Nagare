@@ -1,14 +1,10 @@
 package io.github.cyberowl7.nagare.launcher
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
-import io.github.cyberowl7.nagare.MainActivity
 import io.github.cyberowl7.nagare.R
 
 /**
@@ -35,18 +31,12 @@ class ContinueWidget : AppWidgetProvider() {
 
         /** Redraws every placed widget from the stored entries. */
         fun refresh(context: Context) {
-            val manager = AppWidgetManager.getInstance(context) ?: return
-            val ids = runCatching { manager.getAppWidgetIds(ComponentName(context, ContinueWidget::class.java)) }.getOrNull()
-            if (ids == null || ids.isEmpty()) return
-            manager.updateAppWidget(ids, views(context, ContinueStore.read(context)))
+            redrawWidgets(context, ContinueWidget::class.java) { views(context, ContinueStore.read(context)) }
         }
 
         private fun views(context: Context, entries: List<ContinueEntry>): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_continue)
-            val openApp = PendingIntent.getActivity(
-                context, 0, Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+            val openApp = openAppPendingIntent(context, 0)
             views.setOnClickPendingIntent(R.id.widget_header, openApp)
             views.setOnClickPendingIntent(R.id.widget_empty, openApp)
             views.setViewVisibility(R.id.widget_empty, if (entries.isEmpty()) View.VISIBLE else View.GONE)

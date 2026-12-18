@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.launcher
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -43,18 +44,25 @@ object ShowIntents {
             }
     }
 
+    /** [open] as an immutable PendingIntent, for widgets, shortcuts and notifications. */
+    fun pending(context: Context, animeId: Int, episode: Int?, from: String, requestCode: Int): PendingIntent =
+        PendingIntent.getActivity(
+            context, requestCode, open(context, animeId, episode, from),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     /** Whether [intent] was made by [open] in this install, so its episode may start playing. */
-    fun mayPlay(context: Context, intent: Intent): Boolean {
-        val sent = intent.getStringExtra(EXTRA_TOKEN) ?: return false
-        return sent == token(context)
-    }
+    fun mayPlay(context: Context, intent: Intent): Boolean = intent.getStringExtra(EXTRA_TOKEN) == token(context)
+
+    @Volatile private var cachedToken: String? = null
 
     @Synchronized
     private fun token(context: Context): String {
+        cachedToken?.let { return it }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.getString(KEY_TOKEN, null)?.let { return it }
-        val token = UUID.randomUUID().toString()
-        prefs.edit().putString(KEY_TOKEN, token).apply()
+        val token = prefs.getString(KEY_TOKEN, null)
+            ?: UUID.randomUUID().toString().also { prefs.edit().putString(KEY_TOKEN, it).apply() }
+        cachedToken = token
         return token
     }
 }

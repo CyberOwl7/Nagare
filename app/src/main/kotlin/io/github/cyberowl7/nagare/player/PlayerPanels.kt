@@ -249,11 +249,8 @@ fun LazyListScope.tracksPanel(
 /** Online subtitles listed at most; the rest are seldom wanted (an addon can send hundreds). */
 private const val MAX_ONLINE_SUBTITLES = 40
 
-/** "English" for "eng" or "en"; the code itself when it isn't one. */
-internal fun subtitleLanguage(code: String): String {
-    val name = runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.getDefault()) }.getOrNull()
-    return name?.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) } ?: code
-}
+/** "English" for "eng" or "en", named as the episode's own tracks are; "Unknown language" when the addon gave none. */
+internal fun subtitleLanguage(code: String): String = PlayerTracks.languageName(code) ?: "Unknown language"
 
 /** "+1.2 s", "−0.3 s", "0 s": a subtitle delay as shown. */
 internal fun formatSubtitleDelay(ms: Long): String {
@@ -408,10 +405,10 @@ fun LazyListScope.playbackPanel(
     onSkipMode: (SkipMode) -> Unit,
     onGesturePage: () -> Unit,
     onSources: () -> Unit,
-    boost: Int = 0,
-    night: Boolean = false,
-    onBoost: (Int) -> Unit = {},
-    onNight: (Boolean) -> Unit = {},
+    boost: Int,
+    night: Boolean,
+    onBoost: (Int) -> Unit,
+    onNight: (Boolean) -> Unit,
 ) {
     header("Speed")
     item(key = "speed") {
@@ -423,7 +420,7 @@ fun LazyListScope.playbackPanel(
     item(key = "boost") {
         Column {
             Text("Volume boost, for quiet releases", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
-            Chips(AudioEffects.BOOST_LEVELS.map { it.label }, AudioEffects.BOOST_LEVELS[boost.coerceIn(0, AudioEffects.BOOST_LEVELS.lastIndex)].label) { n ->
+            Chips(AudioEffects.BOOST_LEVELS.map { it.label }, AudioEffects.BOOST_LEVELS[boost].label) { n ->
                 onBoost(AudioEffects.BOOST_LEVELS.indexOfFirst { it.label == n })
             }
         }
