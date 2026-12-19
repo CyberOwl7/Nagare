@@ -6,6 +6,10 @@ import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.RelationType
+import io.github.cyberowl7.nagare.core.net.background
+import io.github.cyberowl7.nagare.core.net.isBackground
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -245,5 +249,105 @@ class AniListClientTest {
         assertThat(body).contains("sort: TIME)")
         assertThat(body).doesNotContain("mediaId_in")
         assertThat(body).doesNotContain("\$ids")
+    }
+
+    private val emptyPage = """{"pageInfo":{"hasNextPage":false},"media":[]}"""
+
+    @Test
+    fun `the same read made twice at once is sent once, and kept for a while`() = runTest {
+        var now = 0L
+        val timed = AniListClient(OkHttpClient(), { null }, server.url("/"), clock = { now })
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":true},"media":[$media]}}}"""))
+        val both = listOf(async { timed.trending() }, async { timed.trending() }).awaitAll()
+        assertThat(both[0]).isEqualTo(both[1])
+        assertThat(timed.trending().items.single().id).isEqualTo(154587)
+        assertThat(server.requestCount).isEqualTo(1)
+
+        now += AniListClient.BROWSE_TTL_MS
+        server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage}}"""))
+        assertThat(timed.trending().items).isEmpty()
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `list reads and writes are never kept`() = runTest {
+        repeat(2) {
+            server.enqueue(MockResponse(body = """{"data":{"MediaListCollection":{"lists":[]}}}"""))
+            client.animeList(42)
+        }
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `Discover's rows, pinned genres and the genre list come in one request, and the rows are kept for See all`() = runTest {
+        val page = """{"pageInfo":{"hasNextPage":true},"media":[$media]}"""
+        server.enqueue(MockResponse(body = """{"data":{"p0":$page,"p1":$page,"p2":$emptyPage,"p3":$page,"p4":$page,"p5":$page,"GenreCollection":["Action","Hentai"]}}"""))
+        val feed = client.feed(listOf("Action"))
+        assertThat(feed.trending.items.single().id).isEqualTo(154587)
+        assertThat(feed.nextSeason.items).isEmpty()
+        assertThat(feed.genreRows.keys).containsExactly("Action")
+        assertThat(feed.genres).containsExactly("Action")
+        val sent = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject
+        assertThat(sent["query"]!!.jsonPrimitive.content).contains("p5: Page(page: 1, perPage: 30)")
+        assertThat(sent["variables"]!!.jsonObject["g0"]!!.jsonPrimitive.content).isEqualTo("Action")
+
+        assertThat(client.trending().hasNextPage).isTrue()
+        assertThat(client.byGenre("Action").items).hasSize(1)
+        assertThat(client.genres()).containsExactly("Action")
+        client.feed(listOf("Action"))
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `without pinned genres the combined request declares no variables`() = runTest {
+        server.enqueue(MockResponse(body = """{"data":{"p0":$emptyPage,"p1":$emptyPage,"p2":$emptyPage,"p3":$emptyPage,"p4":$emptyPage,"GenreCollection":[]}}"""))
+        client.feed(emptyList())
+        val q = Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["query"]!!.jsonPrimitive.content
+        assertThat(q).startsWith("query { p0: Page(")
+        assertThat(q).doesNotContain("\$")
+    }
+
+    @Test
+    fun `when AniList refuses the combined request, the rows are asked for one by one from then on`() = runTest {
+        server.enqueue(MockResponse(code = 400, body = """{"errors":[{"message":"Max query complexity","status":400}],"data":null}"""))
+        repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage,"GenreCollection":["Drama"]}}""")) }
+        val feed = client.feed(emptyList())
+        assertThat(feed.genres).containsExactly("Drama")
+        assertThat(server.requestCount).isEqualTo(7)
+
+        client.clearCache()
+        repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage,"GenreCollection":["Drama"]}}""")) }
+        client.feed(emptyList())
+        assertThat(server.requestCount).isEqualTo(13)
+        repeat(13) { assertThat(server.takeRequest().body!!.utf8().contains("p1: Page")).isEqualTo(it == 0) }
+    }
+
+    @Test
+    fun `a large library is refreshed in one request of several pages, or page by page if AniList refuses`() = runTest {
+        fun chunk(from: Int, to: Int) = """{"media":[${(from..to).joinToString(",") { mediaWith(it, "TV") }}]}"""
+        server.enqueue(MockResponse(body = """{"data":{"c0":${chunk(1, 50)},"c1":${chunk(51, 100)},"c2":${chunk(101, 120)}}}"""))
+        assertThat(client.byIds((1..120).toList()).map { it.id }).containsExactlyElementsIn(1..120)
+        assertThat(server.requestCount).isEqualTo(1)
+        assertThat(server.takeRequest().body!!.utf8()).contains("c2: Page(perPage: 50)")
+
+        server.enqueue(MockResponse(code = 400, body = """{"errors":[{"message":"Max query complexity","status":400}],"data":null}"""))
+        server.enqueue(MockResponse(body = """{"data":{"Page":${chunk(1, 50).dropLast(1)},"pageInfo":{"hasNextPage":false}}}}"""))
+        server.enqueue(MockResponse(body = """{"data":{"Page":${chunk(51, 60).dropLast(1)},"pageInfo":{"hasNextPage":false}}}}"""))
+        assertThat(client.byIds((1..60).toList())).hasSize(60)
+        assertThat(server.requestCount).isEqualTo(4)
+    }
+
+    @Test
+    fun `requests made in the background are tagged for the pacer`() = runTest {
+        val seen = mutableListOf<Boolean>()
+        val tagging = AniListClient(
+            OkHttpClient.Builder().addInterceptor { seen += it.request().isBackground; it.proceed(it.request()) }.build(),
+            { null },
+            server.url("/"),
+        )
+        repeat(2) { server.enqueue(MockResponse(body = """{"data":{"Media":$media}}""")) }
+        tagging.anime(1)
+        background { tagging.anime(2) }
+        assertThat(seen).containsExactly(false, true).inOrder()
     }
 }

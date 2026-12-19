@@ -15,6 +15,7 @@ import dagger.assisted.AssistedInject
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.model.attempt
+import io.github.cyberowl7.nagare.core.net.background
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
@@ -34,7 +35,10 @@ class ContinueRefreshWorker @AssistedInject constructor(
     private val settings: SettingsRepository,
     private val launcher: ContinueLauncher,
 ) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    // Nobody is waiting on it: the user's own requests go first (see BackgroundRequests).
+    override suspend fun doWork(): Result = background { refreshAll() }
+
+    private suspend fun refreshAll(): Result {
         // Offline or AniList slow: the library as it is still updates the widget.
         attempt { withTimeoutOrNull(REFRESH_TIMEOUT_MS) { activity.refresh() } }
         val lang = attempt { settings.current().titleLanguage }.getOrNull() ?: return Result.success()

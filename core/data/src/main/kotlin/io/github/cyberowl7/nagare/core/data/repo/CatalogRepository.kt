@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.repo
 
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.anilist.BrowseFeed
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeDetails
@@ -25,6 +26,11 @@ class CatalogRepository @Inject constructor(
     suspend fun trending(page: Int = 1): AnimePage = aniList.trending(page)
     suspend fun currentSeason(page: Int = 1): AnimePage = aniList.currentSeason(page)
     suspend fun popular(page: Int = 1): AnimePage = aniList.popular(page)
+
+    /** Discover's rows, [pinnedGenres]' rows and the genre list, in one request when AniList allows it. */
+    suspend fun feed(pinnedGenres: List<String>): BrowseFeed = aniList.feed(pinnedGenres).also { f ->
+        if (f.genres.isNotEmpty()) genreList = f.genres
+    }
     private val searches = object : LinkedHashMap<String, Pair<Long, AnimePage>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, AnimePage>>) = size > SEARCH_CACHE_SIZE
     }
@@ -85,9 +91,21 @@ class CatalogRepository @Inject constructor(
         attempt { details(id) }.getOrNull()
     }
 
-    /** Refreshes airing schedules and episode counts of [ids] (e.g. the library) in a few batched requests. */
-    suspend fun refreshAll(ids: Collection<Int>) {
-        if (ids.isNotEmpty()) cache(aniList.byIds(ids.toList()))
+    /** When each show was last refreshed by [refreshAll], to skip asking again within [REFRESH_MIN_MS]. */
+    private val refreshedAt = ConcurrentHashMap<Int, Long>()
+
+    /**
+     * Refreshes airing schedules and episode counts of [ids] (e.g. the library) in a few batched requests. Shows
+     * refreshed in the last few minutes are left out (the Activity tab, widgets and release alerts all ask for the
+     * library), unless [force]d by a pull to refresh.
+     */
+    suspend fun refreshAll(ids: Collection<Int>, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val due = if (force) ids.toList() else ids.filter { id -> refreshedAt[id]?.let { now - it >= REFRESH_MIN_MS } ?: true }
+        if (due.isEmpty()) return
+        val fresh = aniList.byIds(due)
+        due.forEach { refreshedAt[it] = now }
+        cache(fresh)
     }
 
     fun observe(id: Int): Flow<Anime?> = animeDao.observe(id).map { it?.toModel() }
@@ -109,6 +127,7 @@ class CatalogRepository @Inject constructor(
         private const val DETAILS_TTL_MS = 30 * 60_000L
         private const val SEARCH_TTL_MS = 10 * 60_000L
         private const val SEARCH_CACHE_SIZE = 40
+        private const val REFRESH_MIN_MS = 5 * 60_000L
 
         /**
          * Our closest matches first; shows AniList found by a name we don't have (a synonym) follow, in its order.

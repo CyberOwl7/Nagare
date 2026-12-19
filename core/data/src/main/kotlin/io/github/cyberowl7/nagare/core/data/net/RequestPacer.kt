@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.net
 
 import io.github.cyberowl7.nagare.core.data.RateLimits
+import io.github.cyberowl7.nagare.core.net.isBackground
 import okhttp3.CacheControl
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -18,6 +19,10 @@ import kotlin.concurrent.withLock
  * artwork arrives top to bottom. A request cancelled while it waits (a search typed over, artwork scrolled away) stops
  * waiting and hands its slot back, so later requests don't queue behind it. After a 429 the host is left alone for as
  * long as its Retry-After asks. Local hosts (the stream server) and fresh copies in the HTTP cache are never paced.
+ *
+ * Background requests (see BackgroundRequests: widget, alert and sync refreshes) wait until the host has room to
+ * spare, leaving part of the burst free, so a search or a show page opened meanwhile goes at once instead of queueing
+ * behind them. One that has waited [MAX_BACKGROUND_WAIT_NANOS] takes its turn like any other request.
  */
 @Singleton
 class RequestPacer internal constructor(
@@ -47,7 +52,8 @@ class RequestPacer internal constructor(
             cached.close()
         }
         val lane = lane(host)
-        acquire(lane, intervalNanos(host)) { chain.call().isCanceled() }
+        val canceled = { chain.call().isCanceled() }
+        if (request.isBackground) acquireBackground(lane, intervalNanos(host), canceled) else acquire(lane, intervalNanos(host), canceled)
         val response = chain.proceed(request)
         if (response.code == 429) {
             val wait = response.header("Retry-After")?.toLongOrNull() ?: 60
@@ -81,6 +87,34 @@ class RequestPacer internal constructor(
         }
     }
 
+    /**
+     * Waits until [lane] has [reserveFor] slots of its burst free besides the one this request takes, then takes it;
+     * after [MAX_BACKGROUND_WAIT_NANOS] it queues like [acquire]. Throws if [canceled] turns true first.
+     */
+    internal fun acquireBackground(lane: Lane, intervalNanos: Long, canceled: () -> Boolean = { false }) {
+        if (intervalNanos <= 0) return acquire(lane, intervalNanos, canceled)
+        val giveUpAt = clock() + MAX_BACKGROUND_WAIT_NANOS
+        // How far ahead of now the booked slots may reach while leaving the reserve (and this request's slot) free.
+        val slack = ((burstFor(intervalNanos) - 1 - reserveFor(intervalNanos)) * intervalNanos).toLong()
+        while (true) {
+            if (canceled()) throw IOException("Canceled")
+            val now = clock()
+            if (now >= giveUpAt) return acquire(lane, intervalNanos, canceled)
+            if (lane.blockedUntil <= now) {
+                val booked = lane.lock.withLock {
+                    if (maxOf(lane.nextSlot, now) - now <= slack) {
+                        lane.nextSlot = maxOf(lane.nextSlot, now) + intervalNanos
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (booked) return
+            }
+            sleep(POLL_NANOS)
+        }
+    }
+
     internal fun lane(host: String): Lane = lanes.getOrPut(host) { Lane() }
 
     private fun intervalNanos(host: String): Long {
@@ -100,6 +134,12 @@ class RequestPacer internal constructor(
 
         /** A few seconds' worth of requests at once (at least 1, at most 10): a screen's first load isn't held back. */
         fun burstFor(intervalNanos: Long): Double = (5_000_000_000.0 / intervalNanos).coerceIn(1.0, 10.0)
+
+        /** Burst slots background requests leave free for the user's own (at most 2, and never the whole burst). */
+        fun reserveFor(intervalNanos: Long): Double = minOf(2.0, burstFor(intervalNanos) - 1)
+
+        /** How long a background request gives way before it queues like the rest: it mustn't starve. */
+        const val MAX_BACKGROUND_WAIT_NANOS = 20_000_000_000L
 
         fun isLocal(host: String) = host == "localhost" || host == "::1" || host.startsWith("127.")
     }
