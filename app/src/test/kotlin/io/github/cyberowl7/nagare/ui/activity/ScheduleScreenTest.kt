@@ -130,4 +130,18 @@ class ScheduleScreenTest {
         compose.onNodeWithText("Show 1").assertIsDisplayed()
         compose.onNodeWithText("Show 101").assertIsNotDisplayed()
     }
+
+    @Test
+    fun `what aired earlier today comes into view when it arrives after the list opened`() {
+        val today = day(nowSec)
+        val noon = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+        val base = schedule(PastAirings.NotLoaded).copy(today = today, days = ScheduleViewModel.byDay(listOf(airing(201, noon + 3_600)) + upcoming))
+        var state by mutableStateOf(base)
+        compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
+        compose.waitForIdle()
+        state = base.copy(airedToday = listOf(airing(200, noon - 3_600)))
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 200").assertIsDisplayed()
+        compose.onNodeWithText("Show 201").assertIsDisplayed()
+    }
 }

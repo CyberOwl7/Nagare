@@ -32,6 +32,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +72,8 @@ import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -78,6 +92,13 @@ sealed interface PastAirings {
     data class Loaded(val airings: List<Airing>) : PastAirings
 }
 
+/** Every show's airings from the start of today, for "all shows": fetched when it's turned on. */
+sealed interface AllAirings {
+    data object Loading : AllAirings
+    data object Failed : AllAirings
+    data class Loaded(val airings: List<Airing>) : AllAirings
+}
+
 data class ScheduleState(
     val days: List<Pair<LocalDate, List<Airing>>> = emptyList(),
     val past: PastAirings = PastAirings.NotLoaded,
@@ -90,6 +111,12 @@ data class ScheduleState(
     /** The day the schedule starts on, with what already aired on it; null leaves today out (no own section). */
     val today: LocalDate? = null,
     val airedToday: List<Airing> = emptyList(),
+    /** Every airing show, not only the ones on the user's lists; then [onList] holds the ones that are. */
+    val allShows: Boolean = false,
+    /** The shows on the user's lists, when [allShows]; null when every airing listed is one. */
+    val onList: Set<Int>? = null,
+    /** All shows: still fetching ([AllAirings.Loading]) or failed; null once there or when showing only the lists. */
+    val fetch: AllAirings? = null,
 )
 
 @HiltViewModel
@@ -97,46 +124,92 @@ class ScheduleViewModel @Inject constructor(
     private val activity: ActivityRepository,
     private val settings: SettingsRepository,
 ) : ViewModel() {
-    private val past = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
+    private val pastMine = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
+    private val pastAll = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
 
     /** What aired earlier today: the schedule starts with today, not with the next airing. */
     private val airedToday = MutableStateFlow<List<Airing>>(emptyList())
 
-    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings, past, airedToday) { feed, muted, s, past, aired ->
-        val airings = feed.upcoming.flatMap { up -> project(up.anime, up.episode, up.airingAtEpochSec) }
-        ScheduleState(
-            days = byDay(airings), past = past, muted = muted, titleLanguage = s.titleLanguage,
-            relative = s.scheduleRelative, bottomUp = s.scheduleBottomUp, pastDays = s.schedulePastDays, loaded = true,
-            today = LocalDate.now(), airedToday = aired,
+    /** Every show's airings, once "all shows" has been turned on; null before. */
+    private val all = MutableStateFlow<AllAirings?>(null)
+
+    private data class Fetched(val pastMine: PastAirings, val pastAll: PastAirings, val airedToday: List<Airing>, val all: AllAirings?)
+
+    private val fetched = combine(pastMine, pastAll, airedToday, all) { a, b, c, d -> Fetched(a, b, c, d) }
+
+    val state: StateFlow<ScheduleState> = combine(activity.feed, settings.mutedAlerts, settings.settings, fetched) { feed, muted, s, f ->
+        val base = ScheduleState(
+            muted = muted, titleLanguage = s.titleLanguage, relative = s.scheduleRelative, bottomUp = s.scheduleBottomUp,
+            pastDays = s.schedulePastDays, loaded = true, today = LocalDate.now(),
         )
+        if (!s.scheduleAllShows) {
+            val airings = feed.upcoming.flatMap { up -> project(up.anime, up.episode, up.airingAtEpochSec) }
+            base.copy(days = byDay(airings), past = f.pastMine, airedToday = f.airedToday)
+        } else {
+            val onList = feed.upcoming.mapTo(HashSet()) { it.anime.id }
+            when (val fetch = f.all) {
+                is AllAirings.Loaded -> {
+                    val nowSec = System.currentTimeMillis() / 1000
+                    val (aired, upcoming) = fetch.airings.partition { it.atEpochSec <= nowSec }
+                    base.copy(days = byDay(upcoming), past = f.pastAll, airedToday = aired, allShows = true, onList = onList)
+                }
+                else -> base.copy(allShows = true, onList = onList, fetch = fetch ?: AllAirings.Loading)
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
 
     init {
         viewModelScope.launch {
-            val zone = ZoneId.systemDefault()
-            val startOfDay = LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()
             airedToday.value = attempt {
-                activity.airedSince(startOfDay).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) }
+                activity.airedSince(startOfToday()).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) }
             }.getOrDefault(emptyList())
+        }
+        // Every show's airings are fetched the first time "all shows" is on.
+        viewModelScope.launch {
+            settings.settings.map { it.scheduleAllShows }.distinctUntilChanged().filter { it }.collect { loadAll() }
         }
     }
 
-    /** Fetches the past airings once (again after a failure, when asked). */
+    private fun startOfToday(): Long {
+        val zone = ZoneId.systemDefault()
+        return LocalDate.now(zone).atStartOfDay(zone).toEpochSecond()
+    }
+
+    /** Fetches every show's airings from the start of today for the coming week (again after a failure). */
+    fun loadAll() {
+        if (all.value == AllAirings.Loading || all.value is AllAirings.Loaded) return
+        all.value = AllAirings.Loading
+        viewModelScope.launch {
+            val from = startOfToday()
+            all.value = attempt {
+                AllAirings.Loaded(activity.allAirings(from, from + ALL_SHOWS_DAYS * 86_400L).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
+            }.getOrElse { AllAirings.Failed }
+        }
+    }
+
+    /** Fetches the past airings once (again after a failure, when asked), for the shows listed now. */
     fun loadPast() {
+        val allShows = state.value.allShows
+        val past = if (allShows) pastAll else pastMine
         if (past.value == PastAirings.Loading || past.value is PastAirings.Loaded) return
         past.value = PastAirings.Loading
         viewModelScope.launch {
             past.value = attempt {
                 val days = settings.current().schedulePastDays
-                PastAirings.Loaded(activity.pastAirings(days).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
+                val aired = if (allShows) activity.allPastAirings(days) else activity.pastAirings(days)
+                PastAirings.Loaded(aired.map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
             }.getOrElse { PastAirings.Failed }
         }
     }
+
+    fun setAllShows(on: Boolean) = viewModelScope.launch { settings.setScheduleAllShows(on) }
 
     fun toggleMuted(id: Int) = viewModelScope.launch { settings.setAlertsMuted(id, id !in state.value.muted) }
 
     internal companion object {
         const val WEEK_SEC = 7 * 86_400L
+        /** How far ahead "all shows" looks: every show's airings run to hundreds a week. */
+        const val ALL_SHOWS_DAYS = 8
 
         fun byDay(airings: List<Airing>, zone: ZoneId = ZoneId.systemDefault()): List<Pair<LocalDate, List<Airing>>> =
             airings.sortedBy { it.atEpochSec }.groupBy { Instant.ofEpochSecond(it.atEpochSec).atZone(zone).toLocalDate() }.toList()
@@ -224,22 +297,48 @@ internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefa
 }
 
 /**
- * What airs when, over the next two weeks, for shows in the library; scrolled back, what aired over the past days
- * (Settings → Schedule). It opens on the closest airing.
+ * What airs when, over the next two weeks, for shows in the library, or every show's over the coming week ("All
+ * shows", in the bar); scrolled back, what aired over the past days (Settings → Schedule). It opens on today.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val todayJumps = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Schedule") },
             navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
+            actions = {
+                FilterChip(
+                    selected = state.allShows,
+                    onClick = { vm.setAllShows(!state.allShows) },
+                    label = { Text("All shows") },
+                    leadingIcon = if (state.allShows) {
+                        { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                    } else null,
+                )
+                HintIconButton(Icons.Filled.Today, "Go to today", { todayJumps.tryEmit(Unit) })
+            },
         )
         if (!state.loaded) return@Column
+        when (state.fetch) {
+            AllAirings.Loading -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                return@Column
+            }
+            AllAirings.Failed -> {
+                MessageBox("Couldn't load the schedule from AniList.", actionLabel = "Retry", onAction = vm::loadAll)
+                return@Column
+            }
+            else -> Unit
+        }
         val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
         if (state.days.isEmpty() && state.airedToday.isEmpty() && pastEmpty) {
-            MessageBox("Nothing scheduled. Airing shows you're watching or planning show up here.")
+            MessageBox(
+                if (state.allShows) "Nothing airing found on AniList."
+                else "Nothing scheduled. Airing shows you're watching or planning show up here; turn on All shows to see every one.",
+            )
             return@Column
         }
         var nowSec by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
@@ -249,9 +348,9 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
                 nowSec = System.currentTimeMillis() / 1000
             }
         }
-        // A new list when the direction changes, so it opens on the closest airing again.
-        key(state.bottomUp) {
-            ScheduleList(state, nowSec, onLoadPast = vm::loadPast, onOpen = onOpen, onToggleMuted = { vm.toggleMuted(it) })
+        // A new list when the direction or the shows change, so it opens on today again.
+        key(state.bottomUp, state.allShows) {
+            ScheduleList(state, nowSec, onLoadPast = vm::loadPast, onOpen = onOpen, onToggleMuted = { vm.toggleMuted(it) }, todayJumps = todayJumps)
         }
     }
 }
@@ -264,9 +363,23 @@ internal fun ScheduleList(
     onLoadPast: () -> Unit,
     onOpen: (Int) -> Unit,
     onToggleMuted: (Int) -> Unit,
+    todayJumps: Flow<Unit> = emptyFlow(),
 ) {
     val (rows, start) = remember(state) { scheduleRows(state) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    val today by rememberUpdatedState(start)
+    // Until it's scrolled by hand, the list stays on today while what aired earlier today comes in (it would stay
+    // on the row it opened on otherwise, with today's first airings pushed out of view). Saved, so coming back from
+    // a show doesn't move it.
+    var scrolled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect { if (it is DragInteraction.Start) scrolled = true }
+    }
+    val startKey = rows.getOrNull(start)?.key
+    LaunchedEffect(startKey) {
+        if (!scrolled && list.firstVisibleItemIndex != start) list.scrollToItem(start)
+    }
+    LaunchedEffect(list) { todayJumps.collect { list.animateScrollToItem(today) } }
     // Past airings load when their row comes into view: not while it only sits in the content padding next to the
     // closest airing, where the list opens.
     LaunchedEffect(list) {
@@ -280,6 +393,7 @@ internal fun ScheduleList(
     val loadedPast = state.past is PastAirings.Loaded
     LaunchedEffect(loadedPast) {
         if (loadedPast && !pastAtStart) {
+            scrolled = true
             rows.indexOfLast { it is ScheduleRow.Item && it.past }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
         }
     }
@@ -298,6 +412,7 @@ internal fun ScheduleList(
                     nowSec = nowSec,
                     lang = state.titleLanguage,
                     muted = row.airing.anime.id in state.muted,
+                    onList = state.onList?.let { row.airing.anime.id in it },
                     onOpen = { onOpen(row.airing.anime.id) },
                     onToggleMuted = { onToggleMuted(row.airing.anime.id) },
                 )
@@ -359,6 +474,8 @@ private fun AiringRow(
     nowSec: Long,
     lang: TitleLanguage,
     muted: Boolean,
+    /** All shows: whether it's on the user's lists (only those have alerts); null when every row is. */
+    onList: Boolean?,
     onOpen: () -> Unit,
     onToggleMuted: () -> Unit,
 ) {
@@ -383,6 +500,7 @@ private fun AiringRow(
                 listOfNotNull(
                     "Episode ${a.episode}",
                     "expected".takeIf { a.expected },
+                    "on your list".takeIf { onList == true },
                     relativeLabel(a.atEpochSec, nowSec).takeIf { relative },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
@@ -390,7 +508,7 @@ private fun AiringRow(
             )
         }
         // Alerts are about what's still to come.
-        if (!past) {
+        if (!past && onList != false) {
             // No hold-for-name hint: one per airing in a long list costs more than it tells.
             IconButton(onClick = onToggleMuted) {
                 Icon(

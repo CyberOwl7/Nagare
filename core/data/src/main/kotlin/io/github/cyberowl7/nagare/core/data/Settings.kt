@@ -260,6 +260,8 @@ data class AppSettings(
     val scheduleBottomUp: Boolean = true,
     /** How many days of past airings the schedule shows when scrolled back. */
     val schedulePastDays: Int = 7,
+    /** The schedule lists every airing show, not only the ones on the user's lists. */
+    val scheduleAllShows: Boolean = false,
     val rateLimits: RateLimits = RateLimits(),
     val discoverFeed: FeedLayout = FeedLayout(),
     /** Disk cache for artwork, in MiB; applies after a restart. */
@@ -337,6 +339,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val scheduleRelative = booleanPreferencesKey("schedule_relative")
         val scheduleBottomUp = booleanPreferencesKey("schedule_bottom_up")
         val schedulePastDays = intPreferencesKey("schedule_past_days")
+        val scheduleAllShows = booleanPreferencesKey("schedule_all_shows")
         val aniListPerMinute = intPreferencesKey("anilist_per_minute")
         val otherPerSecond = intPreferencesKey("other_per_second")
         val artworkParallel = intPreferencesKey("artwork_parallel")
@@ -462,6 +465,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             scheduleRelative = p[K.scheduleRelative] ?: d.scheduleRelative,
             scheduleBottomUp = p[K.scheduleBottomUp] ?: d.scheduleBottomUp,
             schedulePastDays = p[K.schedulePastDays] ?: d.schedulePastDays,
+            scheduleAllShows = p[K.scheduleAllShows] ?: d.scheduleAllShows,
             rateLimits = RateLimits(
                 aniListPerMinute = p[K.aniListPerMinute] ?: d.rateLimits.aniListPerMinute,
                 otherPerSecond = p[K.otherPerSecond] ?: d.rateLimits.otherPerSecond,
@@ -569,6 +573,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setScheduleRelative(v: Boolean) = store.edit { it[K.scheduleRelative] = v }
     suspend fun setScheduleBottomUp(v: Boolean) = store.edit { it[K.scheduleBottomUp] = v }
     suspend fun setSchedulePastDays(v: Int) = store.edit { it[K.schedulePastDays] = v.coerceIn(0, 90) }
+    suspend fun setScheduleAllShows(v: Boolean) = store.edit { it[K.scheduleAllShows] = v }
     suspend fun setRateLimits(v: RateLimits) = store.edit {
         it[K.aniListPerMinute] = v.aniListPerMinute.coerceAtLeast(0)
         it[K.otherPerSecond] = v.otherPerSecond.coerceAtLeast(0)

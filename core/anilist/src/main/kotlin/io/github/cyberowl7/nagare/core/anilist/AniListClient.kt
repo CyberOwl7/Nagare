@@ -163,16 +163,30 @@ class AniListClient(
      * [maxPages] pages, so a big library can't run up AniList's rate limit). Fetched newest first, so when the pages run
      * out it's the oldest airings that are left out, not the recent ones next to the upcoming schedule.
      */
-    suspend fun airedBetween(ids: List<Int>, fromSec: Long, toSec: Long, maxPages: Int = 4): List<AiredEpisode> {
-        if (ids.isEmpty()) return emptyList()
+    suspend fun airedBetween(ids: List<Int>, fromSec: Long, toSec: Long, maxPages: Int = 4): List<AiredEpisode> =
+        if (ids.isEmpty()) emptyList() else airings(ids.distinct(), fromSec, toSec, maxPages, newestFirst = true)
+
+    /**
+     * Every show's episodes airing between [fromSec] and [toSec] (adult ones left out), oldest first, for the
+     * schedule's "all shows". [newestFirst] says which end a page cap ([maxPages] of 50) keeps: the recent past, or
+     * the near future.
+     */
+    suspend fun airingsBetween(fromSec: Long, toSec: Long, maxPages: Int = 10, newestFirst: Boolean = false): List<AiredEpisode> =
+        airings(null, fromSec, toSec, maxPages, newestFirst)
+
+    /** Airings of [ids] (null: of every show), oldest first. */
+    private suspend fun airings(ids: List<Int>?, fromSec: Long, toSec: Long, maxPages: Int, newestFirst: Boolean): List<AiredEpisode> {
         val out = mutableListOf<AiredEpisode>()
+        // A declared variable must be used, so the show filter and its variable come and go together.
+        val idsParam = if (ids != null) "\$ids: [Int], " else ""
+        val idsArg = if (ids != null) "mediaId_in: \$ids, " else ""
         for (page in 1..maxPages) {
             val data = query(
-                "query (\$ids: [Int], \$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { " +
-                    "pageInfo { hasNextPage } airingSchedules(mediaId_in: \$ids, airingAt_greater: \$from, " +
-                    "airingAt_lesser: \$to, sort: TIME_DESC) { episode airingAt media { ...media } } } } $MEDIA_FRAGMENT",
+                "query (${idsParam}\$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { " +
+                    "pageInfo { hasNextPage } airingSchedules(${idsArg}airingAt_greater: \$from, " +
+                    "airingAt_lesser: \$to, sort: ${if (newestFirst) "TIME_DESC" else "TIME"}) { episode airingAt media { isAdult ...media } } } } $MEDIA_FRAGMENT",
                 vars {
-                    putJsonArray("ids") { ids.distinct().forEach { add(JsonPrimitive(it)) } }
+                    if (ids != null) putJsonArray("ids") { ids.forEach { add(JsonPrimitive(it)) } }
                     put("from", fromSec)
                     put("to", toSec)
                     put("page", page)
@@ -180,13 +194,15 @@ class AniListClient(
             ).obj("Page") ?: break
             scheduleItems(data).forEach { o ->
                 val media = o.obj("media") ?: return@forEach
+                // Shows on the user's own list stay, whatever they are.
+                if (ids == null && media.bool("isAdult") == true) return@forEach
                 val episode = o.int("episode") ?: return@forEach
                 val at = o.long("airingAt") ?: return@forEach
                 out += AiredEpisode(parseMedia(media), episode, at)
             }
             if (data.obj("pageInfo")?.bool("hasNextPage") != true) break
         }
-        return out.asReversed()
+        return if (newestFirst) out.asReversed() else out
     }
 
     private fun scheduleItems(page: JsonObject): List<JsonObject> =
