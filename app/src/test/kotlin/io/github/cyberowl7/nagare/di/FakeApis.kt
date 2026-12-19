@@ -48,6 +48,8 @@ object FakeApis {
             "averageScore":${70 + id * 2},"nextAiringEpisode":$next}"""
     }
 
+    private const val GENRES = """["Action","Adventure","Comedy","Drama","Fantasy","Mecha","Sci-Fi"]"""
+
     private fun page(ids: List<Int>) =
         """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[${ids.joinToString(",") { media(it) }}]}}}"""
 
@@ -86,7 +88,14 @@ object FakeApis {
                 val query = root["query"]!!.jsonPrimitive.content
                 val variables = root["variables"]?.jsonObject
                 when {
-                    "GenreCollection" in query -> """{"data":{"GenreCollection":["Action","Adventure","Comedy","Drama","Fantasy","Mecha","Sci-Fi"]}}"""
+                    // Discover's combined request: every row's first page and the genre list, under their aliases.
+                    "p0: Page(" in query -> {
+                        val rows = Regex("p(\\d+): Page\\(").findAll(query).joinToString(",") { m ->
+                            "\"p${m.groupValues[1]}\":" + page(shows.map { it.id }).removePrefix("{\"data\":{\"Page\":").dropLast(2)
+                        }
+                        """{"data":{$rows,"GenreCollection":$GENRES}}"""
+                    }
+                    "GenreCollection" in query -> """{"data":{"GenreCollection":$GENRES}}"""
                     "relations {" in query -> details(variables!!["id"]!!.jsonPrimitive.int)
                     "Page(perPage: 25)" in query -> recommendationsFor(listOf(1, 2, 3, 4))
                     "Media(id:" in query -> """{"data":{"Media":${media(variables!!["id"]!!.jsonPrimitive.int)}}}"""

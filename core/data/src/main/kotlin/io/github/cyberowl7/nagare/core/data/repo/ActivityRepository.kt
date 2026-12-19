@@ -77,11 +77,14 @@ class ActivityRepository @Inject constructor(
         }
     }.distinctUntilChanged()
 
-    /** Fetches fresh airing times and episode counts for every show the feed could show. */
-    suspend fun refresh() {
+    /**
+     * Fetches fresh airing times and episode counts for every show the feed could show; shows refreshed a few minutes
+     * ago are skipped unless [force]d (a pull to refresh).
+     */
+    suspend fun refresh(force: Boolean = false) {
         val ids = libraryDao.getAll().filter { ListStatus.parse(it.status) != ListStatus.DROPPED }.map { it.anilistId } +
             progressDao.observeLatestPerAnime(50).first().map { it.anilistId }
-        catalog.refreshAll(ids.toSet())
+        catalog.refreshAll(ids.toSet(), force)
     }
 
     /**

@@ -19,6 +19,7 @@ import io.github.cyberowl7.nagare.core.anilist.AniListRateLimitException
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
+import io.github.cyberowl7.nagare.core.net.background
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -34,7 +35,8 @@ class SyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         if (!settings.current().syncEnabled) return Result.success()
         return try {
-            scheduler.whileSyncing { sync.sync() }
+            // In the background: the user's own requests go first (see BackgroundRequests).
+            scheduler.whileSyncing { background { sync.sync() } }
             Result.success()
         } catch (e: AniListAuthException) {
             Result.failure() // needs a new login; the UI shows it

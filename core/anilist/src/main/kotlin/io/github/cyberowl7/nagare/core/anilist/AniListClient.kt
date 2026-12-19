@@ -21,6 +21,14 @@ import io.github.cyberowl7.nagare.core.net.long
 import io.github.cyberowl7.nagare.core.net.obj
 import io.github.cyberowl7.nagare.core.net.string
 import io.github.cyberowl7.nagare.core.net.stringList
+import io.github.cyberowl7.nagare.core.net.BackgroundRequests
+import io.github.cyberowl7.nagare.core.net.inBackground
+import io.github.cyberowl7.nagare.core.net.priority
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +52,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToInt
 
 /** [status] is the HTTP status AniList gave for the error (GraphQL errors carry their own), when known. */
@@ -54,6 +63,17 @@ class AniListAuthException(message: String) : AniListException(message)
 
 /** AniList allows ~90 requests/minute (less while degraded); wait [retryAfterSec] before retrying. */
 class AniListRateLimitException(val retryAfterSec: Long) : AniListException("Rate limited by AniList")
+
+/** Discover's first screen: the first page of each row, pinned genres' rows, and AniList's genre names. */
+data class BrowseFeed(
+    val trending: AnimePage,
+    val currentSeason: AnimePage,
+    val nextSeason: AnimePage,
+    val topRated: AnimePage,
+    val popular: AnimePage,
+    val genreRows: Map<String, AnimePage>,
+    val genres: List<String>,
+)
 
 /** An episode that aired (or airs) at [airingAtSec], from AniList's airing schedule. */
 data class AiredEpisode(val anime: Anime, val episode: Int, val airingAtSec: Long)
@@ -85,77 +105,153 @@ class AniListClient(
     private val http: OkHttpClient,
     private val tokenProvider: suspend () -> String?,
     private val endpoint: HttpUrl = "https://graphql.anilist.co/".toHttpUrl(),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun trending(page: Int = 1): AnimePage = mediaPage(
-        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
-            "media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
-        vars { put("page", page) },
-    )
+    suspend fun trending(page: Int = 1): AnimePage = browse(Browse.Trending, page)
 
-    suspend fun seasonal(season: Season, year: Int, page: Int = 1): AnimePage = mediaPage(
-        "query (\$page: Int, \$season: MediaSeason, \$year: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
-            "media(type: ANIME, season: \$season, seasonYear: \$year, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
-        vars { put("page", page); put("season", season.name); put("year", year) },
-    )
+    suspend fun seasonal(season: Season, year: Int, page: Int = 1): AnimePage = browse(Browse.Seasonal(season, year), page)
 
-    suspend fun currentSeason(page: Int = 1): AnimePage {
-        val (season, year) = Season.of(LocalDate.now(ZoneOffset.UTC))
-        return seasonal(season, year, page)
-    }
+    suspend fun currentSeason(page: Int = 1): AnimePage = browse(Browse.current(), page)
 
-    suspend fun popular(page: Int = 1): AnimePage = mediaPage(
-        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
-            "media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
-        vars { put("page", page) },
-    )
+    suspend fun popular(page: Int = 1): AnimePage = browse(Browse.Popular, page)
 
     suspend fun search(query: String, page: Int = 1): AnimePage = mediaPage(
+        "search#$query#$page",
         "query (\$page: Int, \$search: String) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
             "media(type: ANIME, search: \$search, sort: SEARCH_MATCH, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
         vars { put("page", page); put("search", query) },
     )
 
-    suspend fun nextSeason(page: Int = 1): AnimePage {
-        val (season, year) = Season.next(LocalDate.now(ZoneOffset.UTC))
-        return seasonal(season, year, page)
-    }
+    suspend fun nextSeason(page: Int = 1): AnimePage = browse(Browse.next(), page)
 
     /** Highest rated, among shows enough people have seen for the score to mean something. */
-    suspend fun topRated(page: Int = 1): AnimePage = mediaPage(
-        "query (\$page: Int) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
-            "media(type: ANIME, sort: SCORE_DESC, popularity_greater: 20000, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
-        vars { put("page", page) },
-    )
+    suspend fun topRated(page: Int = 1): AnimePage = browse(Browse.TopRated, page)
 
-    suspend fun byGenre(genre: String, page: Int = 1): AnimePage = mediaPage(
-        "query (\$page: Int, \$genre: String) { Page(page: \$page, perPage: 30) { pageInfo { hasNextPage } " +
-            "media(type: ANIME, genre: \$genre, sort: POPULARITY_DESC, isAdult: false) { ...media } } } $MEDIA_FRAGMENT",
-        vars { put("page", page); put("genre", genre) },
-    )
+    suspend fun byGenre(genre: String, page: Int = 1): AnimePage = browse(Browse.Genre(genre), page)
 
     /** AniList's genre names, for browsing. */
-    suspend fun genres(): List<String> {
-        val data = query("query { GenreCollection }", JsonObject(emptyMap()))
-        return data.stringList("GenreCollection")
-            .filter { it != "Hentai" }
+    suspend fun genres(): List<String> =
+        parseGenres(read(GENRES_QUERY, JsonObject(emptyMap()), GENRES_TTL_MS))
+
+    private fun parseGenres(data: JsonObject) = data.stringList("GenreCollection").filter { it != "Hentai" }
+
+    /**
+     * Discover's first screen in one request instead of seven: the first page of each row, the rows of [pinnedGenres]
+     * and the genre list. Each part is also kept as if it had been asked for alone, so "See all" opens at once. If
+     * AniList won't take the combined query, the parts are asked for one by one (and from then on).
+     */
+    suspend fun feed(pinnedGenres: List<String>): BrowseFeed {
+        val genres = pinnedGenres.distinct()
+        val kinds = listOf(Browse.Trending, Browse.current(), Browse.next(), Browse.TopRated, Browse.Popular)
+        val all = kinds + genres.map { Browse.Genre(it) }
+        val cachedGenres = cached(GENRES_QUERY + JsonObject(emptyMap()), GENRES_TTL_MS)
+        if (all.all { cached(it.key(1), BROWSE_TTL_MS) != null } && cachedGenres != null) {
+            return assembleFeed(kinds, genres, { browse(it, 1) }, { parseGenres(cachedGenres) })
+        }
+        if (combineFeed) {
+            try {
+                // A declared variable must be used, so only pinned genres declare one.
+                val decls = if (genres.isEmpty()) "" else "(" + genres.indices.joinToString(", ") { "\$g$it: String" } + ") "
+                val q = "query $decls{ " +
+                    all.mapIndexed { i, b -> "p$i: Page(page: 1, perPage: 30) { pageInfo { hasNextPage } media(${b.args("g${i - kinds.size}")}) { ...media } }" }
+                        .joinToString(" ") +
+                    " GenreCollection } $MEDIA_FRAGMENT"
+                val data = read(q, vars { genres.forEachIndexed { i, g -> put("g$i", g) } }, BROWSE_TTL_MS)
+                all.forEachIndexed { i, b -> data.obj("p$i")?.let { remember(b.key(1), buildJsonObject { put("Page", it) }) } }
+                remember(GENRES_QUERY + JsonObject(emptyMap()), data)
+            } catch (e: AniListException) {
+                if (!isRejection(e)) throw e
+                combineFeed = false
+            }
+        }
+        return assembleFeed(kinds, genres, { browse(it, 1) }, { genres() })
+    }
+
+    private suspend fun assembleFeed(
+        kinds: List<Browse>,
+        genres: List<String>,
+        page: suspend (Browse) -> AnimePage,
+        genreNames: suspend () -> List<String>,
+    ): BrowseFeed = coroutineScope {
+        val rows = kinds.map { async { page(it) } }
+        // Pinned rows and the genre list are extras: one failing leaves it out rather than failing the feed.
+        val pinned = genres.map { g -> async { g to runCatching { page(Browse.Genre(g)) }.getOrNull() } }
+        val names = async { runCatching { genreNames() }.getOrDefault(emptyList()) }
+        val (trending, season, next, top, popular) = rows.awaitAll()
+        BrowseFeed(
+            trending, season, next, top, popular,
+            pinned.awaitAll().mapNotNull { (g, p) -> p?.let { g to it } }.toMap(),
+            names.await(),
+        )
+    }
+
+    private suspend fun browse(b: Browse, page: Int): AnimePage = mediaPage(
+        b.key(page),
+        "query (\$page: Int${if (b is Browse.Genre) ", \$g: String" else ""}) { Page(page: \$page, perPage: 30) { " +
+            "pageInfo { hasNextPage } media(${b.args("g")}) { ...media } } } $MEDIA_FRAGMENT",
+        vars { put("page", page); if (b is Browse.Genre) put("g", b.genre) },
+    )
+
+    /** A browse row: [args] filter and sort AniList's media; a genre comes in the variable named by its parameter. */
+    private sealed class Browse(private val name: String, private val filter: String) {
+        object Trending : Browse("trending", "sort: TRENDING_DESC")
+        object Popular : Browse("popular", "sort: POPULARITY_DESC")
+        object TopRated : Browse("top", "sort: SCORE_DESC, popularity_greater: 20000")
+        class Seasonal(season: Season, year: Int) :
+            Browse("season-${season.name}-$year", "season: ${season.name}, seasonYear: $year, sort: POPULARITY_DESC")
+        class Genre(val genre: String) : Browse("genre-$genre", "")
+
+        fun args(genreVar: String): String =
+            "type: ANIME, isAdult: false, " + if (this is Genre) "genre: \$$genreVar, sort: POPULARITY_DESC" else filter
+
+        fun key(page: Int) = "browse#$name#$page"
+
+        companion object {
+            fun current(): Browse = Season.of(LocalDate.now(ZoneOffset.UTC)).let { (s, y) -> Seasonal(s, y) }
+            fun next(): Browse = Season.next(LocalDate.now(ZoneOffset.UTC)).let { (s, y) -> Seasonal(s, y) }
+        }
     }
 
     /**
-     * Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library, in pages of 50.
-     * They're requested together; the app's request pacer (Settings → Request limits) spaces them out for AniList.
+     * Fresh data (airing schedule, episode counts) for many anime at once, e.g. the whole library: up to
+     * [CHUNKS_PER_REQUEST] pages of 50 in each request, so a 200-show library is one request rather than four.
      */
-    suspend fun byIds(ids: List<Int>): List<Anime> = coroutineScope {
-        ids.distinct().chunked(50).map { chunk ->
+    suspend fun byIds(ids: List<Int>): List<Anime> {
+        val chunks = ids.distinct().chunked(50)
+        if (combineIds && chunks.size > 1) {
+            try {
+                return coroutineScope {
+                    chunks.chunked(CHUNKS_PER_REQUEST).map { group -> async { byIdsCombined(group) } }.awaitAll().flatten()
+                }
+            } catch (e: AniListException) {
+                if (!isRejection(e)) throw e
+                combineIds = false
+            }
+        }
+        return coroutineScope { byIdsSeparately(chunks) }
+    }
+
+    private suspend fun byIdsSeparately(chunks: List<List<Int>>): List<Anime> = coroutineScope {
+        chunks.map { chunk ->
             async {
                 mediaPage(
+                    null,
                     "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
                         "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
                     vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
                 ).items
             }
         }.awaitAll().flatten()
+    }
+
+    private suspend fun byIdsCombined(group: List<List<Int>>): List<Anime> {
+        val q = "query (" + group.indices.joinToString(", ") { "\$i$it: [Int]" } + ") { " +
+            group.indices.joinToString(" ") { "c$it: Page(perPage: 50) { media(id_in: \$i$it, type: ANIME) { ...media } }" } +
+            " } $MEDIA_FRAGMENT"
+        val data = read(q, vars { group.forEachIndexed { i, c -> putJsonArray("i$i") { c.forEach { add(JsonPrimitive(it)) } } } }, 0)
+        return group.indices.flatMap { i -> (data.obj("c$i")?.get("media") as? JsonArray).orEmpty().map { parseMedia(it.jsonObject) } }
     }
 
     /**
@@ -181,7 +277,7 @@ class AniListClient(
         val idsParam = if (ids != null) "\$ids: [Int], " else ""
         val idsArg = if (ids != null) "mediaId_in: \$ids, " else ""
         for (page in 1..maxPages) {
-            val data = query(
+            val data = read(
                 "query (${idsParam}\$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { " +
                     "pageInfo { hasNextPage } airingSchedules(${idsArg}airingAt_greater: \$from, " +
                     "airingAt_lesser: \$to, sort: ${if (newestFirst) "TIME_DESC" else "TIME"}) { episode airingAt media { isAdult ...media } } } } $MEDIA_FRAGMENT",
@@ -191,6 +287,7 @@ class AniListClient(
                     put("to", toSec)
                     put("page", page)
                 },
+                AIRINGS_TTL_MS,
             ).obj("Page") ?: break
             scheduleItems(data).forEach { o ->
                 val media = o.obj("media") ?: return@forEach
@@ -210,12 +307,13 @@ class AniListClient(
 
     /** The show page: [anime] plus related anime (seasons, movies, side stories), recommendations and studios. */
     suspend fun details(id: Int): AnimeDetails {
-        val data = query(
+        val data = read(
             "query (\$id: Int) { Media(id: \$id, type: ANIME) { ...media " +
                 "relations { edges { relationType(version: 2) node { type isAdult ...media } } } " +
                 "recommendations(perPage: 15, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } " +
                 "studios(isMain: true) { nodes { name } } } } $MEDIA_FRAGMENT",
             vars { put("id", id) },
+            0,
         )
         val m = data.obj("Media") ?: throw AniListException("Anime $id not found")
         val relations = (m.obj("relations")?.get("edges") as? JsonArray).orEmpty().mapNotNull { edge ->
@@ -231,11 +329,12 @@ class AniListClient(
     /** Recommendations for each of [ids] (at most 25), keyed by the anime they were recommended for. */
     suspend fun recommendationsFor(ids: List<Int>): Map<Int, List<Recommendation>> {
         if (ids.isEmpty()) return emptyMap()
-        val data = query(
+        val data = read(
             "query (\$ids: [Int]) { Page(perPage: 25) { media(id_in: \$ids, type: ANIME) { id " +
                 "recommendations(perPage: 10, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } } } } " +
                 MEDIA_FRAGMENT,
             vars { putJsonArray("ids") { ids.distinct().take(25).forEach { add(JsonPrimitive(it)) } } },
+            RECOMMENDATIONS_TTL_MS,
         )
         return (data.obj("Page")?.get("media") as? JsonArray).orEmpty().associate { item ->
             val o = item.jsonObject
@@ -244,9 +343,10 @@ class AniListClient(
     }
 
     suspend fun anime(id: Int): Anime {
-        val data = query(
+        val data = read(
             "query (\$id: Int) { Media(id: \$id, type: ANIME) { ...media } } $MEDIA_FRAGMENT",
             vars { put("id", id) },
+            0,
         )
         return parseMedia(data.obj("Media") ?: throw AniListException("Anime $id not found"))
     }
@@ -369,11 +469,78 @@ class AniListClient(
 
     // --- plumbing ---
 
-    private suspend fun mediaPage(q: String, variables: JsonObject): AnimePage {
-        val page = query(q, variables).obj("Page") ?: return AnimePage(emptyList(), false)
+    /** A page of media; [key] names it in the response cache (null: shared while in flight, never kept). */
+    private suspend fun mediaPage(key: String?, q: String, variables: JsonObject): AnimePage {
+        val data = if (key == null) read(q, variables, 0) else read(q, variables, BROWSE_TTL_MS, key)
+        val page = data.obj("Page") ?: return AnimePage(emptyList(), false)
         val items = (page["media"] as? JsonArray).orEmpty().map { parseMedia(it.jsonObject) }
         return AnimePage(items, page.obj("pageInfo")?.bool("hasNextPage") ?: false)
     }
+
+    /**
+     * A read anyone may make (no login needed, nothing about the user in it). The same read asked for again while
+     * it's on its way waits for that answer instead of sending another, and an answer younger than [maxAgeMs] is
+     * reused. Abandoned by every caller (a search typed over), the request is cancelled.
+     */
+    private suspend fun read(q: String, variables: JsonObject, maxAgeMs: Long, key: String = q + variables): JsonObject {
+        cached(key, maxAgeMs)?.let { return it }
+        val context = if (inBackground()) BackgroundRequests else EmptyCoroutineContext
+        val shared = synchronized(inFlight) {
+            val s = inFlight[key] ?: Shared(
+                scope.async(context, CoroutineStart.LAZY) {
+                    query(q, variables).also { if (maxAgeMs > 0) remember(key, it) }
+                },
+            ).also { s ->
+                inFlight[key] = s
+                s.deferred.invokeOnCompletion { synchronized(inFlight) { inFlight.remove(key, s) } }
+                s.deferred.start()
+            }
+            s.waiters++
+            s
+        }
+        try {
+            return shared.deferred.await()
+        } finally {
+            synchronized(inFlight) {
+                if (--shared.waiters == 0 && !shared.deferred.isCompleted) {
+                    inFlight.remove(key, shared)
+                    shared.deferred.cancel()
+                }
+            }
+        }
+    }
+
+    private class Shared(val deferred: Deferred<JsonObject>) {
+        var waiters = 0
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val inFlight = HashMap<String, Shared>()
+    private val responses = object : LinkedHashMap<String, Pair<Long, JsonObject>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, JsonObject>>) = size > CACHE_SIZE
+    }
+
+    /** Whether to ask for Discover's rows, and the library's pages, in one request; off once AniList refuses it. */
+    @Volatile private var combineFeed = true
+    @Volatile private var combineIds = true
+
+    private fun cached(key: String, maxAgeMs: Long): JsonObject? {
+        if (maxAgeMs <= 0) return null
+        val now = clock()
+        return synchronized(responses) { responses[key]?.takeIf { now - it.first < maxAgeMs }?.second }
+    }
+
+    private fun remember(key: String, data: JsonObject) {
+        val now = clock()
+        synchronized(responses) { responses[key] = now to data }
+    }
+
+    /** Forgets kept answers, so the next reads ask AniList again (a pull to refresh). */
+    fun clearCache() = synchronized(responses) { responses.clear() }
+
+    /** AniList refused the query itself (too complex, say), not the client or the moment: asking again won't help. */
+    private fun isRejection(e: AniListException) =
+        e !is AniListAuthException && e !is AniListRateLimitException && (e.status == null || e.status in 400..499)
 
     internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): JsonObject {
         val stored = if (token == null) tokenProvider() else null
@@ -398,6 +565,7 @@ class AniListClient(
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
             .apply { if (token != null) header("Authorization", "Bearer $token") }
+            .priority(inBackground())
             .build()
         // Read and parsed off the caller's thread (see await): a whole AniList list is a big document.
         return http.newCall(request).await { response -> parseResponse(response) }
@@ -467,6 +635,20 @@ class AniListClient(
 
     companion object {
         private val JSON = "application/json".toMediaType()
+
+        private const val GENRES_QUERY = "query { GenreCollection }"
+
+        /** How long answers are reused: browse rows and search, the airing schedule, recommendations, genres. */
+        internal const val BROWSE_TTL_MS = 10 * 60_000L
+        internal const val AIRINGS_TTL_MS = 10 * 60_000L
+        internal const val RECOMMENDATIONS_TTL_MS = 30 * 60_000L
+        internal const val GENRES_TTL_MS = 24 * 60 * 60_000L
+
+        /** Answers kept in memory; a page of 30-50 shows is tens of kilobytes. */
+        private const val CACHE_SIZE = 48
+
+        /** Pages of 50 shows asked for in one library refresh request. */
+        internal const val CHUNKS_PER_REQUEST = 4
 
         internal const val MEDIA_FRAGMENT = "fragment media on Media { id idMal title { romaji english native } " +
             "coverImage { extraLarge large color } bannerImage description(asHtml: false) format status episodes " +

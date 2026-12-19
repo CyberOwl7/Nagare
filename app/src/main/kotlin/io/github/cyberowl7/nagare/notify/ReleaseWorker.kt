@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import io.github.cyberowl7.nagare.core.net.background
 import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.AppSettings
@@ -48,7 +49,8 @@ class ReleaseWorker @AssistedInject constructor(
         val s = settings.current()
         if (!s.alerts.enabled) return Result.success()
         return try {
-            val alerts = releases.check()
+            // Nobody is waiting on it: the user's own requests go first (see BackgroundRequests).
+            val alerts = background { releases.check() }
             val formats = AppFormats.from(s, applicationContext)
             // Streams are also looked up for background downloads; "ready" is announced only when asked for.
             alerts.filter { it !is ReleaseAlert.Streamable || s.alerts.whenStreamable }.forEach { ReleaseNotifier.post(applicationContext, it, s, formats) }

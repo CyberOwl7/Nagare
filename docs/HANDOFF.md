@@ -147,7 +147,16 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - `RequestPacer` (core:data) paces every host: AniList's API per minute (default 30), every other host per second
   (default 8), each with a ~5 s burst. Requests book slots in order and wait outside the lock; a cancelled one hands
   its slot back (waiters poll `Call.isCanceled()` every 100 ms). Fresh HTTP-cache hits skip it, found by an
-  `only-if-cached` probe for GETs; a 429 blocks the host for its Retry-After.
+  `only-if-cached` probe for GETs; a 429 blocks the host for its Retry-After. Requests tagged background
+  (`core:net` `background {}` → `RequestPriority` tag: the workers, sync, the Activity tab's automatic refresh) wait
+  until the host has room, leaving up to 2 burst slots free for the user's requests, and queue normally after 20 s.
+- `AniListClient` reads anyone may make go through `read()`: identical reads in flight share one request (cancelled
+  once every caller leaves) and are kept in memory (browse rows and search 10 min, airings 10 min, recommendations
+  30 min, genres a day). Discover's rows, pinned genre rows and the genre list come in one aliased request (`feed`),
+  and library refreshes (`byIds`) put up to 4 pages of 50 in one request; if AniList refuses either (a 4xx), the
+  client falls back to separate requests for the rest of the run. `CatalogRepository.refreshAll` skips shows
+  refreshed in the last 5 min unless forced (Activity's pull to refresh). AniList's documented limit is 90/min, 30
+  while degraded, and the headers don't show the degraded state, so the default stays 30.
 - Coil shares the app client without its HTTP cache (Coil has its own) and with its own OkHttp `Dispatcher` for
   "Artwork downloads at once", set live from Settings. It holds a slot only until the headers arrive, so bodies
   stream in parallel and cached artwork never waits. Shared HTTP helpers (`Call.await`, `HttpException`,

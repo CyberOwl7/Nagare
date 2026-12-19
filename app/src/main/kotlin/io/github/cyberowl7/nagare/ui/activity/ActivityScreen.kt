@@ -58,6 +58,7 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
 import io.github.cyberowl7.nagare.core.model.attempt
+import io.github.cyberowl7.nagare.core.net.background
 import io.github.cyberowl7.nagare.ui.select.selectableShow
 import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.ui.components.Artwork
@@ -133,15 +134,17 @@ class ActivityViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActivityState())
 
     init {
-        refresh()
+        // The feed is already on screen from the library: this only freshens airing times, so it gives way to
+        // whatever the user opens next, and skips shows refreshed a few minutes ago.
+        viewModelScope.launch { attempt { background { activity.refresh() } } }
     }
 
-    /** Fresh airing times and episode counts; the feed itself is local and always current. */
+    /** Fresh airing times and episode counts (a pull to refresh); the feed itself is local and always current. */
     fun refresh() {
         viewModelScope.launch {
             refreshing.value = true
             try {
-                attempt { activity.refresh() } // offline: the cached schedule is still shown
+                attempt { activity.refresh(force = true) } // offline: the cached schedule is still shown
             } finally {
                 refreshing.value = false
             }

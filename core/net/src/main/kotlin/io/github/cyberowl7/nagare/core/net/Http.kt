@@ -34,7 +34,7 @@ class HttpException(val code: Int, message: String) : IOException(message)
 
 /** GETs [url] with Nagare's User-Agent and returns the body; a non-2xx status throws [HttpException]. */
 suspend fun OkHttpClient.getString(url: HttpUrl): String {
-    val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+    val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).priority(inBackground()).build()
     return newCall(request).await { response ->
         if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${url.host}")
         response.limitedString(MAX_BODY_BYTES)

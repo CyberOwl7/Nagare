@@ -64,6 +64,33 @@ class RequestPacerTest {
     }
 
     @Test
+    fun `background requests leave part of the burst for the user's own`() {
+        // 1 per second: a burst of 5, of which background requests leave 2 (and the slot they'd take) free.
+        val lane = pacer.lane("a")
+        val background = (1..5).map { pacer.acquireBackground(lane, second); now }
+        assertThat(background).containsExactly(0L, 0L, 0L, second, 2 * second).inOrder()
+        // Right after them, the user's requests still get two at once.
+        val start = now
+        assertThat(sendTimes(lane, 3).map { it - start }).containsExactly(0L, 0L, second).inOrder()
+    }
+
+    @Test
+    fun `a background request behind a long queue gives way for a while, then queues`() {
+        val lane = pacer.lane("a")
+        lane.nextSlot = 40 * second // requests booked for the next 40 s
+        pacer.acquireBackground(lane, second)
+        // Gave way for 20 s, then took the next slot like anyone else (the burst lets it go 4 s early).
+        assertThat(now).isEqualTo(36 * second)
+    }
+
+    @Test
+    fun `a cancelled background request takes no slot`() {
+        val lane = pacer.lane("a")
+        assertThrows(IOException::class.java) { pacer.acquireBackground(lane, second) { true } }
+        assertThat(sendTimes(lane, 5)).containsExactly(0L, 0L, 0L, 0L, 0L)
+    }
+
+    @Test
     fun `fresh cached responses skip the pacer`() {
         val server = MockWebServer().apply { start() }
         val cacheDir = createTempDirectory("pacer").toFile()

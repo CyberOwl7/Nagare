@@ -240,11 +240,7 @@ class DiscoverViewModel @Inject constructor(
     fun refresh() {
         rows.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            // Pinned genre rows and suggestions don't wait for the main rows; until their fresh copies arrive, the old
-            // ones stay on screen. Suggestions need the library and are a separate, optional request.
-            launch {
-                attempt { loadGenreRows(settings.current().discoverFeed.rows.mapNotNull { it.genre }) }
-            }
+            // Suggestions need the library and are a separate, optional request; until they arrive, the old ones stay.
             launch {
                 if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) attempt {
                     val items = library.library.first()
@@ -252,14 +248,20 @@ class DiscoverViewModel @Inject constructor(
                 }
             }
             attempt {
-                // coroutineScope: one failing request is caught below instead of cancelling (and crashing) the launch.
-                val loaded = coroutineScope {
-                    val kinds = BrowseKind.entries.filter { it != BrowseKind.GENRE }
-                        .associateWith { kind -> async { kind.load(catalog, 1, null).items } }
-                    val genres = async { attempt { catalog.genres() }.getOrDefault(emptyList()) }
-                    DiscoverRows(kinds.mapValues { it.value.await() }, emptyMap(), emptyList(), genres.await(), loading = false)
+                // Every row, the pinned genres' rows and the genre list come in one request (AniList allows few a minute).
+                val pinned = settings.current().discoverFeed.rows.mapNotNull { it.genre }
+                val feed = catalog.feed(pinned)
+                val kinds = mapOf(
+                    BrowseKind.TRENDING to feed.trending,
+                    BrowseKind.SEASON to feed.currentSeason,
+                    BrowseKind.NEXT_SEASON to feed.nextSeason,
+                    BrowseKind.TOP_RATED to feed.topRated,
+                    BrowseKind.POPULAR to feed.popular,
+                )
+                val genreRows = feed.genreRows.mapValues { it.value.items }.filterValues { it.isNotEmpty() }
+                rows.update {
+                    DiscoverRows(kinds.mapValues { it.value.items }, it.genreRows + genreRows, it.suggestions, feed.genres, loading = false)
                 }
-                rows.update { loaded.copy(genreRows = it.genreRows, suggestions = it.suggestions) }
             }.onFailure { e -> rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") } }
         }
     }
