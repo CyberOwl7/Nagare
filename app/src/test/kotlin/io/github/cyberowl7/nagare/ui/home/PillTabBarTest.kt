@@ -35,12 +35,12 @@ class PillTabBarTest {
 
     private val items = listOf(PillItem(Icons.Filled.Explore, "Discover"), PillItem(Icons.Filled.Home, "Activity"), PillItem(Icons.Filled.VideoLibrary, "Library"))
 
-    /** Whether the highlight is drawn just inside the entry [label]'s side padding. */
+    /** Whether the highlight is drawn just inside the entry [label]'s side padding (its node is the whole tab: the clickable merges the icon in). */
     private fun highlighted(label: String): Boolean {
         val bounds = compose.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
         val image = compose.onRoot().captureToImage()
         val density = compose.density.density
-        val x = ((bounds.left - 6.dp).value * density).toInt()
+        val x = ((bounds.left + 6.dp).value * density).toInt()
         val y = (((bounds.top + bounds.bottom) / 2).value * density).toInt()
         return image.toPixelMap()[x, y].toArgb() == Color.Red.toArgb()
     }
