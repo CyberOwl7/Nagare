@@ -133,23 +133,27 @@ fun PillTabBar(
                         label = "tabTint",
                     )
                     val showLabel = mode == TabLabels.All || (mode == TabLabels.SelectedOnly && isSelected)
-                    // Icon only: holding it pops up its name.
-                    Hint(item.label, Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }, enabled = !showLabel) {
-                        Row(
-                            Modifier
-                                .clip(CircleShape)
-                                .semantics { this.selected = isSelected; role = Role.Tab }
-                                .clickable { onSelect(index) }
-                                .animateContentSize(Motion.move(Motion.SHORT))
-                                .padding(horizontal = if (compact) COMPACT_TAB_PADDING else TAB_PADDING, vertical = if (compact) 8.dp else 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(item.icon, if (showLabel) null else item.label, tint = tint, modifier = Modifier.size(TAB_ICON))
-                            if (showLabel) {
-                                Text(
-                                    item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false,
-                                    overflow = TextOverflow.Clip, modifier = Modifier.padding(start = TAB_GAP),
-                                )
+                    // Measured outside the Hint: its modifier goes on a box inside the tooltip's own, where the
+                    // position is always 0 and the highlight would stay on the first entry.
+                    Box(Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }) {
+                        // Icon only: holding it pops up its name.
+                        Hint(item.label, enabled = !showLabel) {
+                            Row(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .semantics { this.selected = isSelected; role = Role.Tab }
+                                    .clickable { onSelect(index) }
+                                    .animateContentSize(Motion.move(Motion.SHORT))
+                                    .padding(horizontal = if (compact) COMPACT_TAB_PADDING else TAB_PADDING, vertical = if (compact) 8.dp else 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(item.icon, if (showLabel) null else item.label, tint = tint, modifier = Modifier.size(TAB_ICON))
+                                if (showLabel) {
+                                    Text(
+                                        item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Clip, modifier = Modifier.padding(start = TAB_GAP),
+                                    )
+                                }
                             }
                         }
                     }

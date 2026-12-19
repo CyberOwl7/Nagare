@@ -233,4 +233,17 @@ class AniListClientTest {
         assertThat(Json.parseToJsonElement(server.takeRequest().body!!.utf8()).jsonObject["variables"]!!.jsonObject["page"]!!.jsonPrimitive.int).isEqualTo(2)
         assertThat(server.requestCount).isEqualTo(2)
     }
+
+    @Test
+    fun `every show's airings come oldest first, without a show filter, and leave out adult ones`() = runTest {
+        val adult = media.removeSuffix("}") + ""","isAdult":true}"""
+        fun airing(ep: Int, at: Long, m: String = media) = """{"episode":$ep,"airingAt":$at,"media":$m}"""
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"airingSchedules":[${airing(1, 100)},${airing(2, 200, adult)},${airing(3, 300)}]}}}"""))
+        val all = client.airingsBetween(fromSec = 0, toSec = 1_000)
+        assertThat(all.map { it.episode to it.airingAtSec }).containsExactly(1 to 100L, 3 to 300L).inOrder()
+        val body = server.takeRequest().body!!.utf8()
+        assertThat(body).contains("sort: TIME)")
+        assertThat(body).doesNotContain("mediaId_in")
+        assertThat(body).doesNotContain("\$ids")
+    }
 }

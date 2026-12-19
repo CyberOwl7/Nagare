@@ -97,6 +97,13 @@ class ActivityRepository @Inject constructor(
     suspend fun airedSince(fromSec: Long, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> =
         if (fromSec >= nowSec) emptyList() else airedBetween(fromSec, nowSec)
 
+    /** Every show's airings (not only the library's) between [fromSec] and [toSec], oldest first: the schedule's "all shows". */
+    suspend fun allAirings(fromSec: Long, toSec: Long): List<AiredEpisode> = aniList.airingsBetween(fromSec, toSec)
+
+    /** Every show's airings of the last [days] days, oldest first; a long list keeps the most recent ones. */
+    suspend fun allPastAirings(days: Int, nowSec: Long = System.currentTimeMillis() / 1000): List<AiredEpisode> =
+        if (days <= 0) emptyList() else aniList.airingsBetween(nowSec - days * 86_400L, nowSec, maxPages = 6, newestFirst = true)
+
     private suspend fun airedBetween(fromSec: Long, toSec: Long): List<AiredEpisode> {
         val ids = libraryDao.getAll()
             .filter { ListStatus.parse(it.status) in SCHEDULED }
