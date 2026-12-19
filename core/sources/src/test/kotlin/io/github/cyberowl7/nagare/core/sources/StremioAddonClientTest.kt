@@ -113,4 +113,21 @@ class StremioAddonClientTest {
         assertThat(parse("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")).isNull() // base32
         assertThat((parse("AB".repeat(20))!!.source as StreamSource.Torrent).infoHash).isEqualTo("ab".repeat(20))
     }
+
+    @Test
+    fun `skips stream links that aren't http`() {
+        val addon = Addon("https://addon.example", "a", "Addon", "1", null, null, listOf("series"), emptyList())
+        fun parse(url: String) = client.parseStream(addon, kotlinx.serialization.json.buildJsonObject {
+            put("url", kotlinx.serialization.json.JsonPrimitive(url))
+        })
+        assertThat(parse("file:///data/data/io.github.cyberowl7.nagare/shared_prefs/launch.xml")).isNull()
+        assertThat(parse("content://media/external/video/1")).isNull()
+        assertThat((parse("HTTPS://cdn.example/ep1.mkv")!!.source as StreamSource.Http).url).isEqualTo("HTTPS://cdn.example/ep1.mkv")
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun `refuses an answer too large to hold in memory`() = runTest {
+        server.enqueue(MockResponse.Builder().body(okio.Buffer().write(ByteArray((io.github.cyberowl7.nagare.core.net.MAX_BODY_BYTES + 1).toInt()))).build())
+        client.fetchManifest(base())
+    }
 }

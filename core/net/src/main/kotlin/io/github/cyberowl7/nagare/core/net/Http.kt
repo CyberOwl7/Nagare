@@ -37,8 +37,23 @@ suspend fun OkHttpClient.getString(url: HttpUrl): String {
     val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
     return newCall(request).await { response ->
         if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from ${url.host}")
-        response.body.string()
+        response.limitedString(MAX_BODY_BYTES)
     }
+}
+
+/**
+ * The most a JSON answer may be. Stremio addons are third-party (or on the home network) and a wrong URL can point
+ * at a video or an endless stream; reading that whole into memory ran the app out of memory, which no catch stops.
+ */
+const val MAX_BODY_BYTES = 16L shl 20
+
+/** The body as text, throwing an [IOException] once it passes [maxBytes] instead of reading it all into memory. */
+fun Response.limitedString(maxBytes: Long): String {
+    val declared = body.contentLength()
+    if (declared > maxBytes) throw IOException("Response from ${request.url.host} is too large ($declared bytes)")
+    val source = body.source()
+    if (source.request(maxBytes + 1)) throw IOException("Response from ${request.url.host} is too large")
+    return source.buffer.readString(body.contentType()?.charset() ?: Charsets.UTF_8)
 }
 
 const val USER_AGENT = "Nagare (Android; +https://github.com/CyberOwl7/Nagare)"

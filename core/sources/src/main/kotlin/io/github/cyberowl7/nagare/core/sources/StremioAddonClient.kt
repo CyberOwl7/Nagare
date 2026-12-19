@@ -94,7 +94,9 @@ class StremioAddonClient(private val http: OkHttpClient) {
                 },
                 fileNameHint = filename,
             )
-            obj.string("url") != null -> StreamSource.Http(
+            // http(s) only: the player also opens file:// and content:// links, which would let an addon point it
+            // at the app's own files.
+            isWebUrl(obj.string("url")) -> StreamSource.Http(
                 url = obj.string("url")!!,
                 headers = ((hints?.get("proxyHeaders") as? JsonObject)?.get("request") as? JsonObject)
                     ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap()
@@ -137,9 +139,12 @@ class StremioAddonClient(private val http: OkHttpClient) {
     internal fun parseSubtitles(addon: Addon, element: JsonElement?): List<SubtitleLink> =
         (element as? JsonArray).orEmpty().mapNotNull { item ->
             val o = item as? JsonObject ?: return@mapNotNull null
-            val url = o.string("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return@mapNotNull null
+            val url = o.string("url")?.takeIf(::isWebUrl) ?: return@mapNotNull null
             SubtitleLink(url, o.string("lang")?.takeIf { it.isNotBlank() } ?: "und", addon.name)
         }
 
     private suspend fun get(url: String): String = http.getString(url.toHttpUrl())
+
+    private fun isWebUrl(url: String?): Boolean =
+        url != null && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
 }

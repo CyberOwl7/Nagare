@@ -35,8 +35,9 @@ class ChapterReader(private val http: OkHttpClient) {
         return http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "Range read failed: ${response.code}")
             val source = response.body.source()
-            // A server that ignores Range sends the whole file from the start.
-            if (response.code == 200 && offset > 0) source.skip(offset)
+            // A server that ignores Range sends the whole file from the start: skipping to a chapter list near the
+            // end would download most of the episode just for its chapters, so there are none.
+            if (response.code == 200 && offset > 0) return@await ByteArray(0)
             val buffer = okio.Buffer()
             while (buffer.size < length) {
                 if (source.read(buffer, (length - buffer.size).coerceAtMost(64 * 1024)) == -1L) break

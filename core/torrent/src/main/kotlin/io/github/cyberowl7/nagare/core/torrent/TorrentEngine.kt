@@ -6,6 +6,7 @@ import io.github.cyberowl7.nagare.core.model.TorrentFile
 import io.github.cyberowl7.nagare.core.model.TorrentFileSelector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -168,7 +169,11 @@ class TorrentEngine(
     /** Where torrents' metadata is kept, so a torrent opened before starts without waiting for peers to send it. */
     private val metadataDir: File? = null,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // A failure in background work (a removal or preload hitting an invalid handle or a full disk) is logged: with
+    // no handler, an uncaught exception here would crash the app in the middle of an episode.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> DebugLog.error("torrent", "background work failed", e) },
+    )
     // Created on first use so that merely injecting the engine (e.g. for cache size) loads no native code.
     private var sessionOrNull: SessionManager? = null
     private val session: SessionManager
