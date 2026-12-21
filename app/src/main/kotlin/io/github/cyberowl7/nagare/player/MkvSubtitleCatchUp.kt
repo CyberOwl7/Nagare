@@ -413,7 +413,7 @@ internal class CatchUpMatroskaExtractor(
         }
         val input = DefaultExtractorInput(reader, 0, cluster.size.toLong())
         val unused = PositionHolder()
-        while (mkv.read(input, unused) == Extractor.RESULT_CONTINUE) Unit
+        while (mkv.read(input, unused) == Extractor.RESULT_CONTINUE) { }
     }
 
     private companion object {

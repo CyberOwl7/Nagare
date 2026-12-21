@@ -8,9 +8,11 @@ import io.github.peerless2012.ass.media.type.AssRenderType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AssClockRendererTest {
     private var nowMs = 0L
     private val drawn = mutableListOf<Long>()

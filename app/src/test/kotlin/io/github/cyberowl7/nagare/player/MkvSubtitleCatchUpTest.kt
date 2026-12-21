@@ -19,6 +19,7 @@ import io.github.peerless2012.ass.media.type.AssRenderType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.EOFException
 
 /**
@@ -27,6 +28,7 @@ import java.io.EOFException
  */
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class MkvSubtitleCatchUpTest {
     private val file = javaClass.getResourceAsStream("/player/subtitles.mkv")!!.readBytes()
 
