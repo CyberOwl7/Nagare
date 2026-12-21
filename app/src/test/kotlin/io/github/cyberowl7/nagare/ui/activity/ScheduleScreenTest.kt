@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -58,9 +59,9 @@ class ScheduleScreenTest {
         assertThat(keys(schedule(PastAirings.NotLoaded, bottomUp = false, days = 2)))
             .isEqualTo(listOf("past", "d$d1", "a1-1", "d$d2", "a2-1") to 1)
         assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = true, days = 2)))
-            .isEqualTo(listOf("past", "p100-1", "pd$pa", "p101-1", "pd$pb", "now", "a1-1", "d$d1", "a2-1", "d$d2") to 6)
+            .isEqualTo(listOf("p100-1", "pd$pa", "p101-1", "pd$pb", "past", "a1-1", "d$d1", "a2-1", "d$d2") to 5)
         assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = false, days = 2)))
-            .isEqualTo(listOf("past", "pd$pa", "p100-1", "pd$pb", "p101-1", "now", "d$d1", "a1-1", "d$d2", "a2-1") to 6)
+            .isEqualTo(listOf("pd$pa", "p100-1", "pd$pb", "p101-1", "past", "d$d1", "a1-1", "d$d2", "a2-1") to 5)
         assertThat(keys(schedule(PastAirings.NotLoaded, days = 2, pastDays = 0)))
             .isEqualTo(listOf("a1-1", "d$d1", "a2-1", "d$d2") to 0)
     }
@@ -87,7 +88,7 @@ class ScheduleScreenTest {
         val yesterday = airing(101, nowSec - 86_400L)
         val loaded = withToday.copy(past = PastAirings.Loaded(listOf(yesterday, earlierToday)))
         assertThat(keys(loaded))
-            .isEqualTo(listOf("past", "p101-1", "pd${day(yesterday.atEpochSec)}", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 3)
+            .isEqualTo(listOf("p101-1", "pd${day(yesterday.atEpochSec)}", "past", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 3)
         // The screen stayed open past midnight: what it read as aired "today" was yesterday's, and stays out of today.
         val stale = withToday.copy(airedToday = listOf(yesterday, earlierToday))
         assertThat(keys(stale)).isEqualTo(keys(withToday))
@@ -113,15 +114,36 @@ class ScheduleScreenTest {
     @Test
     fun `top down, past releases load only once scrolled back to`() = opensWithoutLoadingPast(bottomUp = false)
 
-    @Test
-    fun `past releases that load while shown come into view`() {
-        var state by mutableStateOf(schedule(PastAirings.NotLoaded))
+    /** Scrolled back to where they load, past releases come in without moving what's on screen. */
+    private fun staysPutWhenPastLoads(bottomUp: Boolean, past: List<Airing>) {
+        var state by mutableStateOf(schedule(PastAirings.Loading, bottomUp))
         compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         compose.waitForIdle()
-        state = schedule(PastAirings.Loaded(earlier))
+        val before = listOf("Show 1", "Show 2").map { compose.onNodeWithText(it).assertIsDisplayed().getBoundsInRoot() }
+        state = schedule(PastAirings.Loaded(past), bottomUp)
         compose.waitForIdle()
-        compose.onNodeWithText("Show 101").assertIsDisplayed()
+        assertThat(listOf("Show 1", "Show 2").map { compose.onNodeWithText(it).getBoundsInRoot() }).isEqualTo(before)
+        // They're there when scrolled on to, the latest next to today.
+        val last = past.last().anime.id
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(scheduleRows(state).first.indexOfFirst { it.key == "p$last-1" })
+        compose.onNodeWithText("Show $last").assertIsDisplayed()
     }
+
+    /** Every show's past week: hundreds of rows, more than the list itself finds its place through. */
+    private val manyEarlier = (1..400).map { airing(1_000 + it, nowSec - 7 * 86_400L + it * 1_200L) }
+
+    @Test
+    fun `bottom up, nothing moves when past releases load`() = staysPutWhenPastLoads(bottomUp = true, earlier)
+
+    @Test
+    fun `top down, nothing moves when past releases load`() = staysPutWhenPastLoads(bottomUp = false, earlier)
+
+    @Test
+    fun `bottom up, nothing moves when hundreds of past releases load`() = staysPutWhenPastLoads(bottomUp = true, manyEarlier)
+
+    @Test
+    fun `top down, nothing moves when hundreds of past releases load`() = staysPutWhenPastLoads(bottomUp = false, manyEarlier)
 
     @Test
     fun `a list that comes back with past releases loaded stays on the closest airing`() {
