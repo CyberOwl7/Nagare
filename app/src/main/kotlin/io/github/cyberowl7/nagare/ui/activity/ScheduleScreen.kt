@@ -64,6 +64,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.cyberowl7.nagare.core.anilist.AiredEpisode
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.model.Anime
@@ -89,24 +90,19 @@ import kotlin.math.abs
 /** One airing on the schedule; [expected] when projected from the weekly rhythm rather than announced. */
 data class Airing(val anime: Anime, val episode: Int, val atEpochSec: Long, val expected: Boolean)
 
-/** Past airings, fetched only once the schedule is scrolled back to them. */
-sealed interface PastAirings {
-    data object NotLoaded : PastAirings
-    data object Loading : PastAirings
-    data object Failed : PastAirings
-    data class Loaded(val airings: List<Airing>) : PastAirings
+/** Airings fetched only once they're needed: past ones when scrolled back to, every show's when "all shows" is on. */
+sealed interface Airings {
+    data object NotLoaded : Airings
+    data object Loading : Airings
+    data object Failed : Airings
+    data class Loaded(val airings: List<Airing>) : Airings
 }
 
-/** Every show's airings from the start of today, for "all shows": fetched when it's turned on. */
-sealed interface AllAirings {
-    data object Loading : AllAirings
-    data object Failed : AllAirings
-    data class Loaded(val airings: List<Airing>) : AllAirings
-}
+private fun AiredEpisode.toAiring() = Airing(anime, episode, airingAtSec, expected = false)
 
 data class ScheduleState(
     val days: List<Pair<LocalDate, List<Airing>>> = emptyList(),
-    val past: PastAirings = PastAirings.NotLoaded,
+    val past: Airings = Airings.NotLoaded,
     val muted: Set<Int> = emptySet(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val relative: Boolean = false,
@@ -116,29 +112,30 @@ data class ScheduleState(
     /** The day the schedule starts on, with what already aired on it; null leaves today out (no own section). */
     val today: LocalDate? = null,
     val airedToday: List<Airing> = emptyList(),
-    /** Every airing show, not only the ones on the user's lists; then [onList] holds the ones that are. */
-    val allShows: Boolean = false,
     /** The shows on the user's lists, when [allShows]; null when every airing listed is one. */
     val onList: Set<Int>? = null,
-    /** All shows: still fetching ([AllAirings.Loading]) or failed; null once there or when showing only the lists. */
-    val fetch: AllAirings? = null,
-)
+    /** All shows: still fetching ([Airings.Loading]) or failed; null once there or when showing only the lists. */
+    val fetch: Airings? = null,
+) {
+    /** Every airing show, not only the ones on the user's lists. */
+    val allShows: Boolean get() = onList != null
+}
 
 @HiltViewModel
 class ScheduleViewModel @Inject constructor(
     private val activity: ActivityRepository,
     private val settings: SettingsRepository,
 ) : ViewModel() {
-    private val pastMine = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
-    private val pastAll = MutableStateFlow<PastAirings>(PastAirings.NotLoaded)
+    private val pastMine = MutableStateFlow<Airings>(Airings.NotLoaded)
+    private val pastAll = MutableStateFlow<Airings>(Airings.NotLoaded)
 
     /** What aired earlier today: the schedule starts with today, not with the next airing. */
     private val airedToday = MutableStateFlow<List<Airing>>(emptyList())
 
-    /** Every show's airings, once "all shows" has been turned on; null before. */
-    private val all = MutableStateFlow<AllAirings?>(null)
+    /** Every show's airings from the start of today, once "all shows" has been turned on. */
+    private val all = MutableStateFlow<Airings>(Airings.NotLoaded)
 
-    private data class Fetched(val pastMine: PastAirings, val pastAll: PastAirings, val airedToday: List<Airing>, val all: AllAirings?)
+    private data class Fetched(val pastMine: Airings, val pastAll: Airings, val airedToday: List<Airing>, val all: Airings)
 
     private val fetched = combine(pastMine, pastAll, airedToday, all) { a, b, c, d -> Fetched(a, b, c, d) }
 
@@ -153,12 +150,13 @@ class ScheduleViewModel @Inject constructor(
         } else {
             val onList = feed.upcoming.mapTo(HashSet()) { it.anime.id }
             when (val fetch = f.all) {
-                is AllAirings.Loaded -> {
+                is Airings.Loaded -> {
                     val nowSec = System.currentTimeMillis() / 1000
                     val (aired, upcoming) = fetch.airings.partition { it.atEpochSec <= nowSec }
-                    base.copy(days = byDay(upcoming), past = f.pastAll, airedToday = aired, allShows = true, onList = onList)
+                    base.copy(days = byDay(upcoming), past = f.pastAll, airedToday = aired, onList = onList)
                 }
-                else -> base.copy(allShows = true, onList = onList, fetch = fetch ?: AllAirings.Loading)
+                Airings.Failed -> base.copy(onList = onList, fetch = fetch)
+                Airings.NotLoaded, Airings.Loading -> base.copy(onList = onList, fetch = Airings.Loading)
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
@@ -166,7 +164,7 @@ class ScheduleViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             airedToday.value = attempt {
-                activity.airedSince(startOfToday()).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) }
+                activity.airedSince(startOfToday()).map { it.toAiring() }
             }.getOrDefault(emptyList())
         }
         // Every show's airings are fetched the first time "all shows" is on.
@@ -181,29 +179,20 @@ class ScheduleViewModel @Inject constructor(
     }
 
     /** Fetches every show's airings from the start of today for the coming week (again after a failure). */
-    fun loadAll() {
-        if (all.value == AllAirings.Loading || all.value is AllAirings.Loaded) return
-        all.value = AllAirings.Loading
-        viewModelScope.launch {
-            val from = startOfToday()
-            all.value = attempt {
-                AllAirings.Loaded(activity.allAirings(from, from + ALL_SHOWS_DAYS * 86_400L).map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
-            }.getOrElse { AllAirings.Failed }
-        }
-    }
+    fun loadAll() = load(all) { startOfToday().let { activity.allAirings(it, it + ALL_SHOWS_DAYS * 86_400L) } }
 
     /** Fetches the past airings once (again after a failure, when asked), for the shows listed now. */
-    fun loadPast() {
-        val allShows = state.value.allShows
-        val past = if (allShows) pastAll else pastMine
-        if (past.value == PastAirings.Loading || past.value is PastAirings.Loaded) return
-        past.value = PastAirings.Loading
+    fun loadPast() = if (state.value.allShows) {
+        load(pastAll) { activity.allPastAirings(settings.current().schedulePastDays) }
+    } else {
+        load(pastMine) { activity.pastAirings(settings.current().schedulePastDays) }
+    }
+
+    private fun load(into: MutableStateFlow<Airings>, fetch: suspend () -> List<AiredEpisode>) {
+        if (into.value == Airings.Loading || into.value is Airings.Loaded) return
+        into.value = Airings.Loading
         viewModelScope.launch {
-            past.value = attempt {
-                val days = settings.current().schedulePastDays
-                val aired = if (allShows) activity.allPastAirings(days) else activity.pastAirings(days)
-                PastAirings.Loaded(aired.map { Airing(it.anime, it.episode, it.airingAtSec, expected = false) })
-            }.getOrElse { PastAirings.Failed }
+            into.value = attempt { Airings.Loaded(fetch().map { it.toAiring() }) }.getOrElse { Airings.Failed }
         }
     }
 
@@ -275,7 +264,7 @@ internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefa
     }
     fun dayOf(a: Airing) = Instant.ofEpochSecond(a.atEpochSec).atZone(zone).toLocalDate()
     val today = state.today
-    val loadedPast = (state.past as? PastAirings.Loaded)?.airings
+    val loadedPast = (state.past as? Airings.Loaded)?.airings
     if (loadedPast != null) {
         // Today's releases are under today, with the rest of today.
         addDays(ScheduleViewModel.byDay(loadedPast.filter { today == null || dayOf(it) < today }, zone), past = true)
@@ -330,17 +319,17 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
         )
         if (!state.loaded) return@Column
         when (state.fetch) {
-            AllAirings.Loading -> {
+            Airings.Loading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 return@Column
             }
-            AllAirings.Failed -> {
+            Airings.Failed -> {
                 MessageBox("Couldn't load the schedule from AniList.", actionLabel = "Retry", onAction = vm::loadAll)
                 return@Column
             }
             else -> Unit
         }
-        val pastEmpty = state.pastDays <= 0 || (state.past as? PastAirings.Loaded)?.airings?.isEmpty() == true
+        val pastEmpty = state.pastDays <= 0 || (state.past as? Airings.Loaded)?.airings?.isEmpty() == true
         if (state.days.isEmpty() && state.airedToday.isEmpty() && pastEmpty) {
             MessageBox(
                 if (state.allShows) "Nothing airing found on AniList."
@@ -417,7 +406,7 @@ internal fun ScheduleList(
                     onOpen = { onOpen(row.airing.anime.id) },
                     onToggleMuted = { onToggleMuted(row.airing.anime.id) },
                 )
-                ScheduleRow.Past -> PastRow(state.past, state.pastDays, onLoadPast)
+                ScheduleRow.Past -> PastRow(state.past, pastDaysShown(state, nowSec), onLoadPast)
                 ScheduleRow.Now -> NowDivider()
                 ScheduleRow.NothingToday -> Text(
                     "Nothing airs today",
@@ -465,13 +454,13 @@ private fun DayHeading(day: LocalDate) {
 }
 
 @Composable
-private fun PastRow(past: PastAirings, days: Int, onRetry: () -> Unit) {
+private fun PastRow(past: Airings, days: Int, onRetry: () -> Unit) {
     // One height for every state, so the rows next to it don't move when the airings come in.
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
         when (past) {
-            PastAirings.NotLoaded, PastAirings.Loading -> CircularProgressIndicator(Modifier.size(32.dp))
-            PastAirings.Failed -> TextButton(onClick = onRetry) { Text("Couldn't load earlier releases. Retry") }
-            is PastAirings.Loaded ->
+            Airings.NotLoaded, Airings.Loading -> CircularProgressIndicator(Modifier.size(32.dp))
+            Airings.Failed -> TextButton(onClick = onRetry) { Text("Couldn't load earlier releases. Retry") }
+            is Airings.Loaded ->
                 if (past.airings.isEmpty()) {
                     Text(
                         "Nothing aired in the last ${dayCount(days)}",
@@ -483,6 +472,16 @@ private fun PastRow(past: PastAirings, days: Int, onRetry: () -> Unit) {
                 }
         }
     }
+}
+
+/**
+ * How many days back the past airings go: for all shows, a long stretch is cut off at the oldest ones, and every show's
+ * airings leave no day empty, so the oldest one tells.
+ */
+internal fun pastDaysShown(state: ScheduleState, nowSec: Long): Int {
+    val oldest = (state.past as? Airings.Loaded)?.airings?.minOfOrNull { it.atEpochSec }
+    if (!state.allShows || oldest == null) return state.pastDays
+    return ((nowSec - oldest + 86_399) / 86_400).toInt().coerceIn(1, state.pastDays)
 }
 
 private fun dayCount(days: Int) = if (days == 1) "day" else "$days days"

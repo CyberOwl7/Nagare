@@ -59,6 +59,28 @@ class LocalStreamServerTest {
     }
 
     @Test
+    fun `a request that shouldn't wait long is cut short, the client still there`() {
+        val waiting = object : RangeSource {
+            override val length = 1000L
+            override val mimeType = "video/x-matroska"
+            override val fileName = "slow.mkv"
+            override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int, cancelled: () -> Boolean): Int {
+                val start = System.nanoTime()
+                while (!cancelled()) {
+                    if (System.nanoTime() - start > 5_000_000_000) return length
+                    Thread.sleep(10)
+                }
+                throw java.io.IOException("Reader went away")
+            }
+            override fun close() = Unit
+        }
+        val c = get(server.register(waiting)).apply { setRequestProperty(LocalStreamServer.MAX_WAIT_HEADER, "200") }
+        val start = System.nanoTime()
+        assertThat(runCatching { c.inputStream.readBytes() }.getOrNull()?.size ?: 0).isEqualTo(0)
+        assertThat(System.nanoTime() - start).isLessThan(3_000_000_000)
+    }
+
+    @Test
     fun `serves whole file`() {
         val url = server.register(source)
         assertThat(url).endsWith("/Show%20-%2001.mkv")

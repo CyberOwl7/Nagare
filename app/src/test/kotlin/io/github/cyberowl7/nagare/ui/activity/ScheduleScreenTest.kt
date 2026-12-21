@@ -38,7 +38,7 @@ class ScheduleScreenTest {
     private val upcoming = (1..14).map { d -> airing(d, nowSec + d * 86_400L) }
     private val earlier = listOf(airing(100, nowSec - 2 * 86_400L), airing(101, nowSec - 86_400L))
 
-    private fun schedule(past: PastAirings, bottomUp: Boolean = true, days: Int = 14, pastDays: Int = 7) = ScheduleState(
+    private fun schedule(past: Airings, bottomUp: Boolean = true, days: Int = 14, pastDays: Int = 7) = ScheduleState(
         days = ScheduleViewModel.byDay(upcoming.take(days)),
         past = past,
         bottomUp = bottomUp,
@@ -51,18 +51,27 @@ class ScheduleScreenTest {
     private fun keys(state: ScheduleState) = scheduleRows(state).let { (rows, start) -> rows.map { it.key } to start }
 
     @Test
+    fun `earlier days of every show are counted from the oldest loaded`() {
+        val mine = schedule(Airings.Loaded(earlier), pastDays = 30)
+        assertThat(pastDaysShown(mine, nowSec)).isEqualTo(30)
+        val all = mine.copy(onList = emptySet())
+        assertThat(pastDaysShown(all, nowSec)).isEqualTo(2)
+        assertThat(pastDaysShown(all.copy(past = Airings.Loading), nowSec)).isEqualTo(30)
+    }
+
+    @Test
     fun `rows put each day's heading above its airings and start at the closest airing`() {
         val (d1, d2) = upcoming.take(2).map { day(it.atEpochSec) }
         val (pa, pb) = earlier.map { day(it.atEpochSec) }
-        assertThat(keys(schedule(PastAirings.NotLoaded, bottomUp = true, days = 2)))
+        assertThat(keys(schedule(Airings.NotLoaded, bottomUp = true, days = 2)))
             .isEqualTo(listOf("past", "a1-1", "d$d1", "a2-1", "d$d2") to 1)
-        assertThat(keys(schedule(PastAirings.NotLoaded, bottomUp = false, days = 2)))
+        assertThat(keys(schedule(Airings.NotLoaded, bottomUp = false, days = 2)))
             .isEqualTo(listOf("past", "d$d1", "a1-1", "d$d2", "a2-1") to 1)
-        assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = true, days = 2)))
+        assertThat(keys(schedule(Airings.Loaded(earlier), bottomUp = true, days = 2)))
             .isEqualTo(listOf("p100-1", "pd$pa", "p101-1", "pd$pb", "past", "a1-1", "d$d1", "a2-1", "d$d2") to 5)
-        assertThat(keys(schedule(PastAirings.Loaded(earlier), bottomUp = false, days = 2)))
+        assertThat(keys(schedule(Airings.Loaded(earlier), bottomUp = false, days = 2)))
             .isEqualTo(listOf("pd$pa", "p100-1", "pd$pb", "p101-1", "past", "d$d1", "a1-1", "d$d2", "a2-1") to 5)
-        assertThat(keys(schedule(PastAirings.NotLoaded, days = 2, pastDays = 0)))
+        assertThat(keys(schedule(Airings.NotLoaded, days = 2, pastDays = 0)))
             .isEqualTo(listOf("a1-1", "d$d1", "a2-1", "d$d2") to 0)
     }
 
@@ -74,7 +83,7 @@ class ScheduleScreenTest {
         val noon = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
         val earlierToday = airing(200, noon - 3_600)
         val laterToday = airing(201, noon + 3_600)
-        val base = schedule(PastAirings.NotLoaded, days = 1)
+        val base = schedule(Airings.NotLoaded, days = 1)
         // Nothing today: its heading and a note, then the next airing.
         assertThat(keys(base.copy(today = today)))
             .isEqualTo(listOf("past", "nothing-today", "d$today", "a1-1", "d$d1") to 1)
@@ -86,7 +95,7 @@ class ScheduleScreenTest {
             .isEqualTo(listOf("past", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 1)
         // Loaded past releases leave today's to today (no duplicate), and the list still starts at today.
         val yesterday = airing(101, nowSec - 86_400L)
-        val loaded = withToday.copy(past = PastAirings.Loaded(listOf(yesterday, earlierToday)))
+        val loaded = withToday.copy(past = Airings.Loaded(listOf(yesterday, earlierToday)))
         assertThat(keys(loaded))
             .isEqualTo(listOf("p101-1", "pd${day(yesterday.atEpochSec)}", "past", "p200-1", "now", "a201-1", "d$today", "a1-1", "d$d1") to 3)
         // The screen stayed open past midnight: what it read as aired "today" was yesterday's, and stays out of today.
@@ -97,7 +106,7 @@ class ScheduleScreenTest {
     private fun opensWithoutLoadingPast(bottomUp: Boolean) {
         var loads = 0
         compose.setContent {
-            MaterialTheme { ScheduleList(schedule(PastAirings.NotLoaded, bottomUp), nowSec, { loads++ }, {}, {}) }
+            MaterialTheme { ScheduleList(schedule(Airings.NotLoaded, bottomUp), nowSec, { loads++ }, {}, {}) }
         }
         compose.waitForIdle()
         compose.onNodeWithText("Show 1").assertIsDisplayed()
@@ -116,12 +125,12 @@ class ScheduleScreenTest {
 
     /** Scrolled back to where they load, past releases come in without moving what's on screen. */
     private fun staysPutWhenPastLoads(bottomUp: Boolean, past: List<Airing>) {
-        var state by mutableStateOf(schedule(PastAirings.Loading, bottomUp))
+        var state by mutableStateOf(schedule(Airings.Loading, bottomUp))
         compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         compose.waitForIdle()
         val before = listOf("Show 1", "Show 2").map { compose.onNodeWithText(it).assertIsDisplayed().getBoundsInRoot() }
-        state = schedule(PastAirings.Loaded(past), bottomUp)
+        state = schedule(Airings.Loaded(past), bottomUp)
         compose.waitForIdle()
         assertThat(listOf("Show 1", "Show 2").map { compose.onNodeWithText(it).getBoundsInRoot() }).isEqualTo(before)
         // They're there when scrolled on to, the latest next to today.
@@ -147,7 +156,7 @@ class ScheduleScreenTest {
 
     @Test
     fun `a list that comes back with past releases loaded stays on the closest airing`() {
-        compose.setContent { MaterialTheme { ScheduleList(schedule(PastAirings.Loaded(earlier)), nowSec, {}, {}, {}) } }
+        compose.setContent { MaterialTheme { ScheduleList(schedule(Airings.Loaded(earlier)), nowSec, {}, {}, {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Show 1").assertIsDisplayed()
         compose.onNodeWithText("Show 101").assertIsNotDisplayed()
@@ -157,7 +166,7 @@ class ScheduleScreenTest {
     fun `what aired earlier today comes into view when it arrives after the list opened`() {
         val today = day(nowSec)
         val noon = today.atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
-        val base = schedule(PastAirings.NotLoaded).copy(today = today, days = ScheduleViewModel.byDay(listOf(airing(201, noon + 3_600)) + upcoming))
+        val base = schedule(Airings.NotLoaded).copy(today = today, days = ScheduleViewModel.byDay(listOf(airing(201, noon + 3_600)) + upcoming))
         var state by mutableStateOf(base)
         compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
         compose.waitForIdle()

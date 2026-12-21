@@ -107,7 +107,10 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 val token = path.removePrefix("/stream/").substringBefore('/')
                 val source = sources[token] ?: return respondStatus(output, 404, "Not Found")
                 val passive = headers[PASSIVE_HEADER.lowercase()] != null
-                serve(source, method == "HEAD", headers["range"], output, passive) { clientGone(s, input) }
+                val waitUntil = headers[MAX_WAIT_HEADER.lowercase()]?.toLongOrNull()?.let { System.nanoTime() + it * 1_000_000 }
+                serve(source, method == "HEAD", headers["range"], output, passive) {
+                    waitUntil != null && System.nanoTime() - waitUntil >= 0 || clientGone(s, input)
+                }
             } catch (e: SocketException) {
                 // Client went away (seek, stop): normal.
                 DebugLog.log("server") { "client gone: ${e.message}" }
@@ -193,6 +196,9 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
     companion object {
         /** Sent by a side reader (chapters) of a stream the player is playing: see [RangeSource.peek]. */
         const val PASSIVE_HEADER = "X-Nagare-Passive"
+
+        /** Sent for data the player can do without: how long (ms) to wait for pieces before the response is cut short. */
+        const val MAX_WAIT_HEADER = "X-Nagare-Max-Wait"
 
         /**
          * 127.0.0.1, not [InetAddress.getLoopbackAddress]: on Android that returns the IPv6 loopback `::1`, and the

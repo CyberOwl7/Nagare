@@ -21,11 +21,8 @@ suspend fun <T> background(block: suspend () -> T): T = withContext(BackgroundRe
 /** Whether requests made from the calling coroutine are background ones. */
 suspend fun inBackground(): Boolean = coroutineContext[BackgroundRequests.Key] != null
 
-/** The tag that carries a request's priority to the pacer (OkHttp interceptors can't see coroutines). */
-enum class RequestPriority { BACKGROUND }
-
-/** Tags the request as a background one when [background] is true. */
+/** Tags the request as a background one when [background] is true, for the pacer: OkHttp interceptors can't see coroutines. */
 fun Request.Builder.priority(background: Boolean): Request.Builder =
-    if (background) tag(RequestPriority::class.java, RequestPriority.BACKGROUND) else this
+    if (background) tag(BackgroundRequests::class.java, BackgroundRequests) else this
 
-val Request.isBackground: Boolean get() = tag(RequestPriority::class.java) == RequestPriority.BACKGROUND
+val Request.isBackground: Boolean get() = tag(BackgroundRequests::class.java) != null
