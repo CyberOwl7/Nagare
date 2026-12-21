@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.player
 
 import android.os.Handler
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -72,17 +73,41 @@ private class DelayedTextRenderer(renderer: Renderer, private val delay: Subtitl
     }
 }
 
-/** ass-media's `AssRenderer`, shifted: libass draws the events of [delay] earlier. */
+/**
+ * ass-media's `AssRenderer`, shifted: libass draws the events of [delay] earlier. It also draws again after a seek and
+ * while the position stands still. ass-media draws only on every third change of the position, so a seek while paused could
+ * leave the old line up, and a line loaded (or a screen turned back on) while paused didn't show until playback went on.
+ */
 @OptIn(UnstableApi::class)
-private class AssClockRenderer(private val handler: AssHandler, private val delay: SubtitleDelay) : NoSampleRenderer() {
+internal class AssClockRenderer(
+    private val handler: AssHandler,
+    private val delay: SubtitleDelay,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+) : NoSampleRenderer() {
+    private var moved = true
+    private var lastUs = -1L
+    private var lastDrawMs = 0L
+
     override fun getName() = "AssRenderer"
+
+    override fun onPositionReset(positionUs: Long, joining: Boolean) {
+        moved = true
+    }
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         // ass-media's own renderer takes off Media3's renderer offset (10^12 µs) this way.
-        handler.videoTime = (positionUs - RENDERER_OFFSET_US - delay.us).coerceAtLeast(0)
+        val timeUs = (positionUs - RENDERER_OFFSET_US - delay.us).coerceAtLeast(0)
+        val still = timeUs == lastUs
+        handler.videoTime = timeUs
+        // Unchanged pictures cost little: libass says so, and nothing is drawn.
+        if (moved || (still && now() - lastDrawMs >= STILL_REDRAW_MS)) handler.videoTimeCallback?.invoke(timeUs)
+        if (moved || !still || now() - lastDrawMs >= STILL_REDRAW_MS) lastDrawMs = now()
+        moved = false
+        lastUs = timeUs
     }
 
     private companion object {
         const val RENDERER_OFFSET_US = 1_000_000_000_000L
+        const val STILL_REDRAW_MS = 100L
     }
 }
