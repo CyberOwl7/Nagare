@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.CircularProgressIndicator
@@ -19,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -80,6 +84,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
+import kotlin.math.abs
 
 /** One airing on the schedule; [expected] when projected from the weekly rhythm rather than announced. */
 data class Airing(val anime: Anime, val episode: Int, val atEpochSec: Long, val expected: Boolean)
@@ -232,11 +237,14 @@ internal sealed interface ScheduleRow {
     data class Item(val airing: Airing, val past: Boolean) : ScheduleRow {
         override val key = (if (past) "p" else "a") + "${airing.anime.id}-${airing.episode}"
     }
-    /** Where past airings load, or a note on them once loaded. */
+    /**
+     * Next to the closest airing: where past airings load, and what divides them from today once loaded. They go in
+     * beyond it, so nothing between it and today moves when they come in.
+     */
     data object Past : ScheduleRow {
         override val key = "past"
     }
-    /** Between past and upcoming airings. */
+    /** Between what already aired today and what's still to come. */
     data object Now : ScheduleRow {
         override val key = "now"
     }
@@ -268,12 +276,11 @@ internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefa
     fun dayOf(a: Airing) = Instant.ofEpochSecond(a.atEpochSec).atZone(zone).toLocalDate()
     val today = state.today
     val loadedPast = (state.past as? PastAirings.Loaded)?.airings
-    if (state.pastDays > 0) rows += ScheduleRow.Past
     if (loadedPast != null) {
         // Today's releases are under today, with the rest of today.
         addDays(ScheduleViewModel.byDay(loadedPast.filter { today == null || dayOf(it) < today }, zone), past = true)
-        if (today == null) rows += ScheduleRow.Now
     }
+    if (state.pastDays > 0) rows += ScheduleRow.Past
     val start = rows.size
     if (today == null) {
         addDays(state.days, past = false)
@@ -385,18 +392,12 @@ internal fun ScheduleList(
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == ScheduleRow.Past.key && it.offset + it.size > 0 } }
             .filter { it }
-            .collect { onLoadPast() }
+            .collect {
+                scrolled = true
+                onLoadPast()
+            }
     }
-    // When they load, show the most recent one at the edge that was scrolled to, next to the upcoming ones. Only then:
-    // a list that comes back with them already loaded (from a show, or turned around) stays where it was.
-    val pastAtStart = remember { state.past is PastAirings.Loaded }
-    val loadedPast = state.past is PastAirings.Loaded
-    LaunchedEffect(loadedPast) {
-        if (loadedPast && !pastAtStart) {
-            scrolled = true
-            rows.indexOfLast { it is ScheduleRow.Item && it.past }.takeIf { it >= 0 }?.let { list.scrollToItem(it) }
-        }
-    }
+    KeepPlace(list, rows)
     LazyColumn(
         state = list,
         reverseLayout = state.bottomUp,
@@ -429,6 +430,29 @@ internal fun ScheduleList(
     }
 }
 
+/**
+ * Keeps the list where it is when many rows come in before the ones on screen. The list finds its first visible row
+ * again by key, but only near its old index: every show's past airings run to hundreds, and it would lose its place.
+ * Smaller changes are left to the list, as moving it from here stops a scroll in progress.
+ */
+@Composable
+private fun KeepPlace(list: LazyListState, rows: List<ScheduleRow>) {
+    val shown = remember(list) { arrayOf(rows) }
+    // After composition and before the new rows are laid out, so no frame shows them out of place.
+    SideEffect {
+        val before = shown[0]
+        if (before === rows) return@SideEffect
+        shown[0] = rows
+        val index = list.firstVisibleItemIndex
+        val key = before.getOrNull(index)?.key ?: return@SideEffect
+        val now = rows.indexOfFirst { it.key == key }
+        if (now >= 0 && abs(now - index) > KEY_SEARCH_ROWS) list.requestScrollToItem(now, list.firstVisibleItemScrollOffset)
+    }
+}
+
+/** How far a row can move with the list still finding it by key (Compose looks about 100 rows around). */
+private const val KEY_SEARCH_ROWS = 50
+
 @Composable
 private fun DayHeading(day: LocalDate) {
     val formats = LocalFormats.current
@@ -442,15 +466,21 @@ private fun DayHeading(day: LocalDate) {
 
 @Composable
 private fun PastRow(past: PastAirings, days: Int, onRetry: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+    // One height for every state, so the rows next to it don't move when the airings come in.
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
         when (past) {
-            PastAirings.NotLoaded, PastAirings.Loading -> CircularProgressIndicator()
+            PastAirings.NotLoaded, PastAirings.Loading -> CircularProgressIndicator(Modifier.size(32.dp))
             PastAirings.Failed -> TextButton(onClick = onRetry) { Text("Couldn't load earlier releases. Retry") }
-            is PastAirings.Loaded -> Text(
-                if (past.airings.isEmpty()) "Nothing aired in the last ${dayCount(days)}" else "Releases of the last ${dayCount(days)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            is PastAirings.Loaded ->
+                if (past.airings.isEmpty()) {
+                    Text(
+                        "Nothing aired in the last ${dayCount(days)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LabelledDivider("Earlier · last ${dayCount(days)}", MaterialTheme.colorScheme.outline)
+                }
         }
     }
 }
@@ -459,10 +489,15 @@ private fun dayCount(days: Int) = if (days == 1) "day" else "$days days"
 
 @Composable
 private fun NowDivider() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-        Text("Now", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp))
-        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+    LabelledDivider("Now", MaterialTheme.colorScheme.primary, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+}
+
+@Composable
+private fun LabelledDivider(label: String, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = color)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(horizontal = 8.dp))
+        HorizontalDivider(Modifier.weight(1f), color = color)
     }
 }
 
