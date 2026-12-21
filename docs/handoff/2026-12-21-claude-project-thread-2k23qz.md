@@ -11,6 +11,9 @@ Owner asked: subtitles must not be interrupted or skipped at any point, e.g. a l
 - `AssClockRenderer` draws after each position reset and every tick while the position stands still (ass-media drew every
   third change only).
 - Relies on Media3 1.8.0's `MatroskaExtractor` hooks; check again when Media3 is upgraded.
-- Not covered: a seek within the buffer in the Static mode or with SRT keeps only the latest of overlapping lines
-  (Media3's sample queue). Media3 1.8 can't read zlib-compressed subtitle tracks at all.
+- Overlapping lines after a seek within the buffer (second PR): Media3's sample queue reads on from the last line started, so
+  earlier ones still showing were lost for subtitles Media3 draws. `SubtitleLines` remembers what's loaded per track
+  (parser wrapper for files of their own, `recording` output for MKV tracks) and `CatchUpStream`, put around the text
+  renderer's stream by `DelayedTextRenderer`, gives those first and drops the queue's copies. libass modes don't need it.
+- Not covered: Media3 1.8 can't read zlib-compressed subtitle tracks at all.
 - Test file `app/src/test/resources/player/subtitles.mkv` is ffmpeg-made. **Untested on a device.**

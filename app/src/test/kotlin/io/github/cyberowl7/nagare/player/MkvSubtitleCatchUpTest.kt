@@ -142,6 +142,7 @@ class MkvSubtitleCatchUpTest {
 
         private val extractor = CatchUpMatroskaExtractor(
             IndexedMatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, AssHandler(AssRenderType.OVERLAY_OPEN_GL)),
+            SubtitleLines(),
         ) { delayMs * 1000 }
 
         init {

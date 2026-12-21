@@ -4,13 +4,17 @@ import android.os.Handler
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.NoSampleRenderer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.metadata.MetadataOutput
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.peerless2012.ass.media.AssHandler
@@ -40,6 +44,7 @@ class SubtitleDelayRenderersFactory(
     private val base: RenderersFactory,
     private val assHandler: AssHandler,
     private val delay: SubtitleDelay,
+    private val lines: SubtitleLines,
 ) : RenderersFactory {
     override fun createRenderers(
         eventHandler: Handler,
@@ -49,7 +54,7 @@ class SubtitleDelayRenderersFactory(
         metadataRendererOutput: MetadataOutput,
     ): Array<Renderer> {
         val renderers = base.createRenderers(eventHandler, videoRendererEventListener, audioRendererEventListener, textRendererOutput, metadataRendererOutput)
-        val shifted = renderers.map { if (it.trackType == C.TRACK_TYPE_TEXT) DelayedTextRenderer(it, delay) else it }
+        val shifted = renderers.map { if (it.trackType == C.TRACK_TYPE_TEXT) DelayedTextRenderer(it, delay, lines) else it }
         return (shifted + AssClockRenderer(assHandler, delay)).toTypedArray()
     }
 
@@ -65,9 +70,58 @@ class SubtitleDelayRenderersFactory(
     )
 }
 
-/** A text renderer that renders the cues of [delay] earlier in the stream, so they show [delay] later. */
+/**
+ * A text renderer that renders the cues of [delay] earlier in the stream, so they show [delay] later. After a seek it
+ * first gets the [lines] already showing there ([CatchUpStream]).
+ */
 @OptIn(UnstableApi::class)
-private class DelayedTextRenderer(renderer: Renderer, private val delay: SubtitleDelay) : ForwardingRenderer(renderer) {
+internal class DelayedTextRenderer(
+    renderer: Renderer,
+    private val delay: SubtitleDelay,
+    private val lines: SubtitleLines,
+) : ForwardingRenderer(renderer) {
+    private var stream: CatchUpStream? = null
+    private var offsetUs = 0L
+
+    private fun wrap(formats: Array<Format>, stream: SampleStream, positionUs: Long, offsetUs: Long): SampleStream {
+        this.offsetUs = offsetUs
+        this.stream = formats.firstOrNull()?.id?.let { id ->
+            CatchUpStream(stream, SubtitleLines.trackKey(id), lines) { delay.us }.apply { startAt(positionUs - offsetUs) }
+        }
+        return this.stream ?: stream
+    }
+
+    override fun enable(
+        configuration: RendererConfiguration,
+        formats: Array<Format>,
+        stream: SampleStream,
+        positionUs: Long,
+        joining: Boolean,
+        mayRenderStartOfStream: Boolean,
+        startPositionUs: Long,
+        offsetUs: Long,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ) = super.enable(
+        configuration, formats, wrap(formats, stream, positionUs, offsetUs), positionUs, joining, mayRenderStartOfStream,
+        startPositionUs, offsetUs, mediaPeriodId,
+    )
+
+    override fun replaceStream(
+        formats: Array<Format>,
+        stream: SampleStream,
+        startPositionUs: Long,
+        offsetUs: Long,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ) = super.replaceStream(formats, wrap(formats, stream, startPositionUs, offsetUs), startPositionUs, offsetUs, mediaPeriodId)
+
+    /** The player compares this with the stream it gave. */
+    override fun getStream(): SampleStream? = super.getStream().let { if (it is CatchUpStream) it.stream else it }
+
+    override fun resetPosition(positionUs: Long) {
+        stream?.startAt(positionUs - offsetUs)
+        super.resetPosition(positionUs)
+    }
+
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         super.render(positionUs - delay.us, elapsedRealtimeUs)
     }
