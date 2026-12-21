@@ -126,7 +126,6 @@ import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
@@ -363,7 +362,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name)
         val assHandler = AssHandler(renderType, AssHandlerConfig())
         val assParsers = AssSubtitleParserFactory(assHandler)
-        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withAssMkvSupport(assParsers, assHandler))
+        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withSubtitleCatchUp(assParsers, assHandler) { subtitleDelay.us })
             .setSubtitleParserFactory(assParsers)
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
             .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
