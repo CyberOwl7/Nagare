@@ -125,6 +125,12 @@ class StremioAddonClientTest {
         assertThat((parse("HTTPS://cdn.example/ep1.mkv")!!.source as StreamSource.Http).url).isEqualTo("HTTPS://cdn.example/ep1.mkv")
     }
 
+    @Test
+    fun `reads an answer that starts with a byte order mark`() = runTest {
+        server.enqueue(MockResponse(body = "\uFEFF" + """{"id":"a","name":"Home addon","version":"1","resources":["stream"],"types":["series"]}"""))
+        assertThat(client.fetchManifest(base()).name).isEqualTo("Home addon")
+    }
+
     @Test(expected = java.io.IOException::class)
     fun `refuses an answer too large to hold in memory`() = runTest {
         server.enqueue(MockResponse.Builder().body(okio.Buffer().write(ByteArray((io.github.cyberowl7.nagare.core.net.MAX_BODY_BYTES + 1).toInt()))).build())

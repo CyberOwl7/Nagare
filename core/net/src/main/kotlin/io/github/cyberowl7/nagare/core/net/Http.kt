@@ -53,7 +53,8 @@ fun Response.limitedString(maxBytes: Long): String {
     if (declared > maxBytes) throw IOException("Response from ${request.url.host} is too large ($declared bytes)")
     val source = body.source()
     if (source.request(maxBytes + 1)) throw IOException("Response from ${request.url.host} is too large")
-    return source.buffer.readString(body.contentType()?.charset() ?: Charsets.UTF_8)
+    // All of it is buffered now; string() also takes a byte order mark into account.
+    return body.string()
 }
 
 const val USER_AGENT = "Nagare (Android; +https://github.com/CyberOwl7/Nagare)"

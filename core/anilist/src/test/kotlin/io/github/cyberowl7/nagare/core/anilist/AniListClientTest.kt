@@ -309,17 +309,90 @@ class AniListClientTest {
 
     @Test
     fun `when AniList refuses the combined request, the rows are asked for one by one from then on`() = runTest {
+        var now = 0L
+        val client = AniListClient(OkHttpClient(), { null }, server.url("/"), clock = { now })
         server.enqueue(MockResponse(code = 400, body = """{"errors":[{"message":"Max query complexity","status":400}],"data":null}"""))
         repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage,"GenreCollection":["Drama"]}}""")) }
         val feed = client.feed(emptyList())
         assertThat(feed.genres).containsExactly("Drama")
         assertThat(server.requestCount).isEqualTo(7)
 
-        client.clearCache()
+        now += AniListClient.GENRES_TTL_MS
         repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage,"GenreCollection":["Drama"]}}""")) }
         client.feed(emptyList())
         assertThat(server.requestCount).isEqualTo(13)
         repeat(13) { assertThat(server.takeRequest().body!!.utf8().contains("p1: Page")).isEqualTo(it == 0) }
+    }
+
+    @Test
+    fun `when AniList can't finish the combined request, the rows are asked for one by one this time only`() = runTest {
+        server.enqueue(MockResponse(code = 504, body = "Gateway Timeout"))
+        repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage,"GenreCollection":["Drama"]}}""")) }
+        assertThat(client.feed(emptyList()).genres).containsExactly("Drama")
+        assertThat(server.requestCount).isEqualTo(7)
+
+        val page = """{"pageInfo":{"hasNextPage":true},"media":[$media]}"""
+        server.enqueue(MockResponse(body = """{"data":{"p0":$page,"p1":$page,"p2":$page,"p3":$page,"p4":$page,"p5":$page,"GenreCollection":[]}}"""))
+        assertThat(client.feed(listOf("Action")).genreRows.keys).containsExactly("Action")
+        assertThat(server.requestCount).isEqualTo(8)
+    }
+
+    @Test
+    fun `when AniList turns the app away, the rows aren't asked for one by one`() = runTest {
+        server.enqueue(MockResponse(code = 403, body = """{"errors":[{"message":"Temporarily disabled","status":403}],"data":null}"""))
+        assertThat(runCatching { client.feed(emptyList()) }.exceptionOrNull()).isInstanceOf(AniListException::class.java)
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `an airing that comes back on two pages is listed once`() = runTest {
+        fun airing(ep: Int, at: Long) = """{"episode":$ep,"airingAt":$at,"media":$media}"""
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":true},"airingSchedules":[${airing(1, 100)},${airing(2, 200)}]}}}"""))
+        server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"airingSchedules":[${airing(2, 200)},${airing(3, 200)}]}}}"""))
+        assertThat(client.airingsBetween(0, 1_000).map { it.episode }).containsExactly(1, 2, 3).inOrder()
+    }
+
+    @Test
+    fun `the user's own read doesn't wait for the same one made in the background`() = runTest {
+        val held = java.util.concurrent.CountDownLatch(1)
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val holding = AniListClient(
+            OkHttpClient.Builder().addInterceptor {
+                if (it.request().isBackground) {
+                    started.complete(Unit)
+                    held.await()
+                }
+                it.proceed(it.request())
+            }.build(),
+            { null },
+            server.url("/"),
+        )
+        repeat(2) { server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[$media]}}}""")) }
+        val inBackground = async { background { holding.trending() } }
+        started.await()
+        assertThat(holding.trending().items).hasSize(1)
+        held.countDown()
+        assertThat(inBackground.await().items).hasSize(1)
+        assertThat(server.requestCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `background reads leave most of OkHttp's calls per host free`() = runTest {
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val counting = AniListClient(
+            OkHttpClient.Builder().addInterceptor { chain ->
+                most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+                Thread.sleep(50)
+                running.decrementAndGet()
+                chain.proceed(chain.request())
+            }.build(),
+            { null },
+            server.url("/"),
+        )
+        repeat(5) { server.enqueue(MockResponse(body = """{"data":{"Media":$media}}""")) }
+        background { kotlinx.coroutines.coroutineScope { (1..5).map { async { counting.anime(it) } }.awaitAll() } }
+        assertThat(most.get()).isEqualTo(2)
     }
 
     @Test

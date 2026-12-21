@@ -1112,8 +1112,12 @@ class TorrentEngine(
             job = scope.launch {
                 withTimeoutOrNull(REOPEN_GRACE_MS) { now.await() }
                 if (claimed.compareAndSet(false, true)) {
-                    withContext(NonCancellable) { removeTorrent(hash, keepFiles) }
-                    release(hash, this@Teardown)
+                    try {
+                        withContext(NonCancellable) { removeTorrent(hash, keepFiles) }
+                    } finally {
+                        // Also when the removal fails, or its files would count as in use until the app restarts.
+                        release(hash, this@Teardown)
+                    }
                 }
             }
         }
@@ -1135,16 +1139,19 @@ class TorrentEngine(
             val waiter = RemovalWaiter(deletingFiles = !keepFiles)
             val key = handle.infoHash().toHex() // the key the alerts will carry
             removalWaiters[key] = waiter
-            if (keepFiles) {
-                handle.pause()
-                saveHavePieces(hash, handle)
-                session.remove(handle)
-            } else {
-                session.remove(handle, session_handle.delete_files)
+            try {
+                if (keepFiles) {
+                    handle.pause()
+                    saveHavePieces(hash, handle)
+                    session.remove(handle)
+                } else {
+                    session.remove(handle, session_handle.delete_files)
+                }
+                // The alerts normally arrive within milliseconds; don't hang forever if one is missed.
+                withTimeoutOrNull(REMOVAL_TIMEOUT_MS) { waiter.done.await() }
+            } finally {
+                removalWaiters.remove(key, waiter)
             }
-            // The alerts normally arrive within milliseconds; don't hang forever if one is missed.
-            withTimeoutOrNull(REMOVAL_TIMEOUT_MS) { waiter.done.await() }
-            removalWaiters.remove(key, waiter)
         }
         if (keepFiles) trimCache(if (spare) setOf(hash) else emptySet()) else File(saveDir, hash).deleteRecursively()
     }

@@ -18,7 +18,10 @@ import androidx.media3.extractor.text.SubtitleParser
 
 /** A subtitle line as Media3's text renderer reads it: its time, and its encoded cues ([CueEncoder]). */
 internal class SubtitleLine(val startUs: Long, val endUs: Long, val data: ByteArray) {
-    fun sameAs(other: SubtitleLine) = startUs == other.startUs && data.contentEquals(other.data)
+    /** The same line read again, whatever its end: a sample queue's copy doesn't say. */
+    override fun equals(other: Any?) = other is SubtitleLine && startUs == other.startUs && data.contentEquals(other.data)
+
+    override fun hashCode() = 31 * startUs.hashCode() + data.contentHashCode()
 }
 
 /**
@@ -30,33 +33,43 @@ internal class SubtitleLine(val startUs: Long, val endUs: Long, val data: ByteAr
  */
 @OptIn(UnstableApi::class)
 class SubtitleLines {
-    private val tracks = mutableMapOf<String, ArrayDeque<SubtitleLine>>()
-    private val sizes = mutableMapOf<String, Long>()
+    private class Track {
+        /** In the order they were loaded. */
+        val lines = LinkedHashSet<SubtitleLine>()
+        var bytes = 0L
+    }
+
+    private val tracks = mutableMapOf<String, Track>()
 
     /** How long the line being written out shows; see [embedded]. */
     private var writingDurationUs = C.TIME_UNSET
 
+    /** Forgets every line, for another video or subtitle file: their tracks can have the same IDs. */
+    @Synchronized
+    fun clear() = tracks.clear()
+
     @Synchronized
     internal fun clear(track: String) {
         tracks -= track
-        sizes -= track
     }
 
     @Synchronized
     internal fun add(track: String, line: SubtitleLine) {
-        val lines = tracks.getOrPut(track) { ArrayDeque() }
-        // Read again after a seek.
-        if (lines.any { it.sameAs(line) }) return
-        lines += line
-        var size = (sizes[track] ?: 0) + line.data.size
-        while (size > MAX_TRACK_BYTES && lines.size > 1) size -= lines.removeFirst().data.size
-        sizes[track] = size
+        val t = tracks.getOrPut(track) { Track() }
+        // False when it's read again after a seek.
+        if (!t.lines.add(line)) return
+        t.bytes += line.data.size
+        val oldest = t.lines.iterator()
+        while (t.bytes > MAX_TRACK_BYTES && t.lines.size > 1) {
+            t.bytes -= oldest.next().data.size
+            oldest.remove()
+        }
     }
 
     /** The lines of [track] that started before [beforeUs] and still show after [fromUs], in order. */
     @Synchronized
     internal fun showing(track: String, fromUs: Long, beforeUs: Long): List<SubtitleLine> =
-        tracks[track].orEmpty().filter { it.startUs < beforeUs && it.endUs > fromUs }.sortedBy { it.startUs }
+        tracks[track]?.lines.orEmpty().filter { it.startUs < beforeUs && it.endUs > fromUs }.sortedBy { it.startUs }
 
     /** [parsers] for subtitle files of their own (from the phone, online), whose lines are remembered. */
     fun external(parsers: SubtitleParser.Factory): SubtitleParser.Factory = object : SubtitleParser.Factory by parsers {
@@ -180,7 +193,7 @@ internal class CatchUpStream(
         if (result == C.RESULT_BUFFER_READ && !buffer.isEndOfStream && buffer.timeUs < startUs && given.isNotEmpty()) {
             val written = buffer.data!!.duplicate().apply { flip() }
             val line = SubtitleLine(buffer.timeUs, C.TIME_UNSET, ByteArray(written.remaining()).also(written::get))
-            if (given.any { it.sameAs(line) }) {
+            if (line in given) {
                 buffer.clear()
                 return C.RESULT_NOTHING_READ
             }

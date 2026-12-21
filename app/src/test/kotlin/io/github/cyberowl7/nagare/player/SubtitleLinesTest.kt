@@ -133,6 +133,18 @@ class SubtitleLinesTest {
     }
 
     @Test
+    fun `another file starts without the lines of the one before`() {
+        enable(load(OVERLAPPING), 8_000)
+        renderer.stop()
+        renderer.disable()
+        shown = emptyList()
+        lines.clear()
+        // Its track is picked before any of it is loaded.
+        enable(Queue(emptyList()), 8_000)
+        assertThat(shown).isEmpty()
+    }
+
+    @Test
     fun `the player gets back the stream it gave`() {
         val queue = load(OVERLAPPING)
         enable(queue, 0)

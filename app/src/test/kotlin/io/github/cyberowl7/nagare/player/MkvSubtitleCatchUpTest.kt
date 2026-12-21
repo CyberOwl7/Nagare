@@ -111,6 +111,38 @@ class MkvSubtitleCatchUpTest {
     }
 
     @Test
+    fun `playback goes on without lines whose data doesn't come`() {
+        for (bytes in listOf(file, withoutIndex)) {
+            // Every read of what's before the keyframe hangs for a while, then fails.
+            val p = Loader(bytes)
+            p.missingBefore = p.seekMap!!.getSeekPoints(8_000_000).first.position
+            p.seek(8_000)
+            assertThat(p.starts(SRT)).containsExactly(7_000L, 13_000L).inOrder()
+            assertThat(p.video().first().timeMs).isEqualTo(5_000)
+            assertThat(p.video()).hasSize(15 * 12)
+            assertThat(p.failures).isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `nothing is fetched with the video's subtitles off`() {
+        for (bytes in listOf(file, withoutIndex)) {
+            val p = Loader(bytes)
+            p.requests.wanted = false
+            p.seek(8_000)
+            assertThat(p.opened).hasSize(1)
+            assertThat(p.video()).hasSize(15 * 12)
+        }
+    }
+
+    @Test
+    fun `only the requests for earlier lines are marked as optional`() {
+        val p = Loader(file)
+        p.seek(8_000)
+        assertThat(p.optional).containsExactly(false, true, false).inOrder()
+    }
+
+    @Test
     fun `seeking again starts over`() {
         val p = Loader(file)
         p.seek(8_000, reads = 1)
@@ -138,11 +170,20 @@ class MkvSubtitleCatchUpTest {
     private class Loader(private val bytes: ByteArray, delayMs: Long = 0, private val dropEvery: Int = Int.MAX_VALUE) : ExtractorOutput {
         val samples = mutableMapOf<Int, MutableList<Sample>>()
         val opened = mutableListOf<Long>()
+        val optional = mutableListOf<Boolean>()
         var seekMap: SeekMap? = null
+        val requests = CatchUpRequests()
+
+        /** Data before this place never comes: a read of it fails after 3 s. */
+        var missingBefore = 0L
+        var failures = 0
+        private var clockMs = 0L
 
         private val extractor = CatchUpMatroskaExtractor(
             IndexedMatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, AssHandler(AssRenderType.OVERLAY_OPEN_GL)),
             SubtitleLines(),
+            requests,
+            { clockMs },
         ) { delayMs * 1000 }
 
         init {
@@ -153,6 +194,7 @@ class MkvSubtitleCatchUpTest {
         fun seek(ms: Long, reads: Int = Int.MAX_VALUE) {
             samples.values.forEach { it.clear() }
             opened.clear()
+            optional.clear()
             val position = seekMap!!.getSeekPoints(ms * 1000).first.position
             extractor.seek(position, ms * 1000)
             load(position, reads) { false }
@@ -170,10 +212,16 @@ class MkvSubtitleCatchUpTest {
             var left = reads
             while (true) {
                 opened += holder.position
+                optional += requests.isOptional(holder.position)
                 var at = holder.position.toInt()
                 val end = if (dropEvery == Int.MAX_VALUE) Int.MAX_VALUE else at + dropEvery + opened.size
                 val reader = DataReader { buffer, offset, length ->
                     if (at >= bytes.size) return@DataReader C.RESULT_END_OF_INPUT
+                    if (at < missingBefore) {
+                        clockMs += 3_000
+                        failures++
+                        throw java.io.IOException("no data")
+                    }
                     if (at >= end) throw java.io.IOException("dropped")
                     val n = minOf(length, bytes.size - at, 50)
                     bytes.copyInto(buffer, offset, at, at + n)
