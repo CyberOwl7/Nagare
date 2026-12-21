@@ -27,17 +27,18 @@ import java.io.EOFException
 
 /**
  * ass-media's `withAssMkvSupport`, with MKV files read by [CatchUpMatroskaExtractor], so a line already on screen where
- * playback resumes (or lands after a seek) shows at once. [subtitleDelayUs] is how much later subtitles are shown.
+ * playback resumes (or lands after a seek) shows at once, and its lines remembered in [lines]. [subtitleDelayUs] is how much later subtitles are shown.
  */
 @OptIn(UnstableApi::class)
 fun ExtractorsFactory.withSubtitleCatchUp(
     subtitleParsers: SubtitleParser.Factory,
     assHandler: AssHandler,
+    lines: SubtitleLines,
     subtitleDelayUs: () -> Long,
 ): ExtractorsFactory = ExtractorsFactory {
     createExtractors().map { extractor ->
         if (extractor is MatroskaExtractor) {
-            CatchUpMatroskaExtractor(IndexedMatroskaExtractor(subtitleParsers, assHandler), subtitleDelayUs)
+            CatchUpMatroskaExtractor(IndexedMatroskaExtractor(lines.embedded(subtitleParsers), assHandler), lines, subtitleDelayUs)
         } else {
             extractor
         }
@@ -305,6 +306,7 @@ internal class IndexedMatroskaExtractor(
 @OptIn(UnstableApi::class)
 internal class CatchUpMatroskaExtractor(
     private val mkv: IndexedMatroskaExtractor,
+    private val lines: SubtitleLines,
     private val subtitleDelayUs: () -> Long,
 ) : Extractor {
     private var output: PausableOutput? = null
@@ -324,7 +326,7 @@ internal class CatchUpMatroskaExtractor(
 
     override fun sniff(input: ExtractorInput): Boolean = mkv.sniff(input)
 
-    override fun init(output: ExtractorOutput) = mkv.init(PausableOutput(output).also { this.output = it })
+    override fun init(output: ExtractorOutput) = mkv.init(PausableOutput(output, lines).also { this.output = it })
 
     override fun getUnderlyingImplementation(): Extractor = mkv
 
@@ -424,11 +426,11 @@ internal class CatchUpMatroskaExtractor(
 
 /** Passes everything on, except that while [paused] only the subtitles are. */
 @OptIn(UnstableApi::class)
-private class PausableOutput(private val output: ExtractorOutput) : ExtractorOutput {
+private class PausableOutput(private val output: ExtractorOutput, private val lines: SubtitleLines) : ExtractorOutput {
     var paused = false
 
     override fun track(id: Int, type: Int): TrackOutput =
-        output.track(id, type).let { if (type == C.TRACK_TYPE_TEXT) it else PausableTrack(it) }
+        output.track(id, type).let { if (type == C.TRACK_TYPE_TEXT) lines.recording(it) else PausableTrack(it) }
 
     override fun endTracks() = output.endTracks()
 

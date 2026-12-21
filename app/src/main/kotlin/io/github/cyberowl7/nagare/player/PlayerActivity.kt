@@ -362,8 +362,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name)
         val assHandler = AssHandler(renderType, AssHandlerConfig())
         val assParsers = AssSubtitleParserFactory(assHandler)
-        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withSubtitleCatchUp(assParsers, assHandler) { subtitleDelay.us })
-            .setSubtitleParserFactory(assParsers)
+        val subtitleLines = SubtitleLines()
+        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withSubtitleCatchUp(assParsers, assHandler, subtitleLines) { subtitleDelay.us })
+            .setSubtitleParserFactory(subtitleLines.external(assParsers))
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
             .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
         val p = ExoPlayer.Builder(this)
@@ -371,7 +372,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setSeekBackIncrementMs(step)
             .setSeekForwardIncrementMs(step)
             .setMediaSourceFactory(mediaSources)
-            .setRenderersFactory(SubtitleDelayRenderersFactory(renderers, assHandler, subtitleDelay))
+            .setRenderersFactory(SubtitleDelayRenderersFactory(renderers, assHandler, subtitleDelay, subtitleLines))
             .build()
         if (renderType == AssRenderType.OVERLAY_CANVAS || renderType == AssRenderType.OVERLAY_OPEN_GL) {
             playerView.subtitleView?.withAssSupport(assHandler)
