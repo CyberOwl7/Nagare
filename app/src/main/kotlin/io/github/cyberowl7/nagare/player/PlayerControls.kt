@@ -2,7 +2,7 @@ package io.github.cyberowl7.nagare.player
 
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -125,6 +125,7 @@ import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
@@ -703,7 +704,9 @@ private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, en
 @Composable
 private fun SwipeAway(key: Any, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
-    val offset = remember(key) { Animatable(0f) }
+    // Plain state, set as the finger moves: only letting go animates, so no late drag step can cut that short.
+    var offset by remember(key) { mutableFloatStateOf(0f) }
+    val settling = remember { object { var job: Job? = null } }
     var width by remember { mutableIntStateOf(1) }
     val fling = with(LocalDensity.current) { 500.dp.toPx() }
     val dismissed by rememberUpdatedState(onDismiss)
@@ -711,21 +714,23 @@ private fun SwipeAway(key: Any, onDismiss: () -> Unit, content: @Composable () -
         Modifier
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .graphicsLayer {
-                translationX = offset.value
-                alpha = 1f - (abs(offset.value) / width).coerceIn(0f, 1f)
+                translationX = offset
+                alpha = 1f - (abs(offset) / width).coerceIn(0f, 1f)
             }
             .draggable(
-                rememberDraggableState { delta -> scope.launch { offset.snapTo(offset.value + delta) } },
+                rememberDraggableState { delta -> offset += delta },
                 Orientation.Horizontal,
+                // Caught again while it settles: it follows the finger.
+                onDragStarted = { settling.job?.cancel() },
                 onDragStopped = { velocity ->
-                    val at = offset.value
+                    val at = offset
                     // A fling back towards the start keeps it.
                     val away = if (abs(velocity) > fling) velocity * at > 0f else abs(at) > width / 3f
-                    if (away) {
-                        offset.animateTo(if (at > 0f) width.toFloat() else -width.toFloat(), initialVelocity = velocity)
-                        dismissed()
-                    } else {
-                        offset.animateTo(0f, initialVelocity = velocity)
+                    val target = if (!away) 0f else if (at > 0f) width.toFloat() else -width.toFloat()
+                    settling.job = scope.launch {
+                        // Dragged past its own width already, it's out of sight: nothing left to animate.
+                        if (!away || abs(at) < width) animate(at, target, initialVelocity = velocity) { value, _ -> offset = value }
+                        if (away) dismissed()
                     }
                 },
             )
