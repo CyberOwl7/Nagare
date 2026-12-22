@@ -55,102 +55,106 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
             title = { Text("Networks & speed") },
             navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
         )
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        val scroll = rememberScrollState()
+        BarLine(scroll.canScrollBackward)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             val current = state.current
             val profile = state.profile
             val outlook = state.outlook
-            Section("This network")
             if (current == null || profile == null || outlook == null) {
-                Text("Not connected", modifier = Modifier.padding(horizontal = 16.dp))
+                SectionCard("This network") { Text("Not connected", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             } else {
-                Row(
-                    Modifier.fillMaxWidth().clickable { editing = profile }.padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(profile.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            kindLabel(profile.kind) + if (current.metered) " · metered" else " · unmetered",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                SectionCard("This network") {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { editing = profile }.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(profile.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                kindLabel(profile.kind) + if (current.metered) " · metered" else " · unmetered",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { editing = profile }) { Text("Rename") }
                     }
-                    TextButton(onClick = { editing = profile }) { Text("Rename") }
-                }
-                Speeds(outlook.capacity, profile, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                SpeedTest(
-                    state.test,
-                    streaming = state.streaming,
-                    onRun = { if (current.metered) confirmTest = true else vm.runTest() },
-                    onCancel = vm::cancelTest,
-                )
-
-                Section("Streaming on this network")
-                state.smoothSeeders.forEach { (quality, seeders) ->
-                    Text(
-                        "${quality.label}: " + (seeders?.let { "smooth with $it+ seeders" } ?: "too much for this network"),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    Speeds(outlook.capacity, profile, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    SpeedTest(
+                        state.test,
+                        streaming = state.streaming,
+                        onRun = { if (current.metered) confirmTest = true else vm.runTest() },
+                        onCancel = vm::cancelTest,
                     )
                 }
-                Hint(
-                    "From the network's speed and what streams reached on it; seeders as the stream list shows them. " +
-                        "Each torrent stream also gets its own estimate there.",
-                )
-
-                Section("Limits on this network")
-                state.suggestion?.let { s ->
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Text("Suggested: download ${limitLabel(s.downloadKiBps)}, upload ${limitLabel(s.uploadKiBps)}")
-                        s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        val applied = (profile.downloadLimitKiBps ?: 0) == s.downloadKiBps && (profile.uploadLimitKiBps ?: -1) == s.uploadKiBps
-                        Button(
-                            onClick = { vm.setLimits(profile.id, s.downloadKiBps, s.uploadKiBps) },
-                            enabled = !applied,
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) { Text(if (applied) "Applied" else "Apply") }
+                SectionCard("Streaming on this network") {
+                    state.smoothSeeders.forEach { (quality, seeders) ->
+                        Text(
+                            "${quality.label}: " + (seeders?.let { "smooth with $it+ seeders" } ?: "too much for this network"),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        )
                     }
+                    Hint(
+                        "From the network's speed and what streams reached on it; seeders as the stream list shows them. " +
+                            "Each torrent stream also gets its own estimate there.",
+                    )
                 }
-                PresetRow(
-                    "Download limit",
-                    DOWNLOAD_PRESETS,
-                    profile.downloadLimitKiBps ?: 0,
-                    format = ::limitLabel,
-                    customUnit = "KiB/s",
-                    toCustom = { it.toString() },
-                    fromCustom = { it.trim().toIntOrNull()?.takeIf { v -> v >= 0 } },
-                ) { v -> vm.setLimits(profile.id, v, profile.uploadLimitKiBps) }
-                PresetRow(
-                    "Upload limit",
-                    UPLOAD_PRESETS,
-                    profile.uploadLimitKiBps ?: SETTINGS_DEFAULT,
-                    format = { if (it == SETTINGS_DEFAULT) "As in Settings" else limitLabel(it) },
-                    customUnit = "KiB/s",
-                    toCustom = { if (it == SETTINGS_DEFAULT) "" else it.toString() },
-                    fromCustom = { it.trim().toIntOrNull()?.takeIf { v -> v >= 0 } },
-                ) { v -> vm.setLimits(profile.id, profile.downloadLimitKiBps, v.takeIf { it != SETTINGS_DEFAULT }) }
-                Hint("These apply whenever this network is in use, background downloads included.")
+                SectionCard("Limits on this network") {
+                    state.suggestion?.let { s ->
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            Text("Suggested: download ${limitLabel(s.downloadKiBps)}, upload ${limitLabel(s.uploadKiBps)}")
+                            s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            val applied = (profile.downloadLimitKiBps ?: 0) == s.downloadKiBps && (profile.uploadLimitKiBps ?: -1) == s.uploadKiBps
+                            Button(
+                                onClick = { vm.setLimits(profile.id, s.downloadKiBps, s.uploadKiBps) },
+                                enabled = !applied,
+                                modifier = Modifier.padding(top = 4.dp),
+                            ) { Text(if (applied) "Applied" else "Apply") }
+                        }
+                    }
+                    PresetRow(
+                        "Download limit",
+                        DOWNLOAD_PRESETS,
+                        profile.downloadLimitKiBps ?: 0,
+                        format = ::limitLabel,
+                        customUnit = "KiB/s",
+                        toCustom = { it.toString() },
+                        fromCustom = { it.trim().toIntOrNull()?.takeIf { v -> v >= 0 } },
+                    ) { v -> vm.setLimits(profile.id, v, profile.uploadLimitKiBps) }
+                    PresetRow(
+                        "Upload limit",
+                        UPLOAD_PRESETS,
+                        profile.uploadLimitKiBps ?: SETTINGS_DEFAULT,
+                        format = { if (it == SETTINGS_DEFAULT) "As in Settings" else limitLabel(it) },
+                        customUnit = "KiB/s",
+                        toCustom = { if (it == SETTINGS_DEFAULT) "" else it.toString() },
+                        fromCustom = { it.trim().toIntOrNull()?.takeIf { v -> v >= 0 } },
+                    ) { v -> vm.setLimits(profile.id, profile.downloadLimitKiBps, v.takeIf { it != SETTINGS_DEFAULT }) }
+                    Hint("These apply whenever this network is in use, background downloads included.")
+                }
             }
 
             if (state.others.isNotEmpty()) {
-                Section("Other networks")
-                state.others.forEach { p ->
-                    Column(Modifier.fillMaxWidth().clickable { editing = p }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(p.name)
-                        val capacity = NetworkOutlook.of(p, System.currentTimeMillis()).capacity
-                        val limits = listOfNotNull(
-                            p.downloadLimitKiBps?.takeIf { it > 0 }?.let { "↓ ${limitLabel(it)}" },
-                            p.uploadLimitKiBps?.let { "↑ ${limitLabel(it)}" },
-                        )
-                        Text(
-                            listOfNotNull(
-                                kindLabel(p.kind),
-                                speedSummary(capacity),
-                                limits.takeIf { it.isNotEmpty() }?.joinToString(" ", prefix = "limits "),
-                                "seen " + DateUtils.getRelativeTimeSpanString(p.lastSeenMs),
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                SectionCard("Other networks") {
+                    state.others.forEach { p ->
+                        Column(Modifier.fillMaxWidth().clickable { editing = p }.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(p.name)
+                            val capacity = NetworkOutlook.of(p, System.currentTimeMillis()).capacity
+                            val limits = listOfNotNull(
+                                p.downloadLimitKiBps?.takeIf { it > 0 }?.let { "↓ ${limitLabel(it)}" },
+                                p.uploadLimitKiBps?.let { "↑ ${limitLabel(it)}" },
+                            )
+                            Text(
+                                listOfNotNull(
+                                    kindLabel(p.kind),
+                                    speedSummary(capacity),
+                                    limits.takeIf { it.isNotEmpty() }?.joinToString(" ", prefix = "limits "),
+                                    "seen " + DateUtils.getRelativeTimeSpanString(p.lastSeenMs),
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

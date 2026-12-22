@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,7 +41,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -549,9 +547,9 @@ private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> 
             repeat(items.size) { i ->
                 Box(
                     Modifier.clip(CircleShape).clickable(enabled = !swipe, onClickLabel = "Show banner ${i + 1}") { scope.launch { pager.animateScrollToPage(i) } }
-                        .padding(3.dp).size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape).background(
-                        if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    ),
+                        .padding(3.dp).size(width = if (i == pager.currentPage) 18.dp else 6.dp, height = 6.dp).clip(CircleShape).background(
+                            if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
                 )
             }
         }

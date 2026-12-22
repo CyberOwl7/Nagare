@@ -5,7 +5,6 @@ import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,7 +31,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
@@ -384,15 +381,19 @@ private fun Hero(anime: Anime, state: DetailsState) {
                     anime.durationMinutes?.takeIf { anime.isMovie }?.let { "$it min" },
                 ).joinToString(" · ")
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    anime.averageScore?.let { score ->
-                        Pill("★ ${score / 10.0}", container = MaterialTheme.colorScheme.secondaryContainer, content = MaterialTheme.colorScheme.onSecondaryContainer)
-                    }
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    anime.averageScore?.let { score -> Text("★ ${score / 10.0}", style = MaterialTheme.typography.labelLarge) }
                     if (anime.status == AiringStatus.RELEASING) {
-                        Pill("Airing", container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Text("Airing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
                     }
                     state.details?.studios?.firstOrNull()?.let {
-                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -481,7 +482,7 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                FilledTonalButton(onClick = { menu = true }, shape = MaterialTheme.shapes.medium) {
+                FilledTonalButton(onClick = { menu = true }, modifier = Modifier.height(48.dp), shape = MaterialTheme.shapes.medium) {
                     Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -529,9 +530,13 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
             }
             if (state.entry != null && !anime.isMovie) {
                 val progress = state.entry.progress
-                HintIconButton(Icons.Filled.Remove, "One episode less", { vm.setProgress(progress - 1) }, enabled = progress > 0)
-                Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
-                HintIconButton(Icons.Filled.Add, "One episode more", { vm.setProgress(progress + 1) })
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = CircleShape) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HintIconButton(Icons.Filled.Remove, "One episode less", { vm.setProgress(progress - 1) }, enabled = progress > 0)
+                        Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
+                        HintIconButton(Icons.Filled.Add, "One episode more", { vm.setProgress(progress + 1) })
+                    }
+                }
             }
             // The action card of Discover and Activity, for this show: watch later, remind, ignore, hide...
             HintIconButton(Icons.Filled.MoreVert, "More actions", onMore)
@@ -587,15 +592,8 @@ private fun EpisodeCard(
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                 Text("${ep.number}", style = MaterialTheme.typography.headlineMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
             }
-            when {
-                isNew(ep, watched) -> Pill("NEW", Modifier.align(Alignment.TopStart).padding(6.dp))
-                watched -> Icon(
-                    Icons.Filled.CheckCircle,
-                    "Watched",
-                    tint = Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp),
-                )
-            }
+            // Watched episodes are dimmed and ticked at the end of the row.
+            if (isNew(ep, watched)) Pill("New", Modifier.align(Alignment.TopStart).padding(6.dp))
             if (progress != null && !progress.watched && progress.positionMs > 0) {
                 WatchProgress(progress.fraction, Modifier.align(Alignment.BottomCenter))
             }
@@ -610,7 +608,7 @@ private fun EpisodeCard(
             )
             listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, ep.runtimeMinutes?.let { "$it min" }, timeLeftLabel(progress?.takeIf { !it.watched }))
                 .joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             ep.overview?.takeIf { it.isNotBlank() }?.let {
                 Text(
@@ -650,7 +648,7 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.width(156.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
+            Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -734,7 +732,7 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
                 overflow = TextOverflow.Ellipsis,
             )
             val info = listOfNotNull(
-                stream.seeders?.let { "👤 $it" },
+                stream.seeders?.let { if (it == 1) "1 seeder" else "$it seeders" },
                 stream.sizeBytes?.let { formatBytes(it) },
                 stream.releaseGroup,
                 stream.provider,
@@ -743,8 +741,8 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
             Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 outlook?.takeIf { it.verdict != StreamOutlook.Verdict.UNKNOWN }?.let { OutlookBadge(it) }
-                if (lastUsed) Badge("Last used", MaterialTheme.colorScheme.tertiaryContainer)
-                if (stream.source is StreamSource.Http) Badge("Direct", MaterialTheme.colorScheme.primaryContainer)
+                if (lastUsed) Badge("Last used", MaterialTheme.colorScheme.primaryContainer)
+                if (stream.source is StreamSource.Http) Badge("Direct")
                 stream.tags.forEach { Badge(it.label) }
             }
         }
@@ -759,7 +757,7 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
 @Composable
 private fun OutlookBadge(outlook: StreamOutlook) {
     val color = when (outlook.verdict) {
-        StreamOutlook.Verdict.SMOOTH, StreamOutlook.Verdict.GOOD -> MaterialTheme.colorScheme.primaryContainer
+        StreamOutlook.Verdict.SMOOTH, StreamOutlook.Verdict.GOOD -> MaterialTheme.colorScheme.tertiaryContainer
         StreamOutlook.Verdict.MAY_BUFFER -> MaterialTheme.colorScheme.secondaryContainer
         else -> MaterialTheme.colorScheme.errorContainer
     }

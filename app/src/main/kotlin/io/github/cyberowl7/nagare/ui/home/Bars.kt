@@ -11,9 +11,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +47,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -98,6 +103,8 @@ fun PillTabBar(
     showLabels: Boolean = true,
     /** Smaller, for the header row. */
     compact: Boolean = false,
+    /** Scrolls sideways inside the pill, whose ends stay in place, when the entries don't fit. */
+    scrolls: Boolean = false,
 ) {
     val bounds = remember(items) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val highlight = MaterialTheme.colorScheme.primaryContainer
@@ -111,7 +118,8 @@ fun PillTabBar(
         val mode = if (showLabels) tabLabelMode(maxWidth, labelWidths, compact) else TabLabels.IconsOnly
         BarSurface {
             Row(
-                Modifier.padding(if (compact) COMPACT_BAR_PADDING else BAR_PADDING).drawBehind {
+                Modifier.then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                    .padding(if (compact) COMPACT_BAR_PADDING else BAR_PADDING).drawBehind {
                     val at = (position?.invoke() ?: selected.toFloat()).coerceIn(0f, (items.size - 1).coerceAtLeast(0).toFloat())
                     val from = bounds[floor(at).toInt()] ?: return@drawBehind
                     val to = bounds[ceil(at).toInt()] ?: from
@@ -176,24 +184,40 @@ internal fun tabLabelMode(available: Dp, labelWidths: List<Dp>, compact: Boolean
     return TabLabels.IconsOnly
 }
 
-/** The floating pill the tab bar and the header's actions sit on. */
+/** The floating pill the tab bar and the header's pages sit on. */
 @Composable
 fun BarSurface(content: @Composable () -> Unit) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
+        border = barOutline(),
+        shadowElevation = 2.dp,
         content = content,
     )
 }
 
-/** A round icon button as tall as a compact tab, so the header's pill matches the tab bar. */
+/** The hairline around floating bars, which sets them off from the artwork under them without a heavy shadow. */
+@Composable
+internal fun barOutline() = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+
+/** The page's background fading out under the floating bars, so what scrolls beneath them doesn't clash with them. */
+@Composable
+internal fun Modifier.barScrim(top: Boolean): Modifier {
+    val page = MaterialTheme.colorScheme.background
+    val stops = remember(page, top) {
+        // The header holds plain text and icons, so it stays solid for longer; the bottom bars have their own surface.
+        if (top) arrayOf(0f to page.copy(alpha = 0.96f), 0.6f to page.copy(alpha = 0.85f), 1f to page.copy(alpha = 0f))
+        else arrayOf(0f to page.copy(alpha = 0f), 0.5f to page.copy(alpha = 0.5f), 1f to page.copy(alpha = 0.92f))
+    }
+    return background(Brush.verticalGradient(*stops))
+}
+
+/** One of the header's actions: a plain round icon button. */
 @Composable
 fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Hint(label) {
-        Box(Modifier.size(COMPACT_ITEM).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(TAB_ICON + 4.dp))
+        Box(Modifier.size(BAR_BUTTON).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(TAB_ICON + 2.dp))
         }
     }
 }
@@ -307,5 +331,5 @@ private val TAB_SPACING = 4.dp
 private val BAR_PADDING = 6.dp
 private val COMPACT_TAB_PADDING = 10.dp
 private val COMPACT_BAR_PADDING = 4.dp
-/** A header button's size: as tall as a compact tab. */
-internal val COMPACT_ITEM = TAB_ICON + 16.dp
+/** A header button's size. */
+internal val BAR_BUTTON = 40.dp

@@ -2,12 +2,14 @@ package io.github.cyberowl7.nagare.ui.settings
 
 import io.github.cyberowl7.nagare.ui.components.SearchField
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -24,8 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,9 +53,59 @@ import io.github.cyberowl7.nagare.ui.theme.swatchOf
 internal fun GroupHeading(title: String) {
     Text(
         title,
-        style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 0.dp),
     )
+}
+
+/** A section's name, above its card or its rows. */
+@Composable
+internal fun Section(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+    )
+}
+
+/** A section of a settings page: its name, and its rows together on one card. */
+@Composable
+internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        Section(title)
+        Surface(
+            color = colors.surfaceContainer,
+            shape = MaterialTheme.shapes.large,
+            // E-ink's cards are the page's own black or white: a line shows where they end.
+            border = if (colors.surfaceContainer == colors.background) BorderStroke(1.dp, colors.outlineVariant) else null,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) {
+            Column(Modifier.padding(vertical = 8.dp), content = content)
+        }
+    }
+}
+
+/** The line under a page's top bar while something is scrolled beneath it; its space is always there. */
+@Composable
+internal fun BarLine(scrolled: Boolean) {
+    HorizontalDivider(color = if (scrolled) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
+}
+
+/** A row that opens another page. */
+@Composable
+internal fun LinkRow(label: String, hint: String, onClick: () -> Unit, hintColor: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = hintColor)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** The colour themes as swatches, the chosen one ticked; Material You only where Android has it (12+). */

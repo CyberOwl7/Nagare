@@ -92,19 +92,22 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
                 HintIconButton(Icons.AutoMirrored.Outlined.HelpOutline, "Guide", { openInBrowser(context, ANILIST_GUIDE_URL) })
             },
         )
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        val scroll = rememberScrollState()
+        BarLine(scroll.canScrollBackward)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             AccountCard(state, vm)
             if (!state.loggedIn) {
                 LoginOptions(state, login, onOpenLogin, vm)
             }
             ImportSection(state, vm)
             ClientIdSection(state, vm)
-            Section("Sync")
-            SwitchRow(
-                "Sync automatically",
-                state.syncEnabled,
-                hint = "Right after each change when online, and every few hours to pick up edits from the website or other devices",
-            ) { vm.setSyncEnabled(it) }
+            SectionCard("Sync") {
+                SwitchRow(
+                    "Sync automatically",
+                    state.syncEnabled,
+                    hint = "Right after each change when online, and every few hours to pick up edits from the website or other devices",
+                ) { vm.setSyncEnabled(it) }
+            }
             TextButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }, modifier = Modifier.padding(8.dp)) {
                 Text("Read the full AniList guide")
             }
@@ -119,8 +122,9 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
     var confirmDownload by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     Card(
-        Modifier.fillMaxWidth().padding(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,160 +225,163 @@ private fun statusLine(state: AniListUiState): String {
 private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: () -> Unit, vm: AniListViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Section("Log in")
-    Hint(
-        "Logging in sends what you watch to your AniList list and brings your list here: progress, statuses and scores, " +
-            "both ways. Without it, everything still works on this device.",
-    )
-    if (state.canLogIn) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onOpenLogin) { Text("Log in with AniList") }
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        // Not launchUrl directly: without a browser, that throws and closes the app.
-                        vm.loginUrl()?.let { openInBrowser(context, it) }
-                    }
-                },
-                modifier = Modifier.padding(start = 8.dp),
-            ) { Text("Use the browser") }
-        }
+    SectionCard("Log in") {
         Hint(
-            "The login page opens inside Nagare and works with any client. \"Use the browser\" needs the client's redirect " +
-                "URL to be ${AniListAuth.REDIRECT_URI}, and is handy when you're already logged in to AniList there.",
+            "Logging in sends what you watch to your AniList list and brings your list here: progress, statuses and scores, " +
+                "both ways. Without it, everything still works on this device.",
         )
-    } else {
-        Hint(
-            "This build has no AniList client ID, so set one up first (it takes two minutes, see \"Your AniList client\" " +
-                "below). Or import your list by user name without logging in.",
-            error = true,
-        )
-    }
-
-    var showPaste by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { showPaste = !showPaste }, modifier = Modifier.padding(horizontal = 8.dp)) {
-        Text(if (showPaste) "Hide token login" else "Log in with a token instead")
-    }
-    if (showPaste) {
-        var token by rememberSaveable { mutableStateOf("") }
-        Step(1, "Open AniList's authorization page and approve Nagare.") {
-            OutlinedButton(
-                onClick = { scope.launch { vm.loginUrl()?.let { openInBrowser(context, it) } } },
-                enabled = state.canLogIn,
-            ) { Text("Get a token") }
-        }
-        Step(
-            2,
-            "With a client whose redirect URL is ${AniListAuth.PIN_REDIRECT_URI}, AniList shows a long token. Copy all " +
-                "of it. (With another redirect URL, copy the whole address you land on.)",
-        )
-        Step(3, "Paste it here.")
-        OutlinedTextField(
-            value = token,
-            onValueChange = { token = it; if (login is LoginState.Failed) vm.resetLogin() },
-            label = { Text("Token") },
-            singleLine = true,
-            isError = login is LoginState.Failed,
-            supportingText = (login as? LoginState.Failed)?.let { { Text(it.message) } },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { vm.loginWithToken(token) }, enabled = token.isNotBlank() && login != LoginState.Working) {
-                Text("Log in")
+        if (state.canLogIn) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onOpenLogin) { Text("Log in with AniList") }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            // Not launchUrl directly: without a browser, that throws and closes the app.
+                            vm.loginUrl()?.let { openInBrowser(context, it) }
+                        }
+                    },
+                    modifier = Modifier.padding(start = 8.dp),
+                ) { Text("Use the browser") }
             }
-            if (login == LoginState.Working) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp)
+            Hint(
+                "The login page opens inside Nagare and works with any client. \"Use the browser\" needs the client's redirect " +
+                    "URL to be ${AniListAuth.REDIRECT_URI}, and is handy when you're already logged in to AniList there.",
+            )
+        } else {
+            Hint(
+                "This build has no AniList client ID, so set one up first (it takes two minutes, see \"Your AniList client\" " +
+                    "below). Or import your list by user name without logging in.",
+                error = true,
+            )
+        }
+
+        var showPaste by rememberSaveable { mutableStateOf(false) }
+        TextButton(onClick = { showPaste = !showPaste }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(if (showPaste) "Hide token login" else "Log in with a token instead")
+        }
+        if (showPaste) {
+            var token by rememberSaveable { mutableStateOf("") }
+            Step(1, "Open AniList's authorization page and approve Nagare.") {
+                OutlinedButton(
+                    onClick = { scope.launch { vm.loginUrl()?.let { openInBrowser(context, it) } } },
+                    enabled = state.canLogIn,
+                ) { Text("Get a token") }
+            }
+            Step(
+                2,
+                "With a client whose redirect URL is ${AniListAuth.PIN_REDIRECT_URI}, AniList shows a long token. Copy all " +
+                    "of it. (With another redirect URL, copy the whole address you land on.)",
+            )
+            Step(3, "Paste it here.")
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it; if (login is LoginState.Failed) vm.resetLogin() },
+                label = { Text("Token") },
+                singleLine = true,
+                isError = login is LoginState.Failed,
+                supportingText = (login as? LoginState.Failed)?.let { { Text(it.message) } },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { vm.loginWithToken(token) }, enabled = token.isNotBlank() && login != LoginState.Working) {
+                    Text("Log in")
+                }
+                if (login == LoginState.Working) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp)
+            }
         }
     }
 }
 
 @Composable
 private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
-    Section(if (state.loggedIn) "Import another list" else "Import without logging in")
-    val followed = state.status.followedUser
-    if (followed != null && !state.loggedIn) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Importing $followed's public list every few hours.",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            TextButton(onClick = { vm.stopFollowing() }) { Text("Stop") }
+    SectionCard(if (state.loggedIn) "Import another list" else "Import without logging in") {
+        val followed = state.status.followedUser
+        if (followed != null && !state.loggedIn) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Importing $followed's public list every few hours.",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { vm.stopFollowing() }) { Text("Stop") }
+            }
         }
+        Hint(
+            if (state.loggedIn) {
+                "Copies someone's public list into your library. Logged in, the changes are also saved to your AniList account."
+            } else {
+                "Downloads a public AniList list (yours, or anyone's) into your library, with each show's progress. Nothing is " +
+                    "sent to AniList. Lists are public unless hidden in AniList's settings."
+            },
+        )
+        var user by rememberSaveable { mutableStateOf(followed.orEmpty()) }
+        var replace by rememberSaveable { mutableStateOf(false) }
+        var follow by rememberSaveable { mutableStateOf(!state.loggedIn) }
+        // The followed user loads after the first frame: fill it in then, unless something was typed already.
+        LaunchedEffect(followed) { followed?.let { if (user.isEmpty()) user = it } }
+        OutlinedTextField(
+            value = user,
+            onValueChange = { user = it },
+            label = { Text("AniList user name") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !replace, onClick = { replace = false }, label = { Text("Merge") })
+            FilterChip(selected = replace, onClick = { replace = true }, label = { Text("Replace my library") })
+        }
+        Hint(
+            if (replace) {
+                "Replace: the library becomes a copy of that list; shows not on it are removed."
+            } else {
+                "Merge: adds missing shows and moves entries forward. Nothing is removed or rolled back."
+            },
+        )
+        if (!state.loggedIn) {
+            SwitchRow("Keep importing every few hours", follow) { follow = it }
+        }
+        Button(
+            onClick = { vm.import(user, if (replace) ListImport.Mode.REPLACE else ListImport.Mode.MERGE, follow && !state.loggedIn) },
+            enabled = user.isNotBlank() && state.busy == null,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) { Text("Import") }
     }
-    Hint(
-        if (state.loggedIn) {
-            "Copies someone's public list into your library. Logged in, the changes are also saved to your AniList account."
-        } else {
-            "Downloads a public AniList list (yours, or anyone's) into your library, with each show's progress. Nothing is " +
-                "sent to AniList. Lists are public unless hidden in AniList's settings."
-        },
-    )
-    var user by rememberSaveable { mutableStateOf(followed.orEmpty()) }
-    var replace by rememberSaveable { mutableStateOf(false) }
-    var follow by rememberSaveable { mutableStateOf(!state.loggedIn) }
-    // The followed user loads after the first frame: fill it in then, unless something was typed already.
-    LaunchedEffect(followed) { followed?.let { if (user.isEmpty()) user = it } }
-    OutlinedTextField(
-        value = user,
-        onValueChange = { user = it },
-        label = { Text("AniList user name") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-    @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = !replace, onClick = { replace = false }, label = { Text("Merge") })
-        FilterChip(selected = replace, onClick = { replace = true }, label = { Text("Replace my library") })
-    }
-    Hint(
-        if (replace) {
-            "Replace: the library becomes a copy of that list; shows not on it are removed."
-        } else {
-            "Merge: adds missing shows and moves entries forward. Nothing is removed or rolled back."
-        },
-    )
-    if (!state.loggedIn) {
-        SwitchRow("Keep importing every few hours", follow) { follow = it }
-    }
-    Button(
-        onClick = { vm.import(user, if (replace) ListImport.Mode.REPLACE else ListImport.Mode.MERGE, follow && !state.loggedIn) },
-        enabled = user.isNotBlank() && state.busy == null,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    ) { Text("Import") }
 }
 
 @Composable
 private fun ClientIdSection(state: AniListUiState, vm: AniListViewModel) {
     val context = LocalContext.current
-    Section("Your AniList client")
-    Hint(
-        if (state.hasBuiltInClientId) {
-            "This build comes with a client, so logging in needs no setup. Set your own only if the built-in one stops working."
-        } else {
-            "AniList only lets registered apps log in. Register Nagare once under your account; it's free and takes two minutes."
-        },
-    )
-    Step(1, "Open AniList's developer settings (log in there if asked) and choose \"Create New Client\".") {
-        OutlinedButton(onClick = { openInBrowser(context, AniListAuth.DEVELOPER_SETTINGS_URL) }) { Text("Open developer settings") }
+    SectionCard("Your AniList client") {
+        Hint(
+            if (state.hasBuiltInClientId) {
+                "This build comes with a client, so logging in needs no setup. Set your own only if the built-in one stops working."
+            } else {
+                "AniList only lets registered apps log in. Register Nagare once under your account; it's free and takes two minutes."
+            },
+        )
+        Step(1, "Open AniList's developer settings (log in there if asked) and choose \"Create New Client\".") {
+            OutlinedButton(onClick = { openInBrowser(context, AniListAuth.DEVELOPER_SETTINGS_URL) }) { Text("Open developer settings") }
+        }
+        Step(2, "Name it anything (e.g. Nagare). As the redirect URL, enter:")
+        CopyRow(AniListAuth.REDIRECT_URI)
+        Hint("Or, to log in by pasting a token, AniList's own page:")
+        CopyRow(AniListAuth.PIN_REDIRECT_URI)
+        Step(3, "Save. AniList shows the client's ID, a number. Paste it here and save.")
+        val invalid = state.userClientId.isNotBlank() && !AniListAuth.isValidClientId(state.userClientId)
+        TextSetting(
+            "Client ID",
+            state.userClientId,
+            hint = when {
+                invalid -> "A client ID is a number"
+                state.hasBuiltInClientId -> "Optional: overrides the built-in one"
+                else -> null
+            },
+        ) { vm.setClientId(it) }
     }
-    Step(2, "Name it anything (e.g. Nagare). As the redirect URL, enter:")
-    CopyRow(AniListAuth.REDIRECT_URI)
-    Hint("Or, to log in by pasting a token, AniList's own page:")
-    CopyRow(AniListAuth.PIN_REDIRECT_URI)
-    Step(3, "Save. AniList shows the client's ID, a number. Paste it here and save.")
-    val invalid = state.userClientId.isNotBlank() && !AniListAuth.isValidClientId(state.userClientId)
-    TextSetting(
-        "Client ID",
-        state.userClientId,
-        hint = when {
-            invalid -> "A client ID is a number"
-            state.hasBuiltInClientId -> "Optional: overrides the built-in one"
-            else -> null
-        },
-    ) { vm.setClientId(it) }
 }
 
 @Composable

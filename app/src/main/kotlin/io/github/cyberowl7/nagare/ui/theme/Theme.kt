@@ -38,10 +38,11 @@ private val Dark = darkColorScheme(
     onPrimary = Color(0xFF3A0614),
     primaryContainer = Color(0xFF5C1A2E),
     onPrimaryContainer = Color(0xFFFFD9E1),
-    secondary = Color(0xFFB9A9FF),
-    onSecondary = Color(0xFF1E1250),
-    secondaryContainer = Color(0xFF2F2660),
-    onSecondaryContainer = Color(0xFFE5DEFF),
+    // The accent toned down, as the colour themes have it: chips and secondary buttons stay out of the way.
+    secondary = Color(0xFFE3BDC7),
+    onSecondary = Color(0xFF422931),
+    secondaryContainer = Color(0xFF3B2A31),
+    onSecondaryContainer = Color(0xFFFFD9E1),
     tertiary = Color(0xFF63D6C4),
     onTertiary = Color(0xFF00382F),
     tertiaryContainer = Color(0xFF00504A),
@@ -72,11 +73,17 @@ private val Light = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E1),
     onPrimaryContainer = Color(0xFF3F0016),
-    secondary = Color(0xFF5B4BB0),
-    secondaryContainer = Color(0xFFE5DEFF),
+    secondary = Color(0xFF7A5660),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF6DCE2),
+    onSecondaryContainer = Color(0xFF2E151C),
     tertiary = Color(0xFF006B5F),
     background = Color(0xFFFBF8FA),
     surface = Color(0xFFFBF8FA),
+    surfaceVariant = Color(0xFFEBE4E7),
+    onSurfaceVariant = Color(0xFF5A5257),
+    outline = Color(0xFF857A7E),
+    outlineVariant = Color(0xFFDDD5D9),
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color(0xFFF5F2F5),
     surfaceContainer = Color(0xFFEFECF0),
@@ -85,16 +92,21 @@ private val Light = lightColorScheme(
 )
 
 private val Base = Typography()
+// Text sits a little tighter than Material's defaults, whose wide letter spacing looks loose in lists.
 private val NagareTypography = Typography(
     displaySmall = Base.displaySmall.copy(fontWeight = FontWeight.Bold),
     headlineLarge = Base.headlineLarge.copy(fontWeight = FontWeight.Bold),
     headlineMedium = Base.headlineMedium.copy(fontWeight = FontWeight.Bold),
     headlineSmall = Base.headlineSmall.copy(fontWeight = FontWeight.Bold),
-    titleLarge = Base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = Base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = Base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = Base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelSmall = Base.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp),
+    titleLarge = Base.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp),
+    titleMedium = Base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    titleSmall = Base.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    bodyLarge = Base.bodyLarge.copy(letterSpacing = 0.sp),
+    bodyMedium = Base.bodyMedium.copy(letterSpacing = 0.sp),
+    bodySmall = Base.bodySmall.copy(letterSpacing = 0.1.sp),
+    labelLarge = Base.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    labelMedium = Base.labelMedium.copy(letterSpacing = 0.1.sp),
+    labelSmall = Base.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp),
 )
 
 private val NagareShapes = Shapes(
