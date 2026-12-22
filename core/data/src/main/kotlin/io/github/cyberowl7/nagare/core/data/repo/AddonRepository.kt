@@ -52,8 +52,10 @@ class AddonRepository @Inject constructor(
     /** Re-fetches every manifest (addons change their supported types and ids). Failures keep the old data. */
     suspend fun refreshAll() {
         dao.getAll().forEach { old ->
-            val fresh = attempt { client.fetchManifest(old.transportUrl) }.getOrNull()
-            if (fresh != null) dao.upsert(AddonEntity.from(fresh.copy(enabled = old.enabled, position = old.position)))
+            val fresh = attempt { client.fetchManifest(old.transportUrl) }.getOrNull() ?: return@forEach
+            // As it is by now: it may have been removed, switched off or moved while its manifest was on the way.
+            val now = dao.getAll().firstOrNull { it.transportUrl == old.transportUrl } ?: return@forEach
+            dao.upsert(AddonEntity.from(fresh.copy(enabled = now.enabled, position = now.position)))
         }
     }
 }

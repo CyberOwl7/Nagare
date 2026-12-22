@@ -142,6 +142,9 @@ class BackupManager @Inject constructor(
         private const val STAGING_TMP = "restore-staging"
         private const val STAGED = "restore-pending"
         private const val PREVIOUS = "restore-previous"
+        /** The current data on its way out ([applyPending]), and all of it once it's out. */
+        private const val ASIDE = "restore-aside"
+        private const val REPLACED = "restore-replaced"
 
         private fun storeFile(context: Context, store: String) = File(context.filesDir, "datastore/$store.preferences_pb")
 
@@ -162,39 +165,57 @@ class BackupManager @Inject constructor(
         /**
          * Applies a staged restore: call before anything opens the database or the settings (the application's
          * attachBaseContext). The current data moves aside (kept for an undo); if anything fails, it comes back.
+         * Killed part way, the next start goes on where it stopped: all the current data is in [ASIDE] before that
+         * becomes [REPLACED], and only then does anything of the backup go in its place.
          * Returns true when a restore was applied.
          */
         fun applyPending(context: Context): Boolean {
             val staged = File(context.filesDir, STAGED)
             if (!staged.isDirectory) return false
             val previous = File(context.filesDir, PREVIOUS)
-            val moved = mutableListOf<Pair<File, File>>() // original place → kept copy
-            val placed = mutableListOf<File>()
+            val aside = File(context.filesDir, ASIDE)
+            val replaced = File(context.filesDir, REPLACED)
+            fun waiting() = staged.listFiles().orEmpty().mapNotNull { f -> targetOf(context, f.name)?.let { f to it } }
             return try {
-                previous.deleteRecursively()
-                previous.mkdirs()
-                for (f in replacedFiles(context)) {
-                    if (!f.exists()) continue
-                    val kept = File(previous, f.name)
-                    if (!f.renameTo(kept)) throw java.io.IOException("Couldn't move ${f.name} aside")
-                    moved += f to kept
+                if (!replaced.isDirectory && waiting().isNotEmpty()) {
+                    aside.mkdirs()
+                    for (f in replacedFiles(context)) {
+                        if (f.exists()) f.moveTo(File(aside, f.name))
+                    }
+                    aside.moveTo(replaced)
                 }
-                for (f in staged.listFiles().orEmpty()) {
-                    val target = targetOf(context, f.name) ?: continue
+                for ((f, target) in waiting()) {
                     target.parentFile?.mkdirs()
-                    if (!f.renameTo(target)) throw java.io.IOException("Couldn't put ${f.name} in place")
-                    placed += target
+                    f.moveTo(target)
+                }
+                // Everything is in place. What it replaced becomes the undo, unless a run before this one did that.
+                if (replaced.isDirectory) {
+                    previous.deleteRecursively()
+                    replaced.moveTo(previous)
                 }
                 staged.deleteRecursively()
-                Log.i(TAG, "Restored a backup (${placed.size} files)")
+                Log.i(TAG, "Restored a backup")
                 true
             } catch (e: Exception) {
                 Log.e(TAG, "Restore failed, keeping the data as it was", e)
-                placed.forEach { it.delete() }
-                moved.forEach { (original, kept) -> kept.renameTo(original) }
+                // With all of it moved aside, what's in its place is the backup's.
+                if (replaced.isDirectory) replacedFiles(context).forEach { it.delete() }
+                for (kept in listOf(aside, replaced)) {
+                    if (!kept.isDirectory) continue
+                    kept.listFiles().orEmpty().forEach { f -> targetOf(context, f.name)?.let(f::renameTo) }
+                    // Whatever wouldn't go back stays for an undo, rather than being deleted.
+                    if (!kept.delete()) {
+                        previous.deleteRecursively()
+                        kept.renameTo(previous)
+                    }
+                }
                 staged.deleteRecursively()
                 false
             }
+        }
+
+        private fun File.moveTo(target: File) {
+            if (!renameTo(target)) throw java.io.IOException("Couldn't move $name to ${target.name}")
         }
     }
 }

@@ -11,6 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -29,6 +34,14 @@ class StreamRepository @Inject constructor(
     private data class Key(val anilistId: Int, val episode: Int, val quick: Boolean)
 
     private val recent = ConcurrentHashMap<Pair<Int, Int>, Pair<Long, StreamResults>>()
+
+    init {
+        // What's kept was asked of the addons there were then, and ranked by the settings of then.
+        scope.launch {
+            combine(settings.settings.map { it.stream }, addons.addons.map { list -> list.filter { it.enabled } }, ::Pair)
+                .distinctUntilChanged().drop(1).collect { recent.clear() }
+        }
+    }
 
     /** Requests in progress, shared: the show page's preload, a tap and the player ask for the same episode. */
     private val inFlight = ConcurrentHashMap<Key, Deferred<StreamResults>>()
@@ -59,16 +72,14 @@ class StreamRepository @Inject constructor(
 
     /**
      * The stream auto-play starts for [episode], with the (quick) results it was picked from: the same release as
-     * [bingeGroup] when listed (e.g. the same batch torrent as the episode before), else the best ranked, preferring
+     * [bingeGroup] when listed and seeded (e.g. the same batch torrent as the episode before), else the best ranked, preferring
      * the one played last time. The player, its next-episode preload and the show page's preload all pick with
      * this, so a preload fetches exactly what then plays.
      */
     suspend fun autoPick(anilistId: Int, episode: Int, bingeGroup: String? = null): AutoPick {
         // Quick: start with what the fastest addons found instead of waiting for the slowest one.
         val found = streams(anilistId, episode, quick = true)
-        val pick = found.streams.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup }
-            ?: StreamRanker.pickBest(found.streams, library.lastStreamKey(anilistId, episode))
-        return AutoPick(found, pick)
+        return AutoPick(found, StreamRanker.pickBest(found.streams, library.lastStreamKey(anilistId, episode), bingeGroup = bingeGroup))
     }
 
     /** What [streams] returned recently for [episode], without asking the addons. */

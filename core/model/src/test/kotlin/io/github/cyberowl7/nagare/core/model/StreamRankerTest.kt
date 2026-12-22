@@ -62,6 +62,18 @@ class StreamRankerTest {
     }
 
     @Test
+    fun `the release of the episode before goes first, unless nobody seeds it any more`() {
+        fun t(hash: String, seeders: Int, group: String?) =
+            Stream("a", "A", StreamSource.Torrent(hash), "", "", quality = Quality.P1080, seeders = seeders, bingeGroup = group)
+        val best = t("best", 50, null)
+        val same = t("same", 5, "batch")
+        val deadSame = t("gone", 0, "batch")
+        assertThat(StreamRanker.pickBest(listOf(best, same), lastKey = best.key, bingeGroup = "batch")).isEqualTo(same)
+        assertThat(StreamRanker.pickBest(listOf(best, deadSame), bingeGroup = "batch")).isEqualTo(best)
+        assertThat(StreamRanker.pickBest(listOf(best, deadSame), bingeGroup = "other")).isEqualTo(best)
+    }
+
+    @Test
     fun `every quality within the maximum ranks before any above it, and unknown last`() {
         for (max in Quality.entries.filter { it != Quality.UNKNOWN }) {
             val within = Quality.entries.filter { it != Quality.UNKNOWN && it.height <= max.height }

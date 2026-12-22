@@ -48,6 +48,7 @@ object SyncMerge {
         return Result.UseRemote(remote)
     }
 
-    private fun sameContent(a: LibraryEntry, b: LibraryEntry) =
+    /** Whether the two agree on everything a sync carries. */
+    fun sameContent(a: LibraryEntry, b: LibraryEntry) =
         a.status == b.status && a.progress == b.progress && a.score == b.score
 }

@@ -151,6 +151,19 @@ class DetailsViewModel @Inject constructor(
         }
         // Start the torrent session now, so DHT knows peers by the time an episode is picked.
         viewModelScope.launch { attempt { coordinator.warmUp() } }
+        load()
+        // Asked to play (Continue watching, a notification): at once, from the cached show, not after the requests
+        // above. And once: the route is restored after process death, and the episode mustn't start again then.
+        val play = route.playEpisode?.takeIf { savedState.get<Boolean>(KEY_AUTOPLAYED) != true }
+        if (play != null) {
+            savedState[KEY_AUTOPLAYED] = true
+            if (route.chooseSource) openStreams(play) else playEpisode(play)
+        }
+    }
+
+    /** Loads the page: from the start, and again when it couldn't be (nothing cached either). */
+    fun load() {
+        local.update { it.copy(loadError = null) }
         viewModelScope.launch {
             // A show already cached has the row the episode metadata is keyed to: ask for both at once rather
             // than one after the other. A new show's metadata waits for its row (details() writes it).
@@ -169,13 +182,6 @@ class DetailsViewModel @Inject constructor(
             }
             if (episodes != null) episodes.await() else loadEpisodes()
             if (route.playEpisode == null) preloadNextUp()
-        }
-        // Asked to play (Continue watching, a notification): at once, from the cached show, not after the requests
-        // above. And once: the route is restored after process death, and the episode mustn't start again then.
-        val play = route.playEpisode?.takeIf { savedState.get<Boolean>(KEY_AUTOPLAYED) != true }
-        if (play != null) {
-            savedState[KEY_AUTOPLAYED] = true
-            if (route.chooseSource) openStreams(play) else playEpisode(play)
         }
     }
 
@@ -284,7 +290,6 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch { ratingPrompts.dismiss(animeId) }
     }
 
-    /** Marks [episode] watched, or unwatched when it shows as watched (by its mark, or by the list's progress). */
     private val _staged = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
 
     /**

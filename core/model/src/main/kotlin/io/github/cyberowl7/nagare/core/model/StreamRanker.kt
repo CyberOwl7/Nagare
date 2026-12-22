@@ -32,11 +32,15 @@ object StreamRanker {
 
     /**
      * The stream to start without asking: the one used last time for this episode when it's still listed, else the
-     * best-ranked one that isn't a dead torrent. [ranked] must already be in [rank] order.
+     * best-ranked one that isn't a dead torrent. With [bingeGroup], a live stream of that release (the one the
+     * episode before played from) goes before both. [ranked] must already be in [rank] order.
      */
-    fun pickBest(ranked: List<Stream>, lastKey: String? = null, exclude: Set<String> = emptySet()): Stream? {
+    fun pickBest(
+        ranked: List<Stream>, lastKey: String? = null, exclude: Set<String> = emptySet(), bingeGroup: String? = null,
+    ): Stream? {
         val candidates = ranked.filter { it.key !in exclude }
-        return candidates.firstOrNull { lastKey != null && it.key == lastKey }
+        return candidates.firstOrNull { bingeGroup != null && it.bingeGroup == bingeGroup && !it.isDead() }
+            ?: candidates.firstOrNull { lastKey != null && it.key == lastKey }
             ?: candidates.firstOrNull { !it.isDead() }
             ?: candidates.firstOrNull()
     }

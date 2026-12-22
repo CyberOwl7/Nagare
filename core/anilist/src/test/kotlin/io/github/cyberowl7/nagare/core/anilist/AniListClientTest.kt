@@ -218,6 +218,18 @@ class AniListClientTest {
     }
 
     @Test
+    fun `an answer without the list is a failure, not an empty list`() = runTest {
+        for (body in listOf("""{"data":{"MediaListCollection":null}}""", """{"data":{"MediaListCollection":{"lists":null}}}""", """{"data":{}}""")) {
+            server.enqueue(MockResponse(body = body))
+            assertThat(runCatching { client.animeList(42) }.exceptionOrNull()).isInstanceOf(AniListException::class.java)
+            server.enqueue(MockResponse(body = body))
+            assertThat(runCatching { client.animeListOf("Someone") }.exceptionOrNull()).isInstanceOf(AniListException::class.java)
+        }
+        server.enqueue(MockResponse(body = """{"data":{"MediaListCollection":{"lists":[]}}}"""))
+        assertThat(client.animeList(42)).isEmpty()
+    }
+
+    @Test
     fun `public reads still work when AniList rejects the stored token`() = runTest {
         server.enqueue(MockResponse(code = 400, body = """{"errors":[{"message":"Invalid token","status":400}],"data":null}"""))
         server.enqueue(MockResponse(body = """{"data":{"Page":{"pageInfo":{"hasNextPage":false},"media":[]}}}"""))

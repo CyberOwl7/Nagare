@@ -193,8 +193,9 @@ class SyncRepository @Inject constructor(
     private suspend fun push(rejected: MutableSet<Int>, holdNeverSynced: Boolean): Int {
         var count = 0
         for (op in syncDao.pending()) {
-            // Given up on: kept as a tombstone, so the pull doesn't queue the same refused save again.
-            if (op.anilistId in rejected || op.operation == PendingSyncEntity.REJECTED) continue
+            // Given up on: kept as a tombstone, so the pull doesn't queue the same refused save again. Kept local: not
+            // for AniList at all.
+            if (op.anilistId in rejected || op.operation == PendingSyncEntity.REJECTED || op.operation == PendingSyncEntity.LOCAL) continue
             try {
                 when (op.operation) {
                     PendingSyncEntity.SAVE -> {
@@ -262,6 +263,11 @@ class SyncRepository @Inject constructor(
         for (id in remoteById.keys + locals.keys) {
             val local = locals[id]
             val r = remoteById[id]
+            val op = pending[id]
+            if (op?.operation == PendingSyncEntity.LOCAL) {
+                keepLocal(op, local, r)
+                continue
+            }
             when (SyncMerge.merge(local?.toModel(), r?.entry, id in pendingIds, local?.everSynced ?: false)) {
                 is SyncMerge.Result.UseRemote -> {
                     libraryDao.upsert(LibraryEntryEntity.from(r!!.entry, r.remoteId, everSynced = true))
@@ -283,14 +289,28 @@ class SyncRepository @Inject constructor(
                 }
             }
         }
+        // Removed here only, and by now gone from AniList too.
+        pending.values.filter { it.operation == PendingSyncEntity.LOCAL && it.anilistId !in remoteById && it.anilistId !in locals }
+            .forEach { syncDao.complete(it.anilistId, it.createdAt) }
         return changed
+    }
+
+    /** A show with a change kept off AniList ([op]): both sides stay as they are, until they match again. */
+    private suspend fun keepLocal(op: PendingSyncEntity, local: LibraryEntryEntity?, remote: RemoteListEntry?) {
+        if (local == null || remote == null) return
+        if (SyncMerge.sameContent(local.toModel(), remote.entry)) {
+            libraryDao.upsert(local.copy(remoteId = remote.remoteId, everSynced = true))
+            syncDao.complete(op.anilistId, op.createdAt)
+        } else if (local.remoteId != remote.remoteId) {
+            // So that removing it later, on AniList too, finds the entry there.
+            libraryDao.upsert(local.copy(remoteId = remote.remoteId))
+        }
     }
 }
 
 /** How many syncs AniList may refuse one change before it's dropped from the outbox. */
 private const val MAX_ATTEMPTS = 5
 
-/** A short, readable reason for a failed sync or import. */
 /** What a sync did, in a line for a message. */
 fun SyncOutcome.message(): String = when (this) {
     is SyncOutcome.Done -> "Synced: $pushed sent, $pulled updated from AniList"
@@ -308,6 +328,7 @@ fun ImportResult.message(): String = when {
     ).joinToString(", ", prefix = "From $userName: ")
 }
 
+/** A short, readable reason for a failed sync or import. */
 fun describe(e: Throwable): String = when (e) {
     is AniListAuthException -> "AniList rejected the login. Log in again."
     is AniListRateLimitException -> "AniList is rate-limiting requests; it will retry in a minute"

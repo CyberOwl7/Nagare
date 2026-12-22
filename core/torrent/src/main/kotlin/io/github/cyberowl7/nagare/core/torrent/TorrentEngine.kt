@@ -865,8 +865,7 @@ class TorrentEngine(
             false
         } finally {
             // Kept either way: an unfinished download resumes from its pieces next time.
-            // The cache trim spares it: a file bigger than the cache limit would otherwise go as soon as it's done.
-            if (release(hash, download)) withContext(NonCancellable) { removeTorrent(hash, keepFiles = true, spare = true) }
+            leaveSession(hash, download, keepFiles = true)
         }
     }
 
@@ -990,10 +989,8 @@ class TorrentEngine(
             } finally {
                 // The displaced preload no longer owns the torrent, so it leaves it alone; it only has to stop.
                 displaced?.job?.cancel()
-                // A whole episode fetched is kept like a download's, spared by the cache trim it triggers.
-                if (release(hash, preload)) withContext(NonCancellable) {
-                    removeTorrent(hash, complete || settings.keepFiles || haveFile(hash).isFile, spare = complete)
-                }
+                // A whole episode fetched is kept like a download's.
+                leaveSession(hash, preload, keepFiles = complete || settings.keepFiles || haveFile(hash).isFile)
             }
         }
     }
@@ -1065,8 +1062,9 @@ class TorrentEngine(
         val (owned, wasActive) = synchronized(claimLock) {
             val owner = owners[stream.infoHash]
             val streaming = owner is Owner.Streaming && owner.stream === stream
-            val owned = streaming || owner == null || owner is Teardown
-            if (owned) (claim(stream.infoHash, teardown) as? Teardown)?.reclaim() // superseded; the new one removes it
+            // An earlier close's teardown is superseded, and this one removes the torrent; one already at it goes on.
+            val owned = streaming || owner == null || owner is Teardown && owner.reclaim()
+            if (owned) claim(stream.infoHash, teardown)
             owned to streaming
         }
         if (wasActive) {
@@ -1077,6 +1075,23 @@ class TorrentEngine(
         stream.reader.close()
         readers.remove(stream.alertKey, stream.reader)
         if (owned) teardown.start()
+    }
+
+    /**
+     * Takes [hash] out of the session at once, unless [owner] has lost it by now, and waits until it's gone. A
+     * [Teardown] owns it meanwhile: an [open] or [download] that comes along then waits for the removal too, instead
+     * of taking a torrent that's on its way out, or adding it again while its files are being deleted. Owned, it's also
+     * spared by the cache trim the removal ends with: a file bigger than the cache limit would go as soon as it's done.
+     */
+    private suspend fun leaveSession(hash: String, owner: Owner, keepFiles: Boolean) {
+        val teardown = Teardown(hash, keepFiles)
+        synchronized(claimLock) {
+            if (!owns(hash, owner)) return
+            claim(hash, teardown)
+        }
+        teardown.now.complete(Unit)
+        teardown.start()
+        withContext(NonCancellable) { teardown.job?.join() }
     }
 
     fun stop() {
@@ -1105,7 +1120,8 @@ class TorrentEngine(
     private inner class Teardown(val hash: String, val keepFiles: Boolean) : Owner {
         private val claimed = AtomicBoolean(false)
         val now = CompletableDeferred<Unit>()
-        var job: Job? = null
+        private val removed = CompletableDeferred<Unit>()
+        @Volatile var job: Job? = null
             private set
 
         fun start() {
@@ -1117,6 +1133,7 @@ class TorrentEngine(
                     } finally {
                         // Also when the removal fails, or its files would count as in use until the app restarts.
                         release(hash, this@Teardown)
+                        removed.complete(Unit)
                     }
                 }
             }
@@ -1127,12 +1144,12 @@ class TorrentEngine(
 
         /** Takes the torrent back, or waits until its removal, already begun, is done. */
         suspend fun reclaimOrAwait() {
-            if (!reclaim()) job?.join()
+            if (!reclaim()) removed.await()
         }
     }
 
     /** Removes [hash] from the session and waits until libtorrent is done with it (and its files, unless kept). */
-    private suspend fun removeTorrent(hash: String, keepFiles: Boolean, spare: Boolean = false) {
+    private suspend fun removeTorrent(hash: String, keepFiles: Boolean) {
         val session = sessionOrNull?.takeIf { it.isRunning }
         val handle = session?.let { findHandle(hash) }
         if (session != null && handle != null) {
@@ -1153,29 +1170,29 @@ class TorrentEngine(
                 removalWaiters.remove(key, waiter)
             }
         }
-        if (keepFiles) trimCache(if (spare) setOf(hash) else emptySet()) else File(saveDir, hash).deleteRecursively()
+        if (keepFiles) trimCache() else File(saveDir, hash).deleteRecursively()
     }
 
     private class RemovalWaiter(val deletingFiles: Boolean) {
         val done = CompletableDeferred<Unit>()
     }
 
-    /** Deletes the oldest kept torrents until the cache fits [TorrentSettings.cacheLimitBytes]. */
-    fun trimCache(keep: Set<String> = emptySet()) {
-        val inUse = inUseHashes() + keep
+    /** Deletes the oldest kept torrents until the cache fits [TorrentSettings.cacheLimitBytes]; not those in use. */
+    fun trimCache() {
+        val inUse = inUseHashes()
         val dirs = saveDir.listFiles()?.filter { it.isDirectory && it.name !in inUse } ?: return
         val sizes = dirs.associateWith { dir -> dir.walkBottomUp().filter(File::isFile).sumOf(File::length) }
         var total = sizes.values.sum()
         for (dir in dirs.sortedBy { it.lastModified() }) {
             if (total <= settings.cacheLimitBytes) break
-            if (dir.deleteRecursively()) total -= sizes.getValue(dir)
+            if (deleteUnclaimed(dir)) total -= sizes.getValue(dir)
         }
     }
 
     /** Deletes everything except torrents in use: opening, streaming, preloading, downloading or leaving the session. */
     fun clearCache() {
         val inUse = inUseHashes()
-        saveDir.listFiles()?.filter { it.name !in inUse }?.forEach { it.deleteRecursively() }
+        saveDir.listFiles()?.filter { it.name !in inUse }?.forEach(::deleteUnclaimed)
     }
 
     /** Torrents whose files stay: owned, or still in the session (an owner that just let go is removing it). */
@@ -1199,10 +1216,17 @@ class TorrentEngine(
      */
     fun deleteCached(hash: String): Boolean {
         val dir = cacheDir(hash) ?: return true
-        if (dir.name in inUseHashes()) return false
-        // Claimed again and moved aside under the claim lock, so a download or stream claiming the torrent since then
-        // either counts as in use or starts afresh in a new folder (a torrent only joins the session once claimed).
-        // The slow delete runs outside it.
+        return dir.name !in inUseHashes() && deleteUnclaimed(dir)
+    }
+
+    /**
+     * Deletes [dir] in [saveDir], a torrent's that wasn't in use a moment ago; false when it has been claimed since.
+     * Checked again and moved aside under the claim lock, so a download or stream claiming the torrent now either
+     * counts as in use or starts afresh in a new folder (a torrent only joins the session once claimed). The slow
+     * delete runs outside it.
+     */
+    private fun deleteUnclaimed(dir: File): Boolean {
+        if (dir.name.endsWith(DELETING_SUFFIX)) return dir.deleteRecursively() // left behind by a killed process
         val doomed = File(saveDir, "${dir.name}$DELETING_SUFFIX")
         synchronized(claimLock) {
             if (owners.containsKey(dir.name)) return false

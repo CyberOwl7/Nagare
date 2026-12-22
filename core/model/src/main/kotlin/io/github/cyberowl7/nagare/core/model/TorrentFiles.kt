@@ -51,11 +51,20 @@ object EpisodeNumberParser {
         // Show_05_ or Show.05.
         Regex("""[_.\s](\d{2,4})(?:v\d)?(?:[_\s]|\.(?!\d))"""),
     )
+
+    /** Only in a video's file name: a torrent's that ends in a number ("Show Season 02") names no episode. */
+    private val inFileNames = listOf(
+        // Show 05.mkv / Show_05.mkv / 05.mkv, but not a recap such as Show.05.5.mkv
+        Regex("""(?:^|[\s_]|(?<!\d)\.)(\d{1,4})(?:v\d)?$"""),
+        // 05. Title.mkv / 05 - Title.mkv
+        Regex("""^(\d{1,4})(?:v\d)?(?:\.\s|\s-\s)"""),
+    )
     private val noise = Regex("""\b(19|20)\d{2}\b|\b\d{3,4}p\b|\bx26[45]\b|\b10.?bit\b|\b[hx]\.?26[45]\b|\b(?:aac|flac|opus|ddp?)\s?\d\.\d\b""", RegexOption.IGNORE_CASE)
 
     fun parse(fileName: String): Int? {
-        val base = fileName.substringBeforeLast('.').replace(noise, " ")
-        for (p in patterns) {
+        val base = fileName.substringBeforeLast('.').replace(noise, " ").trim()
+        val isFile = fileName.substringAfterLast('.', "").lowercase() in TorrentFile.VIDEO_EXTENSIONS
+        for (p in if (isFile) patterns + inFileNames else patterns) {
             val n = p.find(base)?.groupValues?.get(1)?.toIntOrNull()
             if (n != null) return n
         }

@@ -356,6 +356,65 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun `a change kept local stays that way through syncs, until one that isn't`() = runBlocking {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.setProgress(show, 5, sync = false)
+        assertThat(sync.pendingCount.first()).isEqualTo(0) // nothing is waiting for AniList
+        repeat(2) { sync.sync() }
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(5)
+        assertThat(remote[1]!!.third).isEqualTo(2)
+        // The next change that syncs carries the entry as it is.
+        library.setProgress(show, 6)
+        sync.sync()
+        assertThat(remote[1]!!.third).isEqualTo(6)
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `shows added or removed only here aren't sent, brought back or deleted`() = runBlocking {
+        login()
+        remote[2] = Triple(50, "CURRENT", 3)
+        sync.sync()
+        library.setStatus(show, ListStatus.PLANNING, sync = false)
+        library.remove(2, sync = false)
+        repeat(2) { sync.sync() }
+        assertThat(db.libraryDao().get(1)!!.status).isEqualTo("PLANNING")
+        assertThat(db.libraryDao().get(2)).isNull()
+        assertThat(remote.keys).containsExactly(2)
+        // Gone from AniList as well: nothing left to remember.
+        remote.clear()
+        sync.sync()
+        assertThat(db.syncDao().pending().map { it.anilistId }).containsExactly(1)
+    }
+
+    @Test
+    fun `a show kept local follows AniList again once both match`() = runBlocking {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.setProgress(show, 5, sync = false)
+        remote[1] = Triple(remote[1]!!.first, "CURRENT", 5)
+        sync.sync()
+        assertThat(db.syncDao().pending()).isEmpty()
+        remote[1] = Triple(remote[1]!!.first, "CURRENT", 7)
+        sync.sync()
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(7)
+    }
+
+    @Test
+    fun `rewatching a completed show starts over, and moves on with each episode`() = runBlocking {
+        library.setStatus(show, ListStatus.COMPLETED)
+        library.setStatus(show, ListStatus.REPEATING)
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(0)
+        library.savePlayback(show, 1, positionMs = 1_400_000, durationMs = 1_440_000, streamKey = null)
+        val entry = db.libraryDao().get(1)!!
+        assertThat(entry.status).isEqualTo("REPEATING")
+        assertThat(entry.progress).isEqualTo(1)
+    }
+
+    @Test
     fun `an outage doesn't count toward giving up on a change`() = runBlocking {
         login()
         library.setProgress(show, 2)

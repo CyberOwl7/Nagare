@@ -658,9 +658,12 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         it[K.notifStop] = v.stopButton
         it[K.notifArtwork] = v.artwork
     }
+    /** Turns a show's alerts off or on. Muting ends a reminder, which would otherwise win over it. */
     suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
+        val id = anilistId.toString()
         val current = it[K.mutedAlerts].orEmpty()
-        it[K.mutedAlerts] = if (muted) current + anilistId.toString() else current - anilistId.toString()
+        it[K.mutedAlerts] = if (muted) current + id else current - id
+        if (muted) it[K.remindShows] = it[K.remindShows].orEmpty() - id
     }
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
