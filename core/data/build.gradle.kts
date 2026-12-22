@@ -38,6 +38,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.sqlite.framework)
     ksp(libs.androidx.room.compiler)
     api(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime)

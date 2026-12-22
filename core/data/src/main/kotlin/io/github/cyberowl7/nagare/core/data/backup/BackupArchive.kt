@@ -37,7 +37,7 @@ data class BackupManifest(
 )
 
 /** A backup that can't be restored, with the reason in words for the user. */
-class BackupException(message: String) : IOException(message)
+class BackupException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** Writes and reads Nagare's backup archives: a zip of a manifest and the files it lists, each checksummed. */
 object BackupArchive {

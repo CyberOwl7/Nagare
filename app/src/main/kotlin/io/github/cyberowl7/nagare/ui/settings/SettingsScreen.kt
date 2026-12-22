@@ -652,6 +652,14 @@ private fun BackupRows(vm: SettingsViewModel) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val automatic by vm.autoBackupAt.collectAsStateWithLifecycle(null)
+        Text(
+            "Nagare also keeps automatic copies on this phone, and goes back to them by itself if its data gets damaged." +
+                automatic?.let { " Last one: ${LocalFormats.current.dateTime(it)}." }.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             Button(enabled = !busy, onClick = { save.launch("nagare-backup-${java.time.LocalDate.now()}.zip") }) { Text("Back up") }
             OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Restore…") }

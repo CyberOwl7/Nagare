@@ -13,9 +13,11 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import io.github.cyberowl7.nagare.core.data.backup.writeWhole
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.File
 
 /** The logged-in AniList account. */
 data class Account(
@@ -44,12 +46,58 @@ interface SecretCipher {
     fun decrypt(cipher: ByteArray): ByteArray
 }
 
-/** AES-256-GCM via Tink, with the keyset wrapped by a key in the Android Keystore. */
-class KeystoreSecretCipher(context: Context) : SecretCipher {
-    private val aead: Aead by lazy {
+/**
+ * AES-256-GCM via Tink, with the keyset wrapped by a key in the Android Keystore. The wrapped keyset is kept a second
+ * time in [copy]: without it, the stored login can't be read any more.
+ */
+class KeystoreSecretCipher(private val context: Context, private val copy: File) : SecretCipher {
+    private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    private var opened: Aead? = null
+
+    /** To save a login. When the key is beyond help, a new one takes its place: this login doesn't need the old one. */
+    override fun encrypt(plain: ByteArray): ByteArray = (runCatching { aead() }.getOrElse { startOver() }).encrypt(plain, AD)
+
+    override fun decrypt(cipher: ByteArray): ByteArray = aead().decrypt(cipher, AD)
+
+    @Synchronized
+    private fun aead(): Aead = opened ?: open().also { opened = it }
+
+    /** Opens the keyset, or the copy of it when it's gone or can't be read. */
+    private fun open(): Aead {
+        val stored = prefs.getString(KEYSET, null)
+        val kept = runCatching { copy.readText() }.getOrNull()?.ifBlank { null }
+        if (stored == null && kept != null) put(kept)
+        val aead = try {
+            readKeyset()
+        } catch (e: Exception) {
+            if (stored == null || kept == null || kept == stored) throw e
+            put(kept)
+            try {
+                readKeyset()
+            } catch (_: Exception) {
+                put(stored) // no better: the Keystore may only be failing for now
+                throw e
+            }
+        }
+        val current = prefs.getString(KEYSET, null)
+        if (current != null && current != kept) runCatching { copy.writeWhole(current.toByteArray()) }
+        return aead
+    }
+
+    @Synchronized
+    private fun startOver(): Aead {
+        prefs.edit().remove(KEYSET).commit()
+        copy.delete()
+        return aead()
+    }
+
+    private fun put(keyset: String) = prefs.edit().putString(KEYSET, keyset).commit()
+
+    /** Makes a new keyset when there's none. */
+    private fun readKeyset(): Aead {
         AeadConfig.register()
-        AndroidKeysetManager.Builder()
-            .withSharedPref(context, "nagare_keyset", "nagare_secure_prefs")
+        return AndroidKeysetManager.Builder()
+            .withSharedPref(context, KEYSET, PREFS)
             .withKeyTemplate(KeyTemplates.get("AES256_GCM"))
             .withMasterKeyUri("android-keystore://nagare_master_key")
             .build()
@@ -57,11 +105,10 @@ class KeystoreSecretCipher(context: Context) : SecretCipher {
             .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
     }
 
-    override fun encrypt(plain: ByteArray): ByteArray = aead.encrypt(plain, AD)
-    override fun decrypt(cipher: ByteArray): ByteArray = aead.decrypt(cipher, AD)
-
     private companion object {
         val AD = "nagare-anilist-token".toByteArray()
+        const val KEYSET = "nagare_keyset"
+        const val PREFS = "nagare_secure_prefs"
     }
 }
 

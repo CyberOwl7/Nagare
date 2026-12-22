@@ -45,6 +45,8 @@ data class AppFormats(
 
     fun date(date: LocalDate): String = date.format(dateFormatter)
 
+    fun dateTime(epochMs: Long): String = "${date(Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate())}, ${time(epochMs)}"
+
     /** An ISO date or date-time from an API ("2026-11-25" or "2026-11-25T15:00:00Z"); the raw text if unparsable. */
     fun apiDate(value: String): String =
         runCatching { date(LocalDate.parse(value.take(10))) }.getOrDefault(value.take(10))

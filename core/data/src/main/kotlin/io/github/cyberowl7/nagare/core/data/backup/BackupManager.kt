@@ -1,7 +1,6 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
@@ -34,7 +33,7 @@ class BackupManager @Inject constructor(
         try {
             val files = linkedMapOf<String, File>()
             val dbCopy = File(work, DB_NAME)
-            snapshotDatabase(dbCopy)
+            DatabaseFiles.snapshot(db, context.getDatabasePath(DB_NAME), dbCopy)
             files[DB_NAME] = dbCopy
             for (store in STORES) {
                 // DataStore replaces its file whole on each write, so a copy is always one complete version.
@@ -44,7 +43,7 @@ class BackupManager @Inject constructor(
             val manifest = BackupManifest(
                 appVersion = appVersion,
                 createdAt = System.currentTimeMillis(),
-                databaseVersion = databaseVersionOf(dbCopy),
+                databaseVersion = DatabaseFiles.versionOf(dbCopy),
             )
             BackupArchive.write(out, manifest, files)
             manifest
@@ -63,7 +62,8 @@ class BackupManager @Inject constructor(
             val manifest = BackupArchive.read(input, tmp, NagareDatabase.VERSION)
             val dbFile = File(tmp, DB_NAME)
             if (!dbFile.isFile) throw BackupException("This backup has no library database")
-            checkDatabase(dbFile, manifest.databaseVersion)
+            DatabaseFiles.check(dbFile, manifest.databaseVersion)
+            DatabaseFiles.settleOutbox(dbFile)
             commitStaging(tmp)
             manifest
         } finally {
@@ -97,48 +97,11 @@ class BackupManager @Inject constructor(
         if (!tmp.renameTo(staged)) throw java.io.IOException("Couldn't stage the restore")
     }
 
-    /**
-     * Copies the database while Room's writers wait, so the copy is one consistent state, then folds its write-ahead
-     * log in and checks it: the backup holds a single, verified file.
-     */
-    private fun snapshotDatabase(target: File) {
-        val source = context.getDatabasePath(DB_NAME)
-        val wal = File(source.path + "-wal")
-        val targetWal = File(target.path + "-wal")
-        targetWal.delete()
-        db.runInTransaction(
-            Runnable {
-                source.copyTo(target, overwrite = true)
-                if (wal.isFile && wal.length() > 0) wal.copyTo(targetWal, overwrite = true)
-            },
-        )
-        checkDatabase(target, expectedVersion = null)
-    }
-
-    private fun databaseVersionOf(file: File): Int =
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { it.version }
-
-    /** Opens [file] by itself (replaying a copied log), checks it and leaves it as one file. */
-    private fun checkDatabase(file: File, expectedVersion: Int?) {
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { c ->
-            c.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
-            val result = c.rawQuery("PRAGMA integrity_check", null).use { if (it.moveToFirst()) it.getString(0) else null }
-            if (result != "ok") throw BackupException("This backup's database is damaged")
-            val v = c.version
-            if (v < 1 || v > NagareDatabase.VERSION || (expectedVersion != null && v != expectedVersion)) {
-                throw BackupException("This backup's database has an unexpected version ($v)")
-            }
-        }
-        File(file.path + "-wal").delete()
-        File(file.path + "-shm").delete()
-        File(file.path + "-journal").delete()
-    }
-
     companion object {
         private const val TAG = "NagareBackup"
         const val DB_NAME = "nagare.db"
         /** The DataStore files a backup holds. The AniList account isn't one (see the class). */
-        private val STORES = listOf("settings", "networks")
+        internal val STORES = listOf("settings", "networks")
         private const val STAGING_TMP = "restore-staging"
         private const val STAGED = "restore-pending"
         private const val PREVIOUS = "restore-previous"
@@ -146,7 +109,7 @@ class BackupManager @Inject constructor(
         private const val ASIDE = "restore-aside"
         private const val REPLACED = "restore-replaced"
 
-        private fun storeFile(context: Context, store: String) = File(context.filesDir, "datastore/$store.preferences_pb")
+        internal fun storeFile(context: Context, store: String) = File(context.filesDir, "datastore/$store.preferences_pb")
 
         /** Where a staged file goes. */
         private fun targetOf(context: Context, name: String): File? = when {
@@ -194,6 +157,8 @@ class BackupManager @Inject constructor(
                     replaced.moveTo(previous)
                 }
                 staged.deleteRecursively()
+                // The automatic copies are of the data it replaced; new ones are made once Nagare is up.
+                AutoBackups.forgetReplaced(context)
                 Log.i(TAG, "Restored a backup")
                 true
             } catch (e: Exception) {

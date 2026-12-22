@@ -21,28 +21,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlin.math.roundToInt
 
 /** Shows whose "Rate it?" card was closed without a score: it doesn't come back for them. */
 @Singleton
-class RatingPrompts @Inject constructor(@param:ApplicationContext context: Context) {
+class RatingPrompts @Inject constructor(@param:ApplicationContext context: Context, backups: AutoBackups) {
+    private val file = backups.json("rating-prompts.json", "closed \"Rate it?\" cards", ListSerializer(Int.serializer()))
+
+    /** Where they were kept until 0.7.24. */
     private val prefs by lazy { context.getSharedPreferences("rating_prompts", Context.MODE_PRIVATE) }
 
     suspend fun dismissed(anilistId: Int): Boolean = withContext(Dispatchers.IO) { synchronized(this@RatingPrompts) { anilistId in read() } }
 
     suspend fun dismiss(anilistId: Int) = withContext(Dispatchers.IO) {
         synchronized(this@RatingPrompts) {
-            prefs.edit().putString(KEY_ORDERED, keep(read(), anilistId).joinToString(",")).remove(KEY_OLD).apply()
+            val ids = keep(read(), anilistId)
+            runCatching { file.write(ids) }
+            Unit
         }
     }
 
-    /** Oldest first. Before 0.7.20 the ids were an unordered string set: read once, then rewritten in order. */
+    /** Oldest first. Before 0.7.20 the ids were an unordered string set. */
     private fun read(): List<Int> {
+        file.read()?.let { return it }
         prefs.getString(KEY_ORDERED, null)?.let { raw -> return raw.split(',').mapNotNull { it.toIntOrNull() } }
         return prefs.getStringSet(KEY_OLD, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }
     }

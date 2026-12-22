@@ -20,6 +20,8 @@ import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import android.content.Context
 import android.net.Uri
 import io.github.cyberowl7.nagare.BuildConfig
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackupRunner
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.backup.BackupException
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import java.io.IOException
@@ -27,11 +29,14 @@ import coil3.SingletonImageLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +62,8 @@ class SettingsViewModel @Inject constructor(
     private val debug: DebugMode,
     @param:ApplicationContext private val context: Context,
     private val backups: BackupManager,
+    private val autoBackups: AutoBackups,
+    private val autoBackup: AutoBackupRunner,
     private val updates: UpdateChecker,
     sync: SyncRepository,
     addons: AddonRepository,
@@ -100,6 +107,7 @@ class SettingsViewModel @Inject constructor(
 
     fun clearHistory() = viewModelScope.launch {
         library.clearHistory()
+        autoBackup.forgetCleared()
         _messages.value = "Watch history cleared"
     }
 
@@ -136,6 +144,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _canUndoRestore = MutableStateFlow(backups.canUndo())
     val canUndoRestore: StateFlow<Boolean> = _canUndoRestore.asStateFlow()
+
+    /** When the last automatic copy of the database was made; null when there's none yet. */
+    val autoBackupAt: Flow<Long?> = flow { emit(autoBackups.database.newestCopyAt()) }.flowOn(Dispatchers.IO)
 
     private val _backupBusy = MutableStateFlow(false)
     val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
