@@ -78,6 +78,10 @@ private val Light = lightColorScheme(
     secondaryContainer = Color(0xFFF6DCE2),
     onSecondaryContainer = Color(0xFF2E151C),
     tertiary = Color(0xFF006B5F),
+    onTertiary = Color.White,
+    // Set, or Material's default pink takes its place, which looks like primaryContainer.
+    tertiaryContainer = Color(0xFFB5EFE4),
+    onTertiaryContainer = Color(0xFF00201B),
     background = Color(0xFFFBF8FA),
     surface = Color(0xFFFBF8FA),
     surfaceVariant = Color(0xFFEBE4E7),

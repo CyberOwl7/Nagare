@@ -550,6 +550,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Of the episode before; a reconnect is the same episode.
         if (!media.reconnected) {
             chrome.handledSkips = emptySet()
+            chrome.dismissedSkips = emptySet()
             chrome.nextDismissed = false
             chrome.onlineSubtitles = null
         }
@@ -1268,12 +1269,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val c = chrome
         val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
         val place = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
-        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = { c.handledSkips = c.handledSkips + it }, place)
+        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = c::dismissSkip, place)
         val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
         // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
-        val watchingSkip = c.handledSkips.any { c.positionMs >= it.startMs && c.positionMs < it.endMs }
         NextPrompt(
-            visible = pending == null && !watchingSkip && !c.nextDismissed && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy,
+            visible = pending == null && !c.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy,
             loading = state.loadingNext,
             onNext = vm::playNext,
             onDismiss = { c.nextDismissed = true },

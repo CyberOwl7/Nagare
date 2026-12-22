@@ -185,8 +185,18 @@ class PlayerChrome {
     var chapterPopup by mutableStateOf<String?>(null)
     /** Skip prompts the user used or swiped away, or that auto-skip already used. */
     var handledSkips by mutableStateOf(emptySet<SkipSegment>())
+    /** Those of [handledSkips] the user swiped away, to watch that part. */
+    var dismissedSkips by mutableStateOf(emptySet<SkipSegment>())
+    /** Not for a part that was skipped: an ending can run to the video's very end, and skipping it lands just inside. */
+    val inDismissedSkip: Boolean get() = dismissedSkips.any { positionMs >= it.startMs && positionMs < it.endMs }
     /** The next-episode prompt near the end was swiped away, for this episode. */
     var nextDismissed by mutableStateOf(false)
+
+    fun dismissSkip(segment: SkipSegment) {
+        handledSkips = handledSkips + segment
+        dismissedSkips = dismissedSkips + segment
+    }
+
     var showRemaining by mutableStateOf(false)
     var inPip by mutableStateOf(false)
     /** The current media drew its first picture (until then, the loading screen covers the player). */

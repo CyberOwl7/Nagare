@@ -194,7 +194,7 @@ class PlayerControlsTest {
                     pendingSkip(listOf(segment), chrome.positionMs, chrome.handledSkips),
                     chrome.positionMs,
                     onSkip = { skipped += it },
-                    onDismiss = { chrome.handledSkips = chrome.handledSkips + it },
+                    onDismiss = chrome::dismissSkip,
                     Modifier.align(Alignment.Center).padding(16.dp),
                 )
             }
@@ -218,6 +218,18 @@ class PlayerControlsTest {
         compose.onNodeWithText("Skip ending").assertDoesNotExist()
         assertEquals(setOf(segment), chrome.handledSkips)
         assertEquals("a swipe isn't a tap", listOf(segment), skipped)
+    }
+
+    @Test
+    fun `only an ending swiped away counts as being watched, not a skipped one`() {
+        val ending = SkipSegment(SkipType.ENDING, 90_000, 180_000)
+        // Skipped, in a video as long as the ending: playback lands half a second before its end.
+        val chrome = PlayerChrome().apply { handledSkips = setOf(ending); positionMs = 179_500 }
+        assertTrue("a skipped ending holds back the next episode", !chrome.inDismissedSkip)
+        chrome.dismissSkip(ending)
+        assertTrue(chrome.inDismissedSkip)
+        chrome.positionMs = 180_000
+        assertTrue(!chrome.inDismissedSkip)
     }
 
     @Test
