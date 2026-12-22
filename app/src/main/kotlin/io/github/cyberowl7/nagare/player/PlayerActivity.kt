@@ -44,12 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -551,9 +547,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         useCache = !isTorrent
         // What's downloaded of this episode stays in the cache until it ends or the player closes.
         MediaCache.pin(if (isTorrent) null else media.url)
-        chrome.handledSkips = emptySet()
-        // Found for the episode before; a reconnect is the same episode.
-        if (!media.reconnected) chrome.onlineSubtitles = null
+        // Of the episode before; a reconnect is the same episode.
+        if (!media.reconnected) {
+            chrome.handledSkips = emptySet()
+            chrome.nextDismissed = false
+            chrome.onlineSubtitles = null
+        }
         lastChapter = null
         streamHeaders = media.headers
         chrome.firstFrame = false
@@ -1268,18 +1267,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, lift: Dp) {
         val c = chrome
         val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-        SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift))
+        val place = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
+        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = { c.handledSkips = c.handledSkips + it }, place)
         val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
-        if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
-            FilledTonalButton(
-                onClick = vm::playNext,
-                enabled = !state.loadingNext,
-                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift),
-            ) {
-                Icon(Icons.Filled.SkipNext, null)
-                Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
-            }
-        }
+        // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
+        val watchingSkip = c.handledSkips.any { c.positionMs >= it.startMs && c.positionMs < it.endMs }
+        NextPrompt(
+            visible = pending == null && !watchingSkip && !c.nextDismissed && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy,
+            loading = state.loadingNext,
+            onNext = vm::playNext,
+            onDismiss = { c.nextDismissed = true },
+            modifier = place,
+        )
     }
 
     @Composable
@@ -1320,7 +1319,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             val busy = loading || state.error != null
             AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize()) {
+                // The loading screen's art isn't dimmed.
+                Box(Modifier.fillMaxSize().background(if (busy) Color.Transparent else ControlsDim)) {
                     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding()) {
                         TopBar(
                             title = state.title,

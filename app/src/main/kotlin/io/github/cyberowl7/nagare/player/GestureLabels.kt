@@ -45,7 +45,8 @@ object GestureLabels {
 
     fun doubleTap(v: SideDoubleTap) = when (v) {
         SideDoubleTap.OFF -> "Off"
-        SideDoubleTap.SEEK -> "Back or forward 10 s"
+        SideDoubleTap.SEEK -> "Back or forward 5 s"
+        SideDoubleTap.SEEK_10 -> "Back or forward 10 s"
         SideDoubleTap.EPISODES -> "Previous or next episode"
     }
 

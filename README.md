@@ -105,10 +105,10 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     marks and skippable parts, and side panels that open on the right in landscape or from the bottom in portrait.
   - Audio and subtitle track choice, subtitle style (size, colour, background, edges, position), speed 0.25–3×,
     Fit / Fill / Stretch and zoom up to 400%.
-  - Gestures: double tap the sides to seek 10 s, swipe sideways to seek, up and down for brightness and volume,
+  - Gestures: double tap the sides to seek 5 s, swipe sideways to seek, up and down for brightness and volume,
     pinch to zoom. Keyboards, remotes and media keys work too.
   - MKV chapters on the seek bar, in a list and as a pop-up; "Skip opening/ending" from chapters or
-    [AniSkip](https://aniskip.com), or automatic skipping.
+    [AniSkip](https://aniskip.com) (swipe the prompt away to keep watching), or automatic skipping.
   - A button saves the current frame as a PNG in Pictures/Nagare.
   - Remembers, per show, the audio and subtitle tracks you pick (matched by language, kind and name, so another
     release with its tracks in another order still gets the right ones) and the subtitle delay of each release.

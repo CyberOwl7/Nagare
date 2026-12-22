@@ -101,8 +101,10 @@ enum class UpDownSwipe {
 /** What a double tap on the left or right third of the video does. */
 enum class SideDoubleTap {
     OFF,
-    /** Back or forward 10 s (taps add up). */
+    /** Back or forward 5 s (taps add up). */
     SEEK,
+    /** The same in steps of 10 s. */
+    SEEK_10,
     /** Left: the previous episode; right: the next one. */
     EPISODES,
 }
