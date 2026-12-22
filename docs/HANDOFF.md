@@ -111,8 +111,8 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - Direct (HTTP) streams go through `MediaCache`, whose `PinningCacheEvictor` never evicts the playing episode's URL;
   after a process death the saved concrete request is restored, so the player skips the stream search.
 - Player lock (`PlayerChrome.locked` → `LockedOverlay`, eats every touch and key but volume) and keep screen on
-  (`AppSettings.keepScreenOn`) sit in the player's top bar. Icon-only buttons show their name on a long press
-  (`ui/components/Hint`, a `TooltipBox`).
+  (`AppSettings.keepScreenOn`) are in the player's menu (the lock pinned in the top bar). Icon-only buttons show
+  their name on a long press (`ui/components/Hint`, a `TooltipBox`).
 - `AmbientFrames.capture` blurs on `Dispatchers.Default` under a `Mutex` (a cancelled capture shared its arrays with
   the next); the bitmaps stay on the main thread, where `release()` recycles them.
 - `SettingsSearchTest` reads `item(key = …)` from SettingsScreen.kt's source: keys must stay string literals.

@@ -5,22 +5,36 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
+import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.core.data.SideDoubleTap
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,7 +43,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** The player's controls fit, unclipped, from a narrow split-screen window to a tablet. */
 @RunWith(RobolectricTestRunner::class)
@@ -82,6 +95,7 @@ class PlayerControlsTest {
         compose.setContent {
             NagareTheme {
                 Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    Box(Modifier.fillMaxSize().background(ControlsDim))
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim()) {
                         TopBar("Show Title That Is Rather Long · Episode 12", "1080p · Group · 120 seeders", menu = playerMenu(hasChapters = true, hasSources = true, keepScreenOn = false, actions = noop), actions = noop)
                     }
@@ -89,7 +103,7 @@ class PlayerControlsTest {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {
                         BottomBar(chrome, chapters, listOf(SkipSegment(SkipType.OPENING, 90_000, 180_000)), "24 of 310 peers · 5.2 MB/s · 40%", hasNext = true, loadingNext = false, actions = noop)
                     }
-                    SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, Modifier.align(Alignment.CenterEnd))
+                    SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, {}, Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 116.dp))
                 }
             }
         }
@@ -123,7 +137,8 @@ class PlayerControlsTest {
     @Config(qualifiers = "w1280dp-h800dp-xhdpi")
     fun `tablet`() {
         show("12-player-tablet")
-        compose.onNodeWithContentDescription("Playback settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Lock the screen").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More").assertIsDisplayed()
     }
 
     @Test
@@ -166,5 +181,61 @@ class PlayerControlsTest {
         compose.onNodeWithContentDescription("Unlock").performClick()
         assertEquals("unlock", calls.last())
         assertTrue("nothing under the lock reacted", "togglePlay" !in calls)
+    }
+
+    @Test
+    fun `a skip prompt swiped sideways goes, a short drag leaves it, a tap still skips`() {
+        val segment = SkipSegment(SkipType.ENDING, 90_000, 180_000)
+        val chrome = PlayerChrome().apply { positionMs = 100_000 }
+        val skipped = mutableListOf<SkipSegment>()
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                SkipPrompt(
+                    pendingSkip(listOf(segment), chrome.positionMs, chrome.handledSkips),
+                    chrome.positionMs,
+                    onSkip = { skipped += it },
+                    onDismiss = { chrome.handledSkips = chrome.handledSkips + it },
+                    Modifier.align(Alignment.Center).padding(16.dp),
+                )
+            }
+        }
+        val prompt = compose.onNodeWithText("Skip ending")
+        prompt.performTouchInput {
+            down(center)
+            // Slowly, and held before letting go, so it isn't a fling.
+            repeat(4) { moveBy(Offset(width / 20f, 0f), delayMillis = 100) }
+            advanceEventTime(500)
+            up()
+        }
+        compose.waitForIdle()
+        prompt.assertIsDisplayed()
+        assertTrue("a short drag dismissed it", chrome.handledSkips.isEmpty())
+        prompt.performClick()
+        assertEquals(listOf(segment), skipped)
+
+        prompt.performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Skip ending").assertDoesNotExist()
+        assertEquals(setOf(segment), chrome.handledSkips)
+        assertEquals("a swipe isn't a tap", listOf(segment), skipped)
+    }
+
+    @Test
+    fun `double tapping a side seeks 5 s, or 10 s when set so`() {
+        val seeks = mutableListOf<Long>()
+        val actions = object : PlayerActions by noop {
+            override fun doubleTapSeek(deltaMs: Long) { seeks += deltaMs }
+        }
+        var gestures by mutableStateOf(PlayerGestures())
+        compose.setContent { Box(Modifier.fillMaxSize().testTag("video").playerGestures(actions, gestures)) }
+        fun tapSides() = compose.onNodeWithTag("video").run {
+            performTouchInput { doubleClick(Offset(width * 0.1f, centerY)) }
+            performTouchInput { doubleClick(Offset(width * 0.9f, centerY)) }
+        }
+        tapSides()
+        gestures = PlayerGestures(sideDoubleTap = SideDoubleTap.SEEK_10)
+        compose.waitForIdle()
+        tapSides()
+        assertEquals(listOf(-5_000L, 5_000L, -10_000L, 10_000L), seeks)
     }
 }

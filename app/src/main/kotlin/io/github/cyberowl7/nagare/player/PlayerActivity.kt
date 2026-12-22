@@ -44,12 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -120,6 +116,7 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -166,6 +163,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private val chrome = PlayerChrome()
     /** Set from what's remembered for the show's release ([Remembered]); for a release that can't be told, kept while the player is open. */
     private val subtitleDelay = SubtitleDelay()
+    private val subtitleLines = SubtitleLines()
+    private val catchUpRequests = CatchUpRequests()
 
     /** What's remembered for the loaded media's show, once read; applied to its tracks once ([applyRemembered]). */
     private var remembered: Remembered? = null
@@ -339,7 +338,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setEnableDecoderFallback(true)
         val http = ResolvingDataSource.Factory(httpFactory) { spec ->
             val headers = streamHeaders
-            if (headers.isEmpty() || spec.uri in foreignUris) spec else spec.withAdditionalHeaders(headers)
+            when {
+                spec.uri in foreignUris -> spec
+                // Only Nagare's own server knows this one.
+                !useCache && catchUpRequests.isOptional(spec.position) ->
+                    spec.withAdditionalHeaders(headers + (LocalStreamServer.MAX_WAIT_HEADER to "${CatchUpRequests.MAX_WAIT_MS}"))
+                headers.isEmpty() -> spec
+                else -> spec.withAdditionalHeaders(headers)
+            }
         }
         val upstream = DefaultDataSource.Factory(this, http)
         val cached = CacheDataSource.Factory()
@@ -362,8 +368,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val renderType = AssRenderType.valueOf(settings.subtitleRenderMode.name)
         val assHandler = AssHandler(renderType, AssHandlerConfig())
         val assParsers = AssSubtitleParserFactory(assHandler)
-        val subtitleLines = SubtitleLines()
-        val mediaSources = DefaultMediaSourceFactory(dataSources, DefaultExtractorsFactory().withSubtitleCatchUp(assParsers, assHandler, subtitleLines) { subtitleDelay.us })
+        val extractors = DefaultExtractorsFactory()
+            .withSubtitleCatchUp(assParsers, assHandler, subtitleLines, catchUpRequests) { subtitleDelay.us }
+        val mediaSources = DefaultMediaSourceFactory(dataSources, extractors)
             .setSubtitleParserFactory(subtitleLines.external(assParsers))
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
             .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
@@ -540,12 +547,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         useCache = !isTorrent
         // What's downloaded of this episode stays in the cache until it ends or the player closes.
         MediaCache.pin(if (isTorrent) null else media.url)
-        chrome.handledSkips = emptySet()
-        // Found for the episode before; a reconnect is the same episode.
-        if (!media.reconnected) chrome.onlineSubtitles = null
+        // Of the episode before; a reconnect is the same episode.
+        if (!media.reconnected) {
+            chrome.handledSkips = emptySet()
+            chrome.nextDismissed = false
+            chrome.onlineSubtitles = null
+        }
         lastChapter = null
         streamHeaders = media.headers
         chrome.firstFrame = false
+        subtitleLines.clear()
         p.setMediaItem(mediaItem(media.url), vm.startPosition(media))
         p.prepare()
         // Paused (by the user, the sleep timer) stays paused.
@@ -571,6 +582,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.subtitles = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_TEXT)
         chrome.video = PlayerTracks.options(p.currentTracks, C.TRACK_TYPE_VIDEO)
         chrome.subtitlesOff = PlayerTracks.subtitlesOff(p)
+        catchUpRequests.wanted = !chrome.subtitlesOff && chrome.subtitles.none { it.external && it.selected }
     }
 
     /** Reads what's remembered for [generation]'s show: its subtitle delay applies at once, its tracks once known. */
@@ -675,6 +687,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Same stream, now with the file: prepared again where it was.
         val position = p.currentPosition
         val playing = p.playWhenReady
+        subtitleLines.clear()
         p.setMediaItem(current.buildUpon().setSubtitleConfigurations(listOf(config)).build(), position)
         p.prepare()
         p.playWhenReady = playing
@@ -1254,18 +1267,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, lift: Dp) {
         val c = chrome
         val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-        SkipPrompt(pending, c.positionMs, ::skip, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift))
+        val place = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
+        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = { c.handledSkips = c.handledSkips + it }, place)
         val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
-        if (pending == null && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy) {
-            FilledTonalButton(
-                onClick = vm::playNext,
-                enabled = !state.loadingNext,
-                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift),
-            ) {
-                Icon(Icons.Filled.SkipNext, null)
-                Text(if (state.loadingNext) "Loading…" else "Next episode", modifier = Modifier.padding(start = 6.dp))
-            }
-        }
+        // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
+        val watchingSkip = c.handledSkips.any { c.positionMs >= it.startMs && c.positionMs < it.endMs }
+        NextPrompt(
+            visible = pending == null && !watchingSkip && !c.nextDismissed && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy,
+            loading = state.loadingNext,
+            onNext = vm::playNext,
+            onDismiss = { c.nextDismissed = true },
+            modifier = place,
+        )
     }
 
     @Composable
@@ -1306,7 +1319,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             val busy = loading || state.error != null
             AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize()) {
+                // The loading screen's art isn't dimmed.
+                Box(Modifier.fillMaxSize().background(if (busy) Color.Transparent else ControlsDim)) {
                     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding()) {
                         TopBar(
                             title = state.title,

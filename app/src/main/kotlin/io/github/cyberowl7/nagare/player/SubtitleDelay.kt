@@ -154,8 +154,9 @@ internal class AssClockRenderer(
         val still = timeUs == lastUs
         handler.videoTime = timeUs
         // Unchanged pictures cost little: libass says so, and nothing is drawn.
-        if (moved || (still && now() - lastDrawMs >= STILL_REDRAW_MS)) handler.videoTimeCallback?.invoke(timeUs)
-        if (moved || !still || now() - lastDrawMs >= STILL_REDRAW_MS) lastDrawMs = now()
+        val draw = moved || (still && now() - lastDrawMs >= STILL_REDRAW_MS)
+        if (draw) handler.videoTimeCallback?.invoke(timeUs)
+        if (draw || !still) lastDrawMs = now()
         moved = false
         lastUs = timeUs
     }

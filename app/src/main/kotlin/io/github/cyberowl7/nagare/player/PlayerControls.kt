@@ -2,19 +2,25 @@ package io.github.cyberowl7.nagare.player
 
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,8 +69,8 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,26 +86,37 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.core.data.SideDoubleTap
@@ -107,6 +125,8 @@ import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -163,8 +183,10 @@ class PlayerChrome {
     var message by mutableStateOf<PlayerMessage?>(null)
     var gesture by mutableStateOf<GestureFeedback?>(null)
     var chapterPopup by mutableStateOf<String?>(null)
-    /** Skip prompts the user closed, or that auto-skip already used. */
+    /** Skip prompts the user used or swiped away, or that auto-skip already used. */
     var handledSkips by mutableStateOf(emptySet<SkipSegment>())
+    /** The next-episode prompt near the end was swiped away, for this episode. */
+    var nextDismissed by mutableStateOf(false)
     var showRemaining by mutableStateOf(false)
     var inPip by mutableStateOf(false)
     /** The current media drew its first picture (until then, the loading screen covers the player). */
@@ -251,6 +273,13 @@ fun formatClock(ms: Long): String {
 fun formatDelta(ms: Long): String = (if (ms < 0) "−" else "+") + formatClock(abs(ms))
 
 private val Scrim = Color.Black.copy(alpha = 0.55f)
+
+/** Over the whole picture while the controls are up, so they read on bright scenes without discs of their own. */
+val ControlsDim = Color.Black.copy(alpha = 0.3f)
+
+/** What floats over the video (prompts, pop-ups, messages, gesture feedback): one dark, slightly see-through surface. */
+private val Floating = Color(0xD917171D)
+private val FloatingBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
 private val OnVideo = Color.White
 private val OnVideoDim = Color.White.copy(alpha = 0.72f)
 
@@ -259,7 +288,7 @@ val ControlsEdge = 16.dp
 
 /**
  * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [PlayerGestures.swipes]). A tap shows or hides
- * the controls; a double tap on the left or right third seeks 10 s or changes episode, in the middle it plays or
+ * the controls; a double tap on the left or right third seeks 5 or 10 s or changes episode, in the middle it plays or
  * pauses; touch and hold plays faster while held. Swipes: sideways, and up and down on each half ([swipeKind]); two
  * fingers zoom.
  */
@@ -287,7 +316,8 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
                 }
                 when {
                     side == 0 -> if (g.middleDoubleTapPlays) actions.togglePlay()
-                    g.sideDoubleTap == SideDoubleTap.SEEK -> actions.doubleTapSeek(side * 10_000L)
+                    g.sideDoubleTap == SideDoubleTap.SEEK -> actions.doubleTapSeek(side * 5_000L)
+                    g.sideDoubleTap == SideDoubleTap.SEEK_10 -> actions.doubleTapSeek(side * 10_000L)
                     g.sideDoubleTap == SideDoubleTap.EPISODES -> if (side > 0) actions.playNext() else actions.playPrevious()
                 }
             },
@@ -337,22 +367,22 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
         }
     }
 
-/** One of the player's actions in the top bar or its More panel. */
-data class PlayerMenuAction(val label: String, val icon: ImageVector, val run: () -> Unit)
+/** One of the player's actions: all are in the More panel, the [pinned] ones in the top bar too. */
+data class PlayerMenuAction(val label: String, val icon: ImageVector, val pinned: Boolean = false, val run: () -> Unit)
 
-/** The player's actions, in top-bar order. */
+/** The player's actions, the most used first (on a narrow window the top bar keeps only the first pinned ones). */
 fun playerMenu(hasChapters: Boolean, hasSources: Boolean, keepScreenOn: Boolean, actions: PlayerActions, sleepOn: Boolean = false) = listOfNotNull(
-    PlayerMenuAction("Lock the screen", Icons.Filled.Lock) { actions.lock() },
-    PlayerMenuAction("Audio & subtitles", Icons.Filled.Subtitles) { actions.open(Panel.TRACKS) },
+    PlayerMenuAction("Audio & subtitles", Icons.Filled.Subtitles, pinned = true) { actions.open(Panel.TRACKS) },
+    PlayerMenuAction("Save frame", Icons.Filled.PhotoCamera, pinned = true) { actions.screenshot() },
+    PlayerMenuAction("Lock the screen", Icons.Filled.Lock, pinned = true) { actions.lock() },
     PlayerMenuAction("Chapters", Icons.AutoMirrored.Filled.List) { actions.open(Panel.CHAPTERS) }.takeIf { hasChapters },
-    PlayerMenuAction("Save frame", Icons.Filled.PhotoCamera) { actions.screenshot() },
     PlayerMenuAction("Sources", Icons.Filled.Layers) { actions.open(Panel.SOURCES) }.takeIf { hasSources },
     PlayerMenuAction("Picture in picture", Icons.Filled.PictureInPictureAlt) { actions.enterPip() },
     PlayerMenuAction(
         if (keepScreenOn) "Screen stays on" else "Screen sleeps when paused",
         if (keepScreenOn) Icons.Filled.LightMode else Icons.Filled.Bedtime,
     ) { actions.toggleKeepScreenOn() },
-    PlayerMenuAction(if (sleepOn) "Sleep timer is on" else "Sleep timer", if (sleepOn) Icons.Filled.Snooze else Icons.Filled.Timer) { actions.open(Panel.SLEEP) },
+    PlayerMenuAction(if (sleepOn) "Sleep timer is on" else "Sleep timer", if (sleepOn) Icons.Filled.Snooze else Icons.Filled.Timer, pinned = sleepOn) { actions.open(Panel.SLEEP) },
     PlayerMenuAction("Playback settings", Icons.Filled.Settings) { actions.open(Panel.PLAYBACK) },
 )
 
@@ -366,7 +396,7 @@ sealed interface SleepTimer {
 }
 
 
-/** Back, title, and the player's [menu] (see [playerMenu]); those that don't fit go into the More panel. */
+/** Back, title, the pinned actions of the player's [menu] (see [playerMenu]) that fit, and the More panel with all. */
 @Composable
 fun TopBar(
     title: String,
@@ -378,8 +408,7 @@ fun TopBar(
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = ControlsEdge, vertical = 8.dp)) {
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
-        val shown = if (menu.size <= fit) menu else menu.take(fit - 1)
-        val overflow = menu.drop(shown.size)
+        val shown = menu.filter { it.pinned }.take(fit - 1)
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
@@ -390,9 +419,7 @@ fun TopBar(
             }
             shown.forEach { a -> HintIconButton(a.icon, a.label, a.run, tint = OnVideo) }
             // The rest in a panel over the video (not a separate window: that would bring the system bars back).
-            if (overflow.isNotEmpty()) {
-                HintIconButton(Icons.Filled.MoreVert, "More", { actions.open(Panel.MORE) }, tint = OnVideo)
-            }
+            HintIconButton(Icons.Filled.MoreVert, "More", { actions.open(Panel.MORE) }, tint = OnVideo)
         }
     }
 }
@@ -427,7 +454,7 @@ fun CenterControls(chrome: PlayerChrome, actions: PlayerActions, modifier: Modif
                 )
             }
             Box(
-                Modifier.align(Alignment.Center).size(play).background(Color.Black.copy(alpha = 0.35f), CircleShape).clickable { actions.togglePlay() },
+                Modifier.align(Alignment.Center).size(play).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { actions.togglePlay() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (chrome.buffering) {
@@ -486,8 +513,13 @@ fun BottomBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val time = formatClock(chrome.positionMs) + " / " +
-                    if (chrome.showRemaining) "−" + formatClock(chrome.durationMs - chrome.positionMs) else formatClock(chrome.durationMs)
+                val time = buildAnnotatedString {
+                    append(formatClock(chrome.positionMs))
+                    withStyle(SpanStyle(color = OnVideoDim)) {
+                        append(" / ")
+                        append(if (chrome.showRemaining) "−" + formatClock(chrome.durationMs - chrome.positionMs) else formatClock(chrome.durationMs))
+                    }
+                }
                 Text(
                     time,
                     color = OnVideo,
@@ -518,8 +550,12 @@ fun BottomBar(
                     }
                 }
                 if (hasNext) {
-                    FilledTonalButton(onClick = actions::playNext, enabled = !loadingNext) {
-                        Icon(Icons.Filled.SkipNext, null)
+                    TextButton(
+                        onClick = actions::playNext,
+                        enabled = !loadingNext,
+                        colors = ButtonDefaults.textButtonColors(contentColor = OnVideo, disabledContentColor = OnVideoDim),
+                    ) {
+                        Icon(Icons.Filled.SkipNext, if (compact && !loadingNext) "Next episode" else null)
                         if (!compact || loadingNext) Text(if (loadingNext) "Loading…" else "Next", modifier = Modifier.padding(start = 4.dp))
                     }
                 }
@@ -531,7 +567,7 @@ fun BottomBar(
 fun speedLabel(speed: Float): String = (if (speed == speed.toInt().toFloat()) "${speed.toInt()}" else "%.2f".format(speed).trimEnd('0')) + "×"
 
 /**
- * The seek bar: what's played, what's buffered, skippable parts tinted, gaps at chapter starts. Drag or tap to
+ * The seek bar: what's played, what's buffered, skippable parts tinted, split where chapters start. Drag or tap to
  * seek; while dragging, a bubble shows the time and chapter there.
  */
 @Composable
@@ -541,7 +577,8 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
     var widthPx by remember { mutableFloatStateOf(1f) }
     val primary = MaterialTheme.colorScheme.primary
     val skipTint = MaterialTheme.colorScheme.tertiary
-    val density = LocalDensity.current
+    val barHeight by animateDpAsState(if (scrubbing != null) 6.dp else 3.dp, label = "bar")
+    val thumbRadius by animateDpAsState(if (scrubbing != null) 9.dp else 6.dp, label = "thumb")
     fun at(x: Float): Long = if (duration <= 0) 0 else ((x / widthPx).coerceIn(0f, 1f) * duration).toLong()
     Box(modifier.padding(horizontal = 12.dp)) {
         val shown = scrubbing ?: chrome.positionMs
@@ -559,30 +596,46 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
                     )
                 },
         ) {
-            val h = (if (scrubbing != null) 6.dp else 4.dp).toPx()
+            val h = barHeight.toPx()
             val y = size.height / 2 - h / 2
-            val r = CornerRadius(h / 2, h / 2)
             fun x(ms: Long) = if (duration <= 0) 0f else (ms.toFloat() / duration).coerceIn(0f, 1f) * size.width
-            drawRoundRect(Color.White.copy(alpha = 0.25f), Offset(0f, y), Size(size.width, h), r)
-            drawRoundRect(Color.White.copy(alpha = 0.45f), Offset(0f, y), Size(x(chrome.bufferedMs), h), r)
-            skips.forEach { s -> drawRect(skipTint.copy(alpha = 0.7f), Offset(x(s.startMs), y), Size(x(s.endMs) - x(s.startMs), h)) }
-            drawRoundRect(primary, Offset(0f, y), Size(x(shown), h), r)
-            // Chapter starts: a small gap in the bar.
-            val gap = 2.dp.toPx()
-            chapters.forEach { c -> if (c.startMs > 0) drawRect(Color.Black, Offset(x(c.startMs) - gap / 2, y - 1), Size(gap, h + 2)) }
-            val thumb = (if (scrubbing != null) 9.dp else 7.dp).toPx()
+            // Split where chapters start: the gaps are left out rather than painted over, so the video shows through.
+            val gap = 1.dp.toPx()
+            val cuts = chapters.filter { it.startMs in 1 until duration }.map { x(it.startMs) }.sorted()
+            val starts = listOf(0f) + cuts.map { it + gap }
+            val ends = cuts.map { it - gap } + size.width
+            fun bar(from: Float, to: Float, color: Color) = starts.forEachIndexed { i, start ->
+                val left = maxOf(from, start)
+                val right = minOf(to, ends[i])
+                if (right > left) drawRect(color, Offset(left, y), Size(right - left, h))
+            }
+            clipPath(Path().apply { addRoundRect(RoundRect(0f, y, size.width, y + h, CornerRadius(h / 2, h / 2))) }) {
+                bar(0f, size.width, Color.White.copy(alpha = 0.25f))
+                bar(0f, x(chrome.bufferedMs), Color.White.copy(alpha = 0.3f))
+                skips.forEach { s -> bar(x(s.startMs), x(s.endMs), skipTint.copy(alpha = 0.7f)) }
+                bar(0f, x(shown), primary)
+            }
+            val thumb = thumbRadius.toPx()
             drawCircle(primary, thumb, Offset(x(shown), size.height / 2))
         }
         scrubbing?.let { ms ->
             val chapter = Chapters.at(chapters, ms)?.title?.takeIf { it.isNotBlank() }
-            val xDp = with(density) { (if (duration > 0) ms.toFloat() / duration * widthPx else 0f).toDp() }
+            val x = if (duration > 0) ms.toFloat() / duration * widthPx else 0f
             Surface(
-                color = Color.Black.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.offset { IntOffset((xDp - 48.dp).coerceAtLeast(0.dp).roundToPx(), (-44).dp.roundToPx()) },
+                color = Floating,
+                contentColor = OnVideo,
+                shape = RoundedCornerShape(10.dp),
+                // Above the finger and centred on it, but never past either end of the bar; takes no room itself.
+                modifier = Modifier.layout { measurable, constraints ->
+                    val bubble = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                    layout(0, 0) {
+                        val left = (x - bubble.width / 2f).coerceIn(0f, (widthPx - bubble.width).coerceAtLeast(0f))
+                        bubble.place(left.roundToInt(), -bubble.height - 4.dp.roundToPx())
+                    }
+                },
             ) {
                 Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(formatClock(ms), color = OnVideo, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(formatClock(ms), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     if (chapter != null) Text(chapter, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
                 }
             }
@@ -594,28 +647,95 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
 fun Modifier.topScrim() = background(Brush.verticalGradient(listOf(Scrim, Color.Transparent)))
 fun Modifier.bottomScrim() = background(Brush.verticalGradient(listOf(Color.Transparent, Scrim)))
 
-/** "Skip opening" while inside a skippable part; stays up when the controls are hidden. */
+/** "Skip opening" while inside a skippable part; stays up when the controls are hidden. Swiped sideways, it goes. */
 @Composable
-fun SkipPrompt(segment: SkipSegment?, positionMs: Long, onSkip: (SkipSegment) -> Unit, modifier: Modifier = Modifier) {
+fun SkipPrompt(
+    segment: SkipSegment?,
+    positionMs: Long,
+    onSkip: (SkipSegment) -> Unit,
+    onDismiss: (SkipSegment) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // Keeps the prompt's content while it fades out.
+    val last = remember { object { var segment: SkipSegment? = null } }
+    if (segment != null) last.segment = segment
     AnimatedVisibility(segment != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
-        val s = segment ?: return@AnimatedVisibility
-        Surface(
-            onClick = { onSkip(s) },
-            color = Color.White,
-            contentColor = Color.Black,
-            shape = RoundedCornerShape(12.dp),
-            shadowElevation = 4.dp,
-        ) {
-            Column(Modifier.width(168.dp)) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.FastForward, null, modifier = Modifier.size(20.dp))
-                    Text("Skip ${s.type.label}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
-                }
-                val progress = ((positionMs - s.startMs).toFloat() / (s.endMs - s.startMs)).coerceIn(0f, 1f)
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(3.dp), color = Color.Black, trackColor = Color.Black.copy(alpha = 0.15f))
-            }
+        val s = last.segment ?: return@AnimatedVisibility
+        SwipeAway(s, onDismiss = { onDismiss(s) }) {
+            PromptPill(
+                Icons.Filled.FastForward,
+                "Skip ${s.type.label}",
+                onClick = { onSkip(s) },
+                progress = ((positionMs - s.startMs).toFloat() / (s.endMs - s.startMs)).coerceIn(0f, 1f),
+            )
         }
     }
+}
+
+/** "Next episode" near the end, in the skip prompt's place and look; swiped sideways, it goes. */
+@Composable
+fun NextPrompt(visible: Boolean, loading: Boolean, onNext: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+        SwipeAway(Unit, onDismiss) {
+            PromptPill(Icons.Filled.SkipNext, if (loading) "Loading…" else "Next episode", onNext, enabled = !loading)
+        }
+    }
+}
+
+/** A prompt's button; [progress] fills it from the left. */
+@Composable
+private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, progress: Float = 0f) {
+    Surface(onClick = onClick, enabled = enabled, color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50), border = FloatingBorder) {
+        Row(
+            Modifier.drawBehind { drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width * progress, size.height)) }
+                .heightIn(min = 48.dp).padding(start = 16.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+/**
+ * [content] follows a sideways drag, fading as it goes. Let go past a third of its width, or flung, it leaves that way
+ * and [onDismiss] runs; short of that it springs back. A new [key] starts in place again.
+ */
+@Composable
+private fun SwipeAway(key: Any, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    // Plain state, set as the finger moves: only letting go animates, so no late drag step can cut that short.
+    var offset by remember(key) { mutableFloatStateOf(0f) }
+    val settling = remember { object { var job: Job? = null } }
+    var width by remember { mutableIntStateOf(1) }
+    val fling = with(LocalDensity.current) { 500.dp.toPx() }
+    val dismissed by rememberUpdatedState(onDismiss)
+    Box(
+        Modifier
+            .onSizeChanged { width = it.width.coerceAtLeast(1) }
+            .graphicsLayer {
+                translationX = offset
+                alpha = 1f - (abs(offset) / width).coerceIn(0f, 1f)
+            }
+            .draggable(
+                rememberDraggableState { delta -> offset += delta },
+                Orientation.Horizontal,
+                // Caught again while it settles: it follows the finger.
+                onDragStarted = { settling.job?.cancel() },
+                onDragStopped = { velocity ->
+                    val at = offset
+                    // A fling back towards the start keeps it.
+                    val away = if (abs(velocity) > fling) velocity * at > 0f else abs(at) > width / 3f
+                    val target = if (!away) 0f else if (at > 0f) width.toFloat() else -width.toFloat()
+                    settling.job = scope.launch {
+                        // Dragged past its own width already, it's out of sight: nothing left to animate.
+                        if (!away || abs(at) < width) animate(at, target, initialVelocity = velocity) { value, _ -> offset = value }
+                        if (away) dismissed()
+                    }
+                },
+            )
+            .semantics { dismiss("Dismiss") { dismissed(); true } },
+    ) { content() }
 }
 
 /** The skippable part at [positionMs] that hasn't been dealt with yet. */
@@ -626,7 +746,7 @@ fun pendingSkip(skips: List<SkipSegment>, positionMs: Long, handled: Set<SkipSeg
 @Composable
 fun ChapterPopup(text: String?, modifier: Modifier = Modifier) {
     AnimatedVisibility(text != null, modifier, enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
-        Surface(color = Color.Black.copy(alpha = 0.75f), contentColor = OnVideo, shape = RoundedCornerShape(50)) {
+        Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Filled.List, null, modifier = Modifier.size(18.dp))
                 Text(text.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
@@ -639,7 +759,7 @@ fun ChapterPopup(text: String?, modifier: Modifier = Modifier) {
 fun MessageBar(message: PlayerMessage?, modifier: Modifier = Modifier) {
     AnimatedVisibility(message != null, modifier, enter = fadeIn() + slideInVertically { it }, exit = fadeOut()) {
         val m = message ?: return@AnimatedVisibility
-        Surface(color = Color(0xFF2A2A2E), contentColor = OnVideo, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 520.dp)) {
+        Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 520.dp)) {
             Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false).padding(vertical = 10.dp))
                 if (m.action != null && m.onAction != null) {
@@ -656,7 +776,7 @@ fun MessageBar(message: PlayerMessage?, modifier: Modifier = Modifier) {
 @Composable
 fun DoubleTapBadge(deltaMs: Long, modifier: Modifier = Modifier) {
     if (deltaMs == 0L) return
-    Surface(color = Color.Black.copy(alpha = 0.5f), contentColor = OnVideo, shape = RoundedCornerShape(50), modifier = modifier) {
+    Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50), modifier = modifier) {
         Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (deltaMs < 0) Icons.Filled.FastRewind else Icons.Filled.FastForward, null)
             Text("${abs(deltaMs) / 1000} s", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 6.dp))
@@ -668,7 +788,7 @@ fun DoubleTapBadge(deltaMs: Long, modifier: Modifier = Modifier) {
 @Composable
 fun GestureIndicator(feedback: GestureFeedback?, modifier: Modifier = Modifier) {
     val f = feedback ?: return
-    Surface(color = Color.Black.copy(alpha = 0.65f), contentColor = OnVideo, shape = RoundedCornerShape(16.dp), modifier = modifier) {
+    Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(16.dp), modifier = modifier) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when (f) {
                 is GestureFeedback.Seek -> {

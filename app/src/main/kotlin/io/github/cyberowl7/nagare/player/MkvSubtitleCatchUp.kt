@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -24,6 +25,7 @@ import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.IOException
 
 /**
  * ass-media's `withAssMkvSupport`, with MKV files read by [CatchUpMatroskaExtractor], so a line already on screen where
@@ -34,15 +36,33 @@ fun ExtractorsFactory.withSubtitleCatchUp(
     subtitleParsers: SubtitleParser.Factory,
     assHandler: AssHandler,
     lines: SubtitleLines,
+    requests: CatchUpRequests,
     subtitleDelayUs: () -> Long,
 ): ExtractorsFactory = ExtractorsFactory {
     createExtractors().map { extractor ->
         if (extractor is MatroskaExtractor) {
-            CatchUpMatroskaExtractor(IndexedMatroskaExtractor(lines.embedded(subtitleParsers), assHandler), lines, subtitleDelayUs)
+            CatchUpMatroskaExtractor(IndexedMatroskaExtractor(lines.embedded(subtitleParsers), assHandler), lines, requests, subtitleDelayUs = subtitleDelayUs)
         } else {
             extractor
         }
     }.toTypedArray()
+}
+
+/** What the player and [CatchUpMatroskaExtractor] tell each other; used from several threads. */
+class CatchUpRequests {
+    /** Whether the video's own subtitles are on; there's nothing to go back for otherwise. */
+    @Volatile var wanted = true
+
+    /** Where the extractor reads next only for subtitles that playback can do without; -1 when it doesn't. */
+    @Volatile internal var position = -1L
+
+    /** Whether a request at [position] is only for such subtitles, and so shouldn't wait long for its data. */
+    fun isOptional(position: Long) = position == this.position
+
+    companion object {
+        /** How long playback may be held up by going back for subtitles. */
+        const val MAX_WAIT_MS = 5_000L
+    }
 }
 
 /** A subtitle block as the file's index (Cues) lists it; [ticks] is its time in the file's own unit. */
@@ -301,12 +321,15 @@ internal class IndexedMatroskaExtractor(
  * An MKV stores a line once, where it starts. Playback from the middle reads from the last keyframe on, so a line that
  * started before it and is still on screen was never read, and showed only after skipping back past its start. The index
  * of most files lists every line, so just those blocks are fetched, a few hundred bytes each. For a file whose index
- * doesn't, the few seconds before the keyframe are read too, for their subtitles only.
+ * doesn't, the few seconds before the keyframe are read too, for their subtitles only. Playback goes on without them
+ * when they take more than [CatchUpRequests.MAX_WAIT_MS] (a torrent's piece no peer has).
  */
 @OptIn(UnstableApi::class)
 internal class CatchUpMatroskaExtractor(
     private val mkv: IndexedMatroskaExtractor,
     private val lines: SubtitleLines,
+    private val requests: CatchUpRequests = CatchUpRequests(),
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
     private val subtitleDelayUs: () -> Long,
 ) : Extractor {
     private var output: PausableOutput? = null
@@ -324,6 +347,9 @@ internal class CatchUpMatroskaExtractor(
     /** Where the seek was to, until reading is back there. */
     private var resumeAt = UNSET
 
+    /** When going back for subtitles started. */
+    private var startedMs = UNSET
+
     override fun sniff(input: ExtractorInput): Boolean = mkv.sniff(input)
 
     override fun init(output: ExtractorOutput) = mkv.init(PausableOutput(output, lines).also { this.output = it })
@@ -335,10 +361,11 @@ internal class CatchUpMatroskaExtractor(
     override fun seek(position: Long, timeUs: Long) {
         mkv.seek(position, timeUs)
         seekTimeUs = timeUs
-        missed.clear()
-        prerollFrom = UNSET
+        stopCatchingUp()
         resumeAt = UNSET
-        setPrerolling(false)
+        startedMs = UNSET
+        requests.position = UNSET
+        if (!requests.wanted) return
         // Subtitles shown later than the picture: the ones of that much earlier are still to come.
         val fromUs = timeUs - subtitleDelayUs().coerceAtLeast(0)
         if (mkv.subtitleCues.isNotEmpty()) {
@@ -351,13 +378,41 @@ internal class CatchUpMatroskaExtractor(
     }
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        if (resumeAt == UNSET) return mkv.read(input, seekPosition)
+        if (startedMs == UNSET) startedMs = nowMs()
+        if (tookTooLong()) stopCatchingUp()
+        return try {
+            catchUp(input, seekPosition)
+        } catch (e: IOException) {
+            if (resumeAt == UNSET) throw e
+            if (e !is ParserException && !tookTooLong()) {
+                // Loaded again from here.
+                requests.position = input.position
+                throw e
+            }
+            Log.w(TAG, "Playing on without the subtitles before $resumeAt", e)
+            stopCatchingUp()
+            seekPosition.to(resumeAt)
+        }
+    }
+
+    private fun tookTooLong() = nowMs() - startedMs >= CatchUpRequests.MAX_WAIT_MS
+
+    /** Leaves out what's still to go back for; reading goes on at [resumeAt]. */
+    private fun stopCatchingUp() {
+        missed.clear()
+        prerollFrom = UNSET
+        setPrerolling(false)
+    }
+
+    private fun catchUp(input: ExtractorInput, seekPosition: PositionHolder): Int {
         missed.firstOrNull()?.let { return readMissed(it, input, seekPosition) }
         if (prerollFrom != UNSET) {
             if (input.position != prerollFrom) return seekPosition.to(prerollFrom)
             prerollFrom = UNSET
             setPrerolling(true)
         }
-        if (resumeAt != UNSET && !(prerolling && input.position < resumeAt)) {
+        if (!(prerolling && input.position < resumeAt)) {
             // A clean start there, whatever was read last.
             setPrerolling(false)
             mkv.seek(resumeAt, seekTimeUs)
@@ -369,6 +424,7 @@ internal class CatchUpMatroskaExtractor(
 
     private fun PositionHolder.to(position: Long): Int {
         this.position = position
+        requests.position = if (position == resumeAt) UNSET else position
         return Extractor.RESULT_SEEK
     }
 

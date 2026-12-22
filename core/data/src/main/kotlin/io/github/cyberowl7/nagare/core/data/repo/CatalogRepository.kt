@@ -28,9 +28,8 @@ class CatalogRepository @Inject constructor(
     suspend fun popular(page: Int = 1): AnimePage = aniList.popular(page)
 
     /** Discover's rows, [pinnedGenres]' rows and the genre list, in one request when AniList allows it. */
-    suspend fun feed(pinnedGenres: List<String>): BrowseFeed = aniList.feed(pinnedGenres).also { f ->
-        if (f.genres.isNotEmpty()) genreList = f.genres
-    }
+    suspend fun feed(pinnedGenres: List<String>): BrowseFeed = aniList.feed(pinnedGenres)
+
     private val searches = object : LinkedHashMap<String, Pair<Long, AnimePage>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, AnimePage>>) = size > SEARCH_CACHE_SIZE
     }
@@ -69,10 +68,6 @@ class CatalogRepository @Inject constructor(
     suspend fun nextSeason(page: Int = 1): AnimePage = aniList.nextSeason(page)
     suspend fun topRated(page: Int = 1): AnimePage = aniList.topRated(page)
     suspend fun byGenre(genre: String, page: Int = 1): AnimePage = aniList.byGenre(genre, page)
-
-    @Volatile private var genreList: List<String>? = null
-
-    suspend fun genres(): List<String> = genreList ?: aniList.genres().also { genreList = it }
 
     private val details = ConcurrentHashMap<Int, Pair<Long, AnimeDetails>>()
 
