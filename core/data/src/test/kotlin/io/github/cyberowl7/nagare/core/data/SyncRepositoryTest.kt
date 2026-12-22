@@ -373,7 +373,7 @@ class SyncRepositoryTest {
     }
 
     @Test
-    fun `shows added or removed only here aren't sent, brought back or deleted`() = runBlocking {
+    fun `shows added or removed only here aren't sent, brought back or deleted`() = runBlocking<Unit> {
         login()
         remote[2] = Triple(50, "CURRENT", 3)
         sync.sync()
