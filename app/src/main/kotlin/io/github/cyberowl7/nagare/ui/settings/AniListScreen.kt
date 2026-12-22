@@ -118,7 +118,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
     var confirmDownload by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {

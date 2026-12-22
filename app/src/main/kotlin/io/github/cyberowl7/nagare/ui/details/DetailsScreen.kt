@@ -268,10 +268,13 @@ private fun DetailsContent(
         }
 
         item {
+            val counted = state.entry != null && !anime.isMovie
             SectionHeader(
                 if (anime.isMovie) "Movie" else "Episodes",
-                subtitle = if (anime.isMovie || episodes.isEmpty()) null else "${episodes.size} episodes · $watchedCount watched",
-                trailing = { if (state.entry != null && !anime.isMovie) EpisodeCounter(state.entry.progress, anime.episodes, vm::setProgress) },
+                // The counter already says how many are watched.
+                subtitle = if (anime.isMovie || episodes.isEmpty()) null else episodesOut(episodes.size, anime.episodes) +
+                    if (!counted && watchedCount > 0) " · $watchedCount watched" else "",
+                trailing = { if (counted) EpisodeCounter(state.entry.progress, anime.episodes, vm::setProgress) },
             )
         }
         if (episodes.isEmpty()) {
@@ -445,6 +448,10 @@ private fun RowScope.SquareButton(icon: ImageVector, label: String, onClick: () 
 }
 
 private val ACTION_HEIGHT = 52.dp
+
+/** "12 episodes", or "8 of 24 episodes out" while a show is airing. */
+internal fun episodesOut(out: Int, total: Int?): String =
+    if (total != null && total > out) "$out of $total episodes out" else if (out == 1) "1 episode" else "$out episodes"
 
 /** How many episodes are watched, one less or one more at a tap. */
 @Composable
@@ -653,7 +660,8 @@ private fun EpisodeCard(
                 overflow = TextOverflow.Ellipsis,
                 color = if (watched) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
-            listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, minutes?.let { "$it min" }, timeLeftLabel(progress?.takeIf { !it.watched }))
+            // Once started, what's left says more than the whole length, and both don't fit on a line.
+            listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, timeLeftLabel(progress?.takeIf { !it.watched }) ?: minutes?.let { "$it min" })
                 .joinToString(" · ").takeIf { it.isNotEmpty() }?.let { QuietText(it) }
             ep.overview?.takeIf { it.isNotBlank() }?.let {
                 QuietText(it, Modifier.padding(top = 4.dp).spoiler(!watched, radius = 5.dp), maxLines = 2)
@@ -661,7 +669,7 @@ private fun EpisodeCard(
         }
         // Tap: stage this episode; hold: every episode up to here.
         Box(
-            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+            Modifier.align(Alignment.CenterVertically).size(48.dp).clip(CircleShape).combinedClickable(
                 onClick = onToggleWatched,
                 onLongClick = onMarkUpTo,
                 onClickLabel = if (watched) "Mark unwatched" else "Mark watched",
@@ -682,8 +690,8 @@ private fun EpisodeCard(
 @Composable
 private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = LocalUiDims.current.rowPadding),
+        verticalAlignment = Alignment.Top,
     ) {
         Box(
             Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)

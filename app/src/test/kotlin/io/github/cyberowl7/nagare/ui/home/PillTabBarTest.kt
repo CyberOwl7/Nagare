@@ -69,7 +69,7 @@ class PillTabBarTest {
     fun `six lists fit on a narrow bar`() {
         val lists = listOf("Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching").map { PillItem(Icons.Filled.Home, it) }
         compose.setContent {
-            Box(Modifier.width(236.dp)) { PillTabBar(lists, 0, {}, position = { 0f }, showLabels = false) }
+            Box(Modifier.width(236.dp)) { PillTabBar(lists, 0, {}, position = { 0f }, showLabels = false, compact = true, scrolls = true) }
         }
         val tabs = lists.map { compose.onNodeWithContentDescription(it.label).getUnclippedBoundsInRoot() }
         assertThat(tabs.last().right.value).isAtMost(236f)

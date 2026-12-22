@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -167,10 +168,11 @@ fun SectionHeader(
     trailing: @Composable () -> Unit = {},
 ) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 24.dp, bottom = 8.dp),
+        // As tall with a button as without, so every section starts the same distance below its heading.
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             if (subtitle != null) QuietText(subtitle)
         }
@@ -312,12 +314,17 @@ fun ShowRow(
     title: String,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    /** [trailing] is an icon button: its own padding counts, so its icon lines up with the top bar's. */
+    endsInButton: Boolean = false,
     leading: @Composable () -> Unit = {},
     trailing: @Composable () -> Unit = {},
     lines: @Composable ColumnScope.() -> Unit,
 ) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().padding(vertical = 6.dp).padding(
+            start = if (compact) 8.dp else 16.dp,
+            end = if (endsInButton) 4.dp else if (compact) 8.dp else 16.dp,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()

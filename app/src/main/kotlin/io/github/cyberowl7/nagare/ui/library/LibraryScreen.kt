@@ -61,7 +61,6 @@ import io.github.cyberowl7.nagare.core.model.PlanningPick
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.ui.components.Artwork
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.MenuItem
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.PosterCard
@@ -70,6 +69,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.home.BarButton
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -177,13 +177,13 @@ private fun ListHeader(
             Text(status.label, style = MaterialTheme.typography.titleLarge)
             if (count != null) QuietText(count)
         }
-        HintIconButton(Icons.AutoMirrored.Filled.Sort, "Sort", { sortMenu = true })
+        BarButton(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
         if (state.account != null) {
             BadgedBox(badge = { if (state.pendingSync > 0) Badge { Text("${state.pendingSync}") } }) {
-                HintIconButton(Icons.Filled.Sync, "Sync with AniList", onSync)
+                BarButton(Icons.Filled.Sync, "Sync with AniList", onSync)
             }
         } else {
-            HintIconButton(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
+            BarButton(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
         }
     }
     MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -305,8 +305,8 @@ private fun StatusPage(
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 val noun = if (searching) "match" else "show"
-                // The buttons' own padding goes past the posters' edge, so their icons line up with it.
-                header(if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}", Modifier.reachEnd(12.dp))
+                // As far to the end as the buttons in the bar above, so they stand under each other.
+                header(if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}", Modifier.reachEnd(4.dp))
             }
             if (status == ListStatus.PLANNING && !searching && items.size > 1) {
                 item(key = "pick", span = { GridItemSpan(maxLineSpan) }) {

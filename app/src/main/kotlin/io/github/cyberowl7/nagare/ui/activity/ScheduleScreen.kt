@@ -519,6 +519,7 @@ private fun AiringRow(
         a.anime,
         a.anime.title.preferred(lang),
         Modifier.clickable(onClick = onOpen),
+        endsInButton = !past && onList != false,
         leading = {
             Text(
                 LocalFormats.current.time(a.atEpochSec * 1000),

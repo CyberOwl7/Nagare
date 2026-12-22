@@ -34,7 +34,7 @@ import kotlinx.serialization.builtins.serializer
 
 /** Shows whose "Rate it?" card was closed without a score: it doesn't come back for them. */
 @Singleton
-class RatingPrompts @Inject constructor(@param:ApplicationContext context: Context, backups: AutoBackups) {
+class RatingPrompts @Inject constructor(@ApplicationContext context: Context, backups: AutoBackups) {
     private val file = backups.json("rating-prompts.json", "closed \"Rate it?\" cards", ListSerializer(Int.serializer()))
 
     /** Where they were kept until 0.7.24. */

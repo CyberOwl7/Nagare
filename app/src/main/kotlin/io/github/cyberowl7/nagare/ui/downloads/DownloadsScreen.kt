@@ -241,7 +241,7 @@ private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
         q.manual -> "Waiting for a connection"
         else -> "Waiting for Wi-Fi"
     }
-    ShowRow(show, title, trailing = { HintIconButton(Icons.Filled.Close, "Cancel download", onCancel) }) {
+    ShowRow(show, title, endsInButton = true, trailing = { HintIconButton(Icons.Filled.Close, "Cancel download", onCancel) }) {
         QuietText(listOfNotNull(episode, state).joinToString(" · "))
         if (q.running) {
             val line = Modifier.fillMaxWidth().padding(top = 6.dp)
@@ -257,6 +257,7 @@ private fun KeptRow(k: KeptDownload, show: Anime?, onPlay: () -> Unit, onDelete:
         show,
         title,
         Modifier.clickable(onClickLabel = "Play", onClick = onPlay),
+        endsInButton = true,
         trailing = { HintIconButton(Icons.Outlined.Delete, "Delete download", onDelete, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
     ) {
         QuietText(listOfNotNull(episode, formatBytes(k.bytes)).joinToString(" · "))
