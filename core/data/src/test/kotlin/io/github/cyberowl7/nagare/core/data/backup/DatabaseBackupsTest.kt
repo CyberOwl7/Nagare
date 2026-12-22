@@ -163,6 +163,10 @@ class DatabaseBackupsTest {
         restart { damage(file) }
         assertThat(addons()).isEmpty()
         assertThat(recovered().single().copyMadeAt).isNotNull()
+        // Nor does the damaged database that was set aside keep it.
+        assertThat(File(dir, "damaged").exists()).isTrue()
+        backups.database.startOver(db)
+        assertThat(File(dir, "damaged").exists()).isFalse()
     }
 
     @Test

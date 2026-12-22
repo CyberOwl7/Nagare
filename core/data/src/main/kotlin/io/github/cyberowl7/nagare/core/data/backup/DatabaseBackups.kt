@@ -70,11 +70,14 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
     @Synchronized
     fun startOver(db: NagareDatabase) {
         if (marker.exists()) return // they're about to be needed
-        copies.forget()
+        forget()
         keep(db)
     }
 
-    fun forget() = copies.forget()
+    fun forget() {
+        copies.forget()
+        File(dir, DAMAGED).deleteRecursively()
+    }
 
     /** Call before anything opens the database: puts a copy in its place when it's gone, or was found damaged. */
     fun repairAtStart() {
