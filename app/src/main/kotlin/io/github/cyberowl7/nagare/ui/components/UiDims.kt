@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -19,8 +20,20 @@ data class UiDims(
     val posterWidth: Dp,
     /** Smallest poster width in grids (more columns when smaller). */
     val gridMin: Dp,
+    /** Little room for words (large text, a small screen): what usually sits side by side goes underneath. */
+    val tight: Boolean = false,
 ) {
+    /** These sizes on a screen [width] wide (0 while it isn't known), leaving room beside thumbnails for text at [fontScale]. */
+    fun fitting(width: Dp, fontScale: Float): UiDims {
+        if (width <= 0.dp) return this
+        val room = width / fontScale.coerceAtLeast(1f)
+        return copy(episodeThumb = minOf(episodeThumb, room * THUMB_SHARE), tight = room < TIGHT_WIDTH)
+    }
+
     companion object {
+        private const val THUMB_SHARE = 0.46f
+        private val TIGHT_WIDTH = 300.dp
+
         fun of(size: UiSize) = when (size) {
             UiSize.COMPACT -> UiDims(rowPadding = 4.dp, episodeThumb = 132.dp, posterWidth = 104.dp, gridMin = 92.dp)
             UiSize.STANDARD -> UiDims(rowPadding = 8.dp, episodeThumb = 156.dp, posterWidth = 124.dp, gridMin = 112.dp)
@@ -38,9 +51,11 @@ val LocalUiDims = staticCompositionLocalOf { UiDims.of(UiSize.STANDARD) }
 @Composable
 fun ProvideUiSize(size: UiSize, content: @Composable () -> Unit) {
     val base = LocalDensity.current
+    val density = Density(base.density * size.scale, base.fontScale)
+    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
     CompositionLocalProvider(
-        LocalDensity provides Density(base.density * size.scale, base.fontScale),
-        LocalUiDims provides UiDims.of(size),
+        LocalDensity provides density,
+        LocalUiDims provides UiDims.of(size).fitting(width, base.fontScale),
         content = content,
     )
 }

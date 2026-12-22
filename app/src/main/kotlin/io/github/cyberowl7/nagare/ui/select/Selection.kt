@@ -1,9 +1,8 @@
 package io.github.cyberowl7.nagare.ui.select
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,17 +38,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -62,13 +64,18 @@ import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.MenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.rememberLast
+import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /** Shows picked by long presses (Discover, Activity, Library, a show page's rails), for the action card. */
 class AnimeSelection {
@@ -200,6 +207,42 @@ class ShowActionsViewModel @Inject constructor(
     }
 }
 
+/** The actions for one show in a sheet of its own (a show page's "More actions"), closed by [onDone]. */
+@Composable
+fun ShowActionSheet(show: Anime?, title: String, visible: Boolean, onDone: () -> Unit, vm: ShowActionsViewModel = hiltViewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var sync by rememberSaveable { mutableStateOf(true) }
+    MenuSheet(visible && show != null, onDismissRequest = onDone) {
+        val shows = listOfNotNull(rememberLast(show))
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
+        // As they were when it opened: a choice changes what applies, while the sheet is still sliding away.
+        val actions = remember { vm.available(shows, state) }
+        actions.forEach { action ->
+            MenuItem(
+                text = { Text(action.label) },
+                onClick = { vm.apply(action, shows, sync); onDone() },
+                leadingIcon = { Icon(action.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            )
+        }
+        if (state.linked) SyncSwitch(sync, { sync = it }, Modifier.padding(horizontal = 24.dp))
+    }
+}
+
+/** Whether list changes go to AniList too. */
+@Composable
+private fun SyncSwitch(sync: Boolean, onSync: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(sync, role = Role.Switch, onValueChange = onSync).then(modifier).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Also update AniList", style = MaterialTheme.typography.bodyMedium)
+            QuietText(if (sync) "List changes sync to your AniList" else "List changes stay in Nagare")
+        }
+        Switch(checked = sync, onCheckedChange = null)
+    }
+}
+
 /**
  * The floating card for [shows]: how many are picked, the actions that apply, and (with AniList linked) whether list
  * changes go to AniList too (on by default). [onDone] runs after an action, and from the close button.
@@ -233,25 +276,11 @@ fun ShowActionCard(
                         onClick = { vm.apply(action, shows, sync); onDone() },
                         label = { Text(action.label) },
                         leadingIcon = { Icon(action.icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
+                        colors = AssistChipDefaults.assistChipColors(leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                     )
                 }
             }
-            if (state.linked) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { sync = !sync }.padding(top = 4.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Also update AniList", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            if (sync) "List changes sync to your AniList" else "List changes stay in Nagare",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = sync, onCheckedChange = { sync = it })
-                }
-            }
+            if (state.linked) SyncSwitch(sync, { sync = it }, Modifier.padding(end = 8.dp))
         }
     }
 }
@@ -260,7 +289,7 @@ fun ShowActionCard(
  * A row for [anime]: tapping opens it ([onOpen]), a long press selects it, and while a selection is open a tap
  * selects or unselects it. Selected rows are tinted.
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.selectableShow(anime: Anime?, onOpen: () -> Unit): Modifier {
     val selection = LocalAnimeSelection.current

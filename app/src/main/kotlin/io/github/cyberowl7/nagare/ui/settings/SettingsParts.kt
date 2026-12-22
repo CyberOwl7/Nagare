@@ -1,30 +1,26 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.SearchField
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,24 +33,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.cyberowl7.nagare.core.data.ColourTheme
 import io.github.cyberowl7.nagare.core.data.Hemisphere
+import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.MessageBox
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.SearchField
 import io.github.cyberowl7.nagare.ui.theme.swatchOf
 
 /** A group's heading on the Settings page ("Look & feel", "Watching", …), above its sections. */
 @Composable
-internal fun GroupHeading(title: String) {
+internal fun GroupHeading(title: String, first: Boolean = false) {
     Text(
         title,
         style = MaterialTheme.typography.headlineSmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 0.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (first) 8.dp else 28.dp),
     )
 }
 
@@ -93,51 +96,52 @@ internal fun BarLine(scrolled: Boolean) {
     HorizontalDivider(color = if (scrolled) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
 }
 
-/** A row that opens another page. */
-@Composable
-internal fun LinkRow(label: String, hint: String, onClick: () -> Unit, hintColor: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = hintColor)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 /** The colour themes as swatches, the chosen one ticked; Material You only where Android has it (12+). */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColourPicker(selected: ColourTheme, hemisphere: Hemisphere, dark: Boolean, onSelect: (ColourTheme) -> Unit) {
-    val context = LocalContext.current
     val options = ColourTheme.entries.filter { it != ColourTheme.DYNAMIC || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Text("Colours")
-        Text(colourLabel(selected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(
-            Modifier.padding(top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            options.forEach { c ->
-                val swatch = remember(c, hemisphere, dark) { swatchOf(c, hemisphere, dark, context) }
-                val chosen = c == selected
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape)
-                        .background(swatch, CircleShape)
-                        .border(if (chosen) 3.dp else 1.dp, if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .clickable(onClickLabel = colourLabel(c)) { onSelect(c) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (chosen) Icon(Icons.Filled.Check, colourLabel(c), tint = if (swatch.luminance() > 0.5f) Color.Black else Color.White, modifier = Modifier.size(20.dp))
-                }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text("Colours", Modifier.padding(horizontal = 16.dp))
+        QuietText(colourLabel(selected), Modifier.padding(horizontal = 16.dp))
+        BoxWithConstraints(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp)) {
+            EvenGrid(options.size, columns = (maxWidth / SWATCH_CELL).toInt().coerceAtLeast(1), gap = 0.dp) { i ->
+                Swatch(options[i], options[i] == selected, hemisphere, dark) { onSelect(options[i]) }
             }
         }
     }
 }
+
+/** One of the [ColourPicker]'s colours: a dot that's pressed anywhere in its cell. */
+@Composable
+private fun Swatch(colour: ColourTheme, chosen: Boolean, hemisphere: Hemisphere, dark: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val fill = remember(colour, hemisphere, dark) { swatchOf(colour, hemisphere, dark, context) }
+    // Seasonal takes turns: a slice of each, or it would look the same as the season it is now.
+    val slices = remember(colour, hemisphere, dark) {
+        if (colour == ColourTheme.SEASONAL) ColourTheme.SEASONS.map { swatchOf(it, hemisphere, dark, context) } else null
+    }
+    val ring = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant
+    Box(
+        Modifier.fillMaxWidth().height(SWATCH_CELL).clip(CircleShape)
+            .selectable(chosen, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = colourLabel(colour) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape)
+                .drawBehind {
+                    drawRect(fill)
+                    slices?.forEachIndexed { i, c -> drawArc(c, startAngle = -90f + 90f * i, sweepAngle = 90f, useCenter = true) }
+                }
+                .border(if (chosen) 3.dp else 1.dp, ring, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (chosen) Icon(Icons.Filled.Check, null, tint = if (fill.luminance() > 0.5f) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+private val SWATCH_CELL = 43.dp
 
 internal fun colourLabel(c: ColourTheme): String = when (c) {
     ColourTheme.NAGARE -> "Nagare (sakura)"
@@ -160,20 +164,7 @@ internal fun SettingsSearchResults(query: String, onQuery: (String) -> Unit, onO
             hits.isEmpty() -> MessageBox("No setting matches \"${query.trim()}\"")
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
                 items(hits, key = { "${it.section.key}/${it.label}" }) { hit ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpen(hit.section) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(hit.label)
-                            Text(
-                                groupOf(hit.section) + " › " + hit.section.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                    }
+                    LinkRow(hit.label, groupOf(hit.section) + " › " + hit.section.title, { onOpen(hit.section) })
                 }
             }
         }

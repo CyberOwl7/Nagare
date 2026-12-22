@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.ArtworkRepository
@@ -29,25 +28,26 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
+import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.player.PlaybackCoordinator
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.DetailsRoute
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class StreamSheet(
     val episode: Int,
@@ -83,7 +83,7 @@ data class DetailsState(
     val ratePromptDismissed: Boolean = false,
 ) {
     /** A finished show without a score asks for one, until rated or closed. */
-    val askToRate: Boolean get() = entry?.status == ListStatus.COMPLETED && entry?.rating == null && !ratePromptDismissed
+    val askToRate: Boolean get() = entry?.status == ListStatus.COMPLETED && entry.rating == null && !ratePromptDismissed
 
     /** The episode the big play button starts. */
     val nextEpisode: Int?

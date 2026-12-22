@@ -1,7 +1,5 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,9 +10,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -22,7 +17,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +34,10 @@ import io.github.cyberowl7.nagare.core.model.NetworkProfile
 import io.github.cyberowl7.nagare.core.model.SpeedSample
 import io.github.cyberowl7.nagare.core.sources.SpeedTestClient
 import io.github.cyberowl7.nagare.net.SpeedTestState
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatRate
 
 /** Settings → Networks & speed: what's measured on each network, how streams will play on it, and its own limits. */
@@ -51,10 +49,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
     var editing by remember { mutableStateOf<NetworkProfile?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Networks & speed") },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-        )
+        ScreenBar("Networks & speed", onBack)
         val scroll = rememberScrollState()
         BarLine(scroll.canScrollBackward)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
@@ -71,11 +66,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(profile.name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                kindLabel(profile.kind) + if (current.metered) " · metered" else " · unmetered",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            QuietText(kindLabel(profile.kind) + if (current.metered) " · metered" else " · unmetered")
                         }
                         TextButton(onClick = { editing = profile }) { Text("Rename") }
                     }
@@ -94,7 +85,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                         )
                     }
-                    Hint(
+                    CardNote(
                         "From the network's speed and what streams reached on it; seeders as the stream list shows them. " +
                             "Each torrent stream also gets its own estimate there.",
                     )
@@ -102,8 +93,9 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
                 SectionCard("Limits on this network") {
                     state.suggestion?.let { s ->
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            Text("Suggested: download ${limitLabel(s.downloadKiBps)}, upload ${limitLabel(s.uploadKiBps)}")
-                            s.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text("Suggested")
+                            Text("↓ ${limitLabel(s.downloadKiBps)} · ↑ ${limitLabel(s.uploadKiBps)}")
+                            s.reasons.forEach { QuietText("• $it") }
                             val applied = (profile.downloadLimitKiBps ?: 0) == s.downloadKiBps && (profile.uploadLimitKiBps ?: -1) == s.uploadKiBps
                             Button(
                                 onClick = { vm.setLimits(profile.id, s.downloadKiBps, s.uploadKiBps) },
@@ -130,35 +122,32 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
                         toCustom = { if (it == SETTINGS_DEFAULT) "" else it.toString() },
                         fromCustom = { it.trim().toIntOrNull()?.takeIf { v -> v >= 0 } },
                     ) { v -> vm.setLimits(profile.id, profile.downloadLimitKiBps, v.takeIf { it != SETTINGS_DEFAULT }) }
-                    Hint("These apply whenever this network is in use, background downloads included.")
+                    CardNote("These apply whenever this network is in use, background downloads included.")
                 }
             }
 
             if (state.others.isNotEmpty()) {
                 SectionCard("Other networks") {
                     state.others.forEach { p ->
-                        Column(Modifier.fillMaxWidth().clickable { editing = p }.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(p.name)
-                            val capacity = NetworkOutlook.of(p, System.currentTimeMillis()).capacity
-                            val limits = listOfNotNull(
-                                p.downloadLimitKiBps?.takeIf { it > 0 }?.let { "↓ ${limitLabel(it)}" },
-                                p.uploadLimitKiBps?.let { "↑ ${limitLabel(it)}" },
-                            )
-                            Text(
-                                listOfNotNull(
-                                    kindLabel(p.kind),
-                                    speedSummary(capacity),
-                                    limits.takeIf { it.isNotEmpty() }?.joinToString(" ", prefix = "limits "),
-                                    "seen " + DateUtils.getRelativeTimeSpanString(p.lastSeenMs),
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        val capacity = NetworkOutlook.of(p, System.currentTimeMillis()).capacity
+                        val limits = listOfNotNull(
+                            p.downloadLimitKiBps?.takeIf { it > 0 }?.let { "↓ ${limitLabel(it)}" },
+                            p.uploadLimitKiBps?.let { "↑ ${limitLabel(it)}" },
+                        )
+                        SettingRow(
+                            p.name,
+                            listOfNotNull(
+                                kindLabel(p.kind),
+                                speedSummary(capacity),
+                                limits.takeIf { it.isNotEmpty() }?.joinToString(" ", prefix = "limits "),
+                                "seen " + LocalFormats.current.dayInText(p.lastSeenMs),
+                            ).joinToString(" · "),
+                            Modifier.clickable { editing = p },
+                        )
                     }
                 }
             }
-            Hint(
+            CardNote(
                 "Networks are told apart without location access: Wi-Fi by its router's address and DNS, mobile data by " +
                     "carrier. Two networks with identical router settings can look the same.",
             )
@@ -183,17 +172,13 @@ private fun Speeds(capacity: Capacity, profile: NetworkProfile, modifier: Modifi
         Text(speedSummary(capacity) ?: "Speed not measured yet")
         val basis = when (capacity.basis) {
             Capacity.Basis.TEST -> profile.samples.lastOrNull { it.source == SpeedSample.Source.TEST }
-                ?.let { "Speed test " + DateUtils.getRelativeTimeSpanString(it.atMs) } ?: "Speed test"
+                ?.let { "Speed test " + LocalFormats.current.dayInText(it.atMs) } ?: "Speed test"
             Capacity.Basis.STREAMS -> "The best a stream reached here; the line may be faster"
             Capacity.Basis.SYSTEM -> "Android's rough estimate for the link"
             Capacity.Basis.NONE -> "Play a torrent or test the speed"
         }
         val streams = profile.samples.count { it.source == SpeedSample.Source.STREAM }
-        Text(
-            basis + if (streams > 0) " · $streams stream(s) measured" else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        QuietText(basis + if (streams == 1) " · 1 stream measured" else if (streams > 1) " · $streams streams measured" else "")
     }
 }
 
@@ -209,16 +194,14 @@ private fun SpeedTest(state: SpeedTestState, streaming: Boolean, onRun: () -> Un
                 when (state) {
                     is SpeedTestState.Done -> Text("↓ ${formatRate(state.sample.downBytesPerSec)} · ↑ ${formatRate(state.sample.upBytesPerSec)}")
                     is SpeedTestState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
-                    else -> if (streaming) Text("Stop the stream to test", style = MaterialTheme.typography.bodySmall)
+                    else -> if (streaming) QuietText("Stop the stream to test")
                 }
             }
         }
-        Text(
+        QuietText(
             "Downloads about ${SpeedTestClient.DOWNLOAD_BUDGET / 1_000_000} MB and uploads about ${SpeedTestClient.UPLOAD_BUDGET / 1_000_000} MB " +
                 "from Cloudflare's speed-test servers (speed.cloudflare.com), which see your IP address.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
+            Modifier.padding(top = 4.dp),
         )
     }
 }
@@ -237,16 +220,6 @@ private fun EditNetwork(profile: NetworkProfile, onDismiss: () -> Unit, onRename
         },
         confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onRename(name); onDismiss() }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun Hint(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 

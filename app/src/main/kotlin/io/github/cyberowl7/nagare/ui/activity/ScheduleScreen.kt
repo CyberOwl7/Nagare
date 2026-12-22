@@ -1,7 +1,8 @@
 package io.github.cyberowl7.nagare.ui.activity
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,54 +11,44 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import io.github.cyberowl7.nagare.ui.components.relativeLabel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filter
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.foundation.interaction.DragInteraction
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -70,23 +61,34 @@ import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
-import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ListHeading
+import io.github.cyberowl7.nagare.ui.components.LoadingBox
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.MessageBox
-import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.ShowRow
+import io.github.cyberowl7.nagare.ui.components.relativeLabel
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import javax.inject.Inject
+import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import javax.inject.Inject
-import kotlin.math.abs
 
 /** One airing on the schedule; [expected] when projected from the weekly rhythm rather than announced. */
 data class Airing(val anime: Anime, val episode: Int, val atEpochSec: Long, val expected: Boolean)
@@ -303,25 +305,21 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
     val state by vm.state.collectAsStateWithLifecycle()
     val todayJumps = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Schedule") },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-            actions = {
-                FilterChip(
-                    selected = state.allShows,
-                    onClick = { vm.setAllShows(!state.allShows) },
-                    label = { Text("All shows") },
-                    leadingIcon = if (state.allShows) {
-                        { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
-                    } else null,
-                )
-                HintIconButton(Icons.Filled.Today, "Go to today", { todayJumps.tryEmit(Unit) })
-            },
-        )
+        ScreenBar("Schedule", onBack) {
+            FilterChip(
+                selected = state.allShows,
+                onClick = { vm.setAllShows(!state.allShows) },
+                label = { Text("All shows", maxLines = 1, softWrap = false) },
+                leadingIcon = if (state.allShows) {
+                    { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                } else null,
+            )
+            HintIconButton(Icons.Filled.Today, "Go to today", { todayJumps.tryEmit(Unit) })
+        }
         if (!state.loaded) return@Column
         when (state.fetch) {
             Airings.Loading -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                LoadingBox()
                 return@Column
             }
             Airings.Failed -> {
@@ -388,6 +386,7 @@ internal fun ScheduleList(
             }
     }
     KeepPlace(list, rows)
+    val timeWidth = rememberTimeWidth()
     LazyColumn(
         state = list,
         reverseLayout = state.bottomUp,
@@ -398,6 +397,7 @@ internal fun ScheduleList(
                 is ScheduleRow.Day -> DayHeading(row.day)
                 is ScheduleRow.Item -> AiringRow(
                     row.airing,
+                    timeWidth,
                     past = row.past,
                     relative = state.relative,
                     nowSec = nowSec,
@@ -409,12 +409,7 @@ internal fun ScheduleList(
                 )
                 ScheduleRow.Past -> PastRow(state.past, pastDaysShown(state, nowSec), onLoadPast)
                 ScheduleRow.Now -> NowDivider()
-                ScheduleRow.NothingToday -> Text(
-                    "Nothing airs today",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
-                )
+                ScheduleRow.NothingToday -> QuietText("Nothing airs today", Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp))
             }
         }
     }
@@ -447,7 +442,7 @@ private const val KEY_SEARCH_ROWS = 50
 private fun DayHeading(day: LocalDate) {
     val formats = LocalFormats.current
     ListHeading(
-        formats.day(day).let { label -> formats.date(day).let { date -> if (label == date) date else "$label · $date" } },
+        formats.dayAndDate(day),
         // Only today stands out.
         color = if (day == LocalDate.now(formats.zone)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -461,15 +456,8 @@ private fun PastRow(past: Airings, days: Int, onRetry: () -> Unit) {
             Airings.NotLoaded, Airings.Loading -> CircularProgressIndicator(Modifier.size(32.dp))
             Airings.Failed -> TextButton(onClick = onRetry) { Text("Couldn't load earlier releases. Retry") }
             is Airings.Loaded ->
-                if (past.airings.isEmpty()) {
-                    Text(
-                        "Nothing aired in the last ${dayCount(days)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LabelledDivider("Earlier · last ${dayCount(days)}", MaterialTheme.colorScheme.outline)
-                }
+                if (past.airings.isEmpty()) QuietText("Nothing aired in the last ${dayCount(days)}")
+                else LabelledDivider("Earlier · last ${dayCount(days)}", MaterialTheme.colorScheme.outline)
         }
     }
 }
@@ -500,9 +488,23 @@ private fun LabelledDivider(label: String, color: Color, modifier: Modifier = Mo
     }
 }
 
+/** How wide the times' column has to be for the widest one, at any text size and in either clock format. */
+@Composable
+private fun rememberTimeWidth(): Dp {
+    val formats = LocalFormats.current
+    val style = MaterialTheme.typography.titleSmall
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    return remember(formats, style, density, measurer) {
+        val widest = listOf(LocalTime.of(10, 0), LocalTime.of(20, 0)).maxOf { measurer.measure(formats.time(it), style, maxLines = 1).size.width }
+        with(density) { widest.toDp() }
+    }
+}
+
 @Composable
 private fun AiringRow(
     a: Airing,
+    timeWidth: Dp,
     past: Boolean,
     relative: Boolean,
     nowSec: Long,
@@ -513,44 +515,39 @@ private fun AiringRow(
     onOpen: () -> Unit,
     onToggleMuted: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            LocalFormats.current.time(a.atEpochSec * 1000),
-            style = MaterialTheme.typography.titleSmall,
-            color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.width(72.dp),
-        )
-        Artwork(
-            a.anime.coverUrl,
-            Modifier.width(40.dp).height(56.dp).clip(MaterialTheme.shapes.small),
-            a.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-        )
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(a.anime.title.preferred(lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    ShowRow(
+        a.anime,
+        a.anime.title.preferred(lang),
+        Modifier.clickable(onClick = onOpen),
+        endsInButton = !past && onList != false,
+        leading = {
             Text(
-                listOfNotNull(
-                    "Episode ${a.episode}",
-                    "expected".takeIf { a.expected },
-                    "on your list".takeIf { onList == true },
-                    relativeLabel(a.atEpochSec, nowSec).takeIf { relative },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                LocalFormats.current.time(a.atEpochSec * 1000),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(end = 12.dp).width(timeWidth),
             )
-        }
-        // Alerts are about what's still to come.
-        if (!past && onList != false) {
-            // No hold-for-name hint: one per airing in a long list costs more than it tells.
-            IconButton(onClick = onToggleMuted) {
+        },
+        trailing = {
+            // Alerts are about what's still to come. No hold-for-name hint: one per airing in a long list costs more than it tells.
+            if (!past && onList != false) IconButton(onClick = onToggleMuted) {
                 Icon(
                     if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
                     contentDescription = if (muted) "Alerts off" else "Alerts on",
                     tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
+        },
+    ) {
+        QuietText(
+            listOfNotNull(
+                "Episode ${a.episode}",
+                "expected".takeIf { a.expected },
+                "on your list".takeIf { onList == true },
+                relativeLabel(a.atEpochSec, nowSec).takeIf { relative },
+            ).joinToString(" · "),
+        )
     }
 }

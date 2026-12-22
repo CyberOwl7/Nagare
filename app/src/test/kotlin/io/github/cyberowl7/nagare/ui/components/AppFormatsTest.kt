@@ -54,4 +54,62 @@ class AppFormatsTest {
         assertThat(AppFormats(true, DateStyle.ISO, Locale.US).apiDate("2026-03-07T10:00:00Z")).isEqualTo("2026-03-07")
         assertThat(AppFormats(true, DateStyle.ISO, Locale.US).apiDate("soon")).isEqualTo("soon")
     }
+
+    @Test
+    fun `dates nearby leave the year out`() {
+        val today = LocalDate.of(2026, 12, 22)
+        val near = LocalDate.of(2027, 1, 3)
+        val far = LocalDate.of(2025, 11, 1)
+        fun short(style: DateStyle, day: LocalDate, locale: Locale = Locale.US) = AppFormats(true, style, locale, zone).shortDate(day, today)
+        assertThat(short(DateStyle.SYSTEM, near)).isEqualTo("Jan 3")
+        assertThat(short(DateStyle.SYSTEM, far)).isEqualTo("Nov 1, 2025")
+        assertThat(short(DateStyle.DAY_MONTH_YEAR, near)).isEqualTo("3 Jan")
+        assertThat(short(DateStyle.MONTH_DAY_YEAR, near)).isEqualTo("Jan 3")
+        // An ISO date without its year isn't one.
+        assertThat(short(DateStyle.ISO, near)).isEqualTo("2027-01-03")
+    }
+
+    @Test
+    fun `every language's date works without its year`() {
+        val today = LocalDate.of(2026, 12, 22)
+        for (locale in Locale.getAvailableLocales()) {
+            val label = AppFormats(true, DateStyle.SYSTEM, locale, zone).shortDate(today, today)
+            assertThat(label).isNotEmpty()
+        }
+        for (locale in listOf(Locale.US, Locale.UK, Locale.GERMANY, Locale.FRANCE, Locale.JAPAN, Locale.forLanguageTag("es"), Locale.forLanguageTag("pt-BR"))) {
+            assertThat(AppFormats(true, DateStyle.SYSTEM, locale, zone).shortDate(today, today)).doesNotContain("26")
+        }
+    }
+
+    @Test
+    fun `days are named by how far off they are`() {
+        val today = LocalDate.of(2026, 12, 22) // a Tuesday
+        val f = AppFormats(use24h = true, locale = Locale.US, zone = zone)
+        assertThat(f.day(today, today)).isEqualTo("Today")
+        assertThat(f.day(today.minusDays(1), today)).isEqualTo("Yesterday")
+        assertThat(f.day(today.minusDays(6), today)).isEqualTo("Wednesday")
+        assertThat(f.day(today.minusDays(7), today)).isEqualTo("Tue, Dec 15")
+        assertThat(f.dayAndDate(today.plusDays(1), today)).isEqualTo("Tomorrow · Dec 23")
+        assertThat(f.dayAndDate(today.plusDays(7), today)).isEqualTo("Tuesday · Dec 29")
+        fun inText(day: LocalDate) = f.dayInText(day.atTime(12, 0).toInstant(zone).toEpochMilli(), today)
+        assertThat(inText(today)).isEqualTo("today")
+        assertThat(inText(today.minusDays(3))).isEqualTo("on Saturday")
+        assertThat(inText(today.minusDays(20))).isEqualTo("on Dec 2")
+    }
+
+    @Test
+    fun `airing times within a sentence are lower case`() {
+        val f = AppFormats(use24h = true, locale = Locale.US, zone = zone)
+        fun airing(day: Int, hour: Int) = f.airing(LocalDate.of(2026, 11, day).atTime(hour, 0).toEpochSecond(zone), now, inText = true)
+        assertThat(airing(25, 20)).isEqualTo("today 20:00")
+        assertThat(airing(26, 18)).isEqualTo("tomorrow 18:00")
+        assertThat(airing(28, 18)).isEqualTo("Sat 18:00")
+    }
+
+    @Test
+    fun `a title splits into the show and its episode`() {
+        assertThat(splitTitle("Show · Episode 3")).isEqualTo("Show" to "Episode 3")
+        assertThat(splitTitle("A · Episode of Life · Episode 12")).isEqualTo("A · Episode of Life" to "Episode 12")
+        assertThat(splitTitle("Glass Harbor")).isEqualTo("Glass Harbor" to null)
+    }
 }

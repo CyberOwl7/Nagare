@@ -1,9 +1,9 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,7 +25,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +43,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.core.anilist.AniListAuth
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
 
 /**
  * AniList's login and authorization pages, inside the app. When AniList redirects with the token, the page catches
@@ -82,10 +82,7 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
     BackHandler(enabled = canGoBack) { webView?.goBack() }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        TopAppBar(
-            title = { Text("Log in to AniList") },
-            navigationIcon = { HintIconButton(Icons.Filled.Close, "Cancel", onDone) },
-        )
+        ScreenBar("Log in to AniList", onDone, Icons.Filled.Close, "Cancel")
         if (progress in 1..99 && login !is LoginState.Working) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
         Box(Modifier.fillMaxSize()) {
             when {
@@ -172,7 +169,7 @@ private fun LoginWebView(
                         intercept(url)
                     }
                 }
-                webChromeClient = object : android.webkit.WebChromeClient() {
+                webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView, newProgress: Int) = onProgress(newProgress)
                 }
                 onCreated(this)

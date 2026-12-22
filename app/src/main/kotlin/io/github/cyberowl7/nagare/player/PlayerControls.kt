@@ -1,6 +1,5 @@
 package io.github.cyberowl7.nagare.player
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
@@ -44,13 +43,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Forward5
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -64,10 +63,10 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Snooze
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,12 +90,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -125,12 +124,15 @@ import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.splitTitle
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** The side panels the player opens. */
 enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, SLEEP, MORE }
@@ -168,7 +170,7 @@ class PlayerChrome {
     /** The delay is remembered for this release of the show (not only while the player is open). */
     var subtitleDelayRemembered by mutableStateOf(false)
     /** Subtitles found online for the media playing (Find subtitles online); null until asked. */
-    var onlineSubtitles by mutableStateOf<List<io.github.cyberowl7.nagare.core.model.SubtitleLink>?>(null)
+    var onlineSubtitles by mutableStateOf<List<SubtitleLink>?>(null)
     var findingSubtitles by mutableStateOf(false)
     /** The sleep timer: off, at the end of the episode, or at a time. */
     var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
@@ -405,7 +407,6 @@ sealed interface SleepTimer {
     data class After(val minutes: Int, val endsAt: Long) : SleepTimer
 }
 
-
 /** Back, title, the pinned actions of the player's [menu] (see [playerMenu]) that fit, and the More panel with all. */
 @Composable
 fun TopBar(
@@ -419,12 +420,15 @@ fun TopBar(
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = menu.filter { it.pinned }.take(fit - 1)
+        // On a narrow screen the episode goes on the second line, so a long name doesn't push it out.
+        val (show, episode) = if (maxWidth < NARROW_BAR) splitTitle(title) else title to null
+        val line = listOfNotNull(episode, subtitle?.takeIf { it.isNotEmpty() }).joinToString(" · ")
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                Text(title, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!subtitle.isNullOrEmpty()) {
-                    Text(subtitle, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(show, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (line.isNotEmpty()) {
+                    Text(line, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             shown.forEach { a -> HintIconButton(a.icon, a.label, a.run, tint = OnVideo) }
@@ -433,6 +437,8 @@ fun TopBar(
         }
     }
 }
+
+private val NARROW_BAR = 480.dp
 
 /**
  * Play/pause with the seek steps on a ring around it, like a dial: forward runs clockwise from the top
@@ -541,7 +547,14 @@ fun BottomBar(
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     if (chapter != null && chapter.title.isNotBlank()) {
                         TextButton(onClick = { actions.open(Panel.CHAPTERS) }) {
-                            Text(chapter.title, color = OnVideoDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+                            Text(
+                                chapter.title,
+                                color = OnVideoDim,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 200.dp),
+                            )
                         }
                     }
                     if (!compact && stats != null) {

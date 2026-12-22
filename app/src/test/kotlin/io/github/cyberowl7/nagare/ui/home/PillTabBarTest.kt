@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.ui.home
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -9,6 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -60,5 +63,17 @@ class PillTabBarTest {
         compose.waitForIdle()
         assertThat(highlighted("Library")).isTrue()
         assertThat(highlighted("Discover")).isFalse()
+    }
+
+    @Test
+    fun `six lists fit on a narrow bar`() {
+        val lists = listOf("Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching").map { PillItem(Icons.Filled.Home, it) }
+        compose.setContent {
+            Box(Modifier.width(236.dp)) { PillTabBar(lists, 0, {}, position = { 0f }, showLabels = false, compact = true, scrolls = true) }
+        }
+        val tabs = lists.map { compose.onNodeWithContentDescription(it.label).getUnclippedBoundsInRoot() }
+        assertThat(tabs.last().right.value).isAtMost(236f)
+        // All as wide as each other: none is cut off.
+        assertThat(tabs.maxOf { (it.right - it.left).value } - tabs.minOf { (it.right - it.left).value }).isLessThan(1f)
     }
 }

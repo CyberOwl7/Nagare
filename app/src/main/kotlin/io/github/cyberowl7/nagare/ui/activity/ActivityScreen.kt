@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,22 +57,26 @@ import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.core.model.UpcomingEpisode
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.net.background
-import io.github.cyberowl7.nagare.ui.select.selectableShow
-import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.FastScrollbar
 import io.github.cyberowl7.nagare.ui.components.InfoCard
 import io.github.cyberowl7.nagare.ui.components.ListHeading
-import io.github.cyberowl7.nagare.ui.components.PosterCard
-import io.github.cyberowl7.nagare.ui.components.SectionHeader
-import io.github.cyberowl7.nagare.ui.components.WatchProgress
-import io.github.cyberowl7.nagare.ui.components.behindLabel
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
+import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.RowTime
+import io.github.cyberowl7.nagare.ui.components.SectionHeader
+import io.github.cyberowl7.nagare.ui.components.ShowRow
+import io.github.cyberowl7.nagare.ui.components.WatchProgress
+import io.github.cyberowl7.nagare.ui.components.behindLabel
 import io.github.cyberowl7.nagare.ui.components.episodeRange
+import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.spoiler
-import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
+import io.github.cyberowl7.nagare.ui.select.selectableShow
+import io.github.cyberowl7.nagare.ui.select.selectionStripes
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -83,7 +86,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class ActivityState(
     val feed: ActivityFeed = ActivityFeed(),
@@ -279,12 +281,7 @@ private fun UnfinishedRow(
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                nextEpisodeLine(show),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            QuietText(nextEpisodeLine(show), Modifier.padding(top = 2.dp))
             if (show.behind > 0) {
                 Text(
                     behindLabel(show.behind),
@@ -304,42 +301,27 @@ private fun UpcomingCard(up: UpcomingEpisode, lang: TitleLanguage, onClick: () -
         lang,
         onClick,
         modifier = Modifier.width(LocalUiDims.current.posterWidth),
-        subtitle = "Ep ${up.episode} · ${LocalFormats.current.airing(up.airingAtEpochSec)}",
+        // Side by side they don't fit under a poster ("Tomorrow 4:07 PM"); the third line is for large text.
+        subtitle = "Episode ${up.episode}\n${LocalFormats.current.airing(up.airingAtEpochSec).replaceFirstChar(Char::uppercase)}",
+        subtitleLines = 3,
     )
 }
 
 @Composable
 private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -> Unit) {
-    val time = LocalFormats.current.time(event.at)
-    Row(
-        Modifier.fillMaxWidth().selectableShow(event.anime, onClick).padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ShowRow(
+        event.anime,
+        event.anime.title.preferred(lang),
+        Modifier.selectableShow(event.anime, onClick),
+        trailing = { RowTime(event.at) },
     ) {
-        Artwork(
-            event.anime.coverUrl,
-            Modifier.width(44.dp).height(62.dp).clip(MaterialTheme.shapes.small).selectionStripes(event.anime),
-            event.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-        )
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(event.anime.title.preferred(lang), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            when (event) {
-                is TimelineEvent.Watched -> Text(
-                    "Watched ${episodeRange(event.from, event.to).replaceFirstChar { it.lowercase() }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                is TimelineEvent.Finished -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
-                    Text(
-                        "Finished the show",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
-                }
+        when (event) {
+            is TimelineEvent.Watched -> QuietText("Watched ${episodeRange(event.from, event.to).replaceFirstChar { it.lowercase() }}")
+            is TimelineEvent.Finished -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+                QuietText("Finished the show", Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.tertiary)
             }
         }
-        Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

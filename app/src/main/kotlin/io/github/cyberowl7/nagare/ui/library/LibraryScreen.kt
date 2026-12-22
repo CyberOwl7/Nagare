@@ -6,45 +6,42 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import io.github.cyberowl7.nagare.ui.components.MenuSheet
-import io.github.cyberowl7.nagare.ui.components.MenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,39 +50,37 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.Account
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryItem
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRepository
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
-import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.PlanningPick
-import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
-import io.github.cyberowl7.nagare.ui.components.placeholderColor
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.draw.clip
-import androidx.compose.material.icons.filled.Casino
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.TitleQuery
-import androidx.compose.ui.graphics.vector.ImageVector
-import io.github.cyberowl7.nagare.ui.components.LocalUiDims
+import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.MenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.PosterGrid
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.label
-import androidx.compose.runtime.snapshotFlow
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.home.BarButton
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class LibraryState(
     val items: List<LibraryItem> = emptyList(),
@@ -164,29 +159,41 @@ enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("
 /** The library's lists, one page each in the header's pill. */
 val libraryStatuses = ListStatus.entries
 
-/** The Library tab's header actions: sorting, and syncing with AniList (or connecting it). */
+/** A list's name and size, with what goes for the list: sorting, and syncing with AniList (or connecting it). */
 @Composable
-fun LibraryActions(sort: LibrarySort, onSort: (LibrarySort) -> Unit, onOpenAniList: () -> Unit, button: @Composable (ImageVector, String, () -> Unit) -> Unit, vm: LibraryViewModel = hiltViewModel()) {
-    val state by vm.state.collectAsStateWithLifecycle()
+private fun ListHeader(
+    status: ListStatus,
+    count: String?,
+    state: LibraryState,
+    sort: LibrarySort,
+    onSort: (LibrarySort) -> Unit,
+    onSync: () -> Unit,
+    onOpenAniList: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var sortMenu by remember { mutableStateOf(false) }
-    Box {
-        button(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
-        MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-            LibrarySort.entries.forEach { option ->
-                MenuItem(
-                    text = { Text(option.label) },
-                    onClick = { onSort(option); sortMenu = false },
-                    trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },
-                )
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(status.label, style = MaterialTheme.typography.titleLarge)
+            if (count != null) QuietText(count)
+        }
+        BarButton(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
+        if (state.account != null) {
+            BadgedBox(badge = { if (state.pendingSync > 0) Badge { Text("${state.pendingSync}") } }) {
+                BarButton(Icons.Filled.Sync, "Sync with AniList", onSync)
             }
+        } else {
+            BarButton(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
         }
     }
-    if (state.account != null) {
-        BadgedBox(badge = { if (state.pendingSync > 0) androidx.compose.material3.Badge { Text("${state.pendingSync}") } }) {
-            button(Icons.Filled.Sync, "Sync with AniList", vm::syncNow)
+    MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+        LibrarySort.entries.forEach { option ->
+            MenuItem(
+                text = { Text(option.label) },
+                onClick = { onSort(option); sortMenu = false },
+                trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },
+            )
         }
-    } else {
-        button(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
     }
 }
 
@@ -202,6 +209,7 @@ fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> 
 fun LibraryPage(
     page: Int,
     sort: LibrarySort,
+    onSort: (LibrarySort) -> Unit,
     onOpen: (Int) -> Unit,
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
@@ -214,7 +222,9 @@ fun LibraryPage(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val search by vm.search.collectAsStateWithLifecycle()
-    StatusPage(state, search, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover)
+    StatusPage(state, search, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover) { count, modifier ->
+        ListHeader(libraryStatuses[page], count, state, sort, onSort, vm::syncNow, onOpenAniList, modifier)
+    }
 }
 
 @Composable
@@ -229,6 +239,8 @@ private fun StatusPage(
     contentPadding: PaddingValues,
     onSelectList: (Int) -> Unit,
     onSearchDiscover: (String) -> Unit,
+    /** The list's [ListHeader], given its size in words. */
+    header: @Composable (String?, Modifier) -> Unit,
 ) {
     val status = libraryStatuses[page]
     val searching = search.active
@@ -253,44 +265,49 @@ private fun StatusPage(
     if (items.isEmpty() && searching) {
         NoMatches(search.query, status, search.matches, contentPadding, onSelectList, onSearchDiscover)
     } else if (items.isEmpty()) {
-        Column(
-            Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                if (state.items.isEmpty()) "Your library is empty" else "Nothing ${libraryStatuses[page].label.lowercase()} yet",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
+        Box(Modifier.fillMaxSize()) {
+            // An empty library has no lists to name yet, only somewhere to start.
+            if (state.items.isNotEmpty()) header(null, Modifier.padding(contentPadding).padding(start = 16.dp, end = 4.dp, top = LIST_TOP))
+            Column(
+                Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (state.items.isEmpty()) "Your library is empty" else "Nothing here yet",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    if (state.account == null && state.items.isEmpty()) {
+                        "Shows you watch or add land here. Already on AniList? Bring your list over, with or without logging in."
+                    } else {
+                        "Shows you add from Discover land here. Swipe sideways for the other lists."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
                 if (state.account == null && state.items.isEmpty()) {
-                    "Shows you watch or add land here. Already on AniList? Bring your list over, with or without logging in."
-                } else {
-                    "Shows you add from Discover land here. Swipe sideways for the other lists."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
-            if (state.account == null && state.items.isEmpty()) {
-                androidx.compose.material3.OutlinedButton(onClick = onOpenAniList, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Bring my AniList list")
+                    OutlinedButton(onClick = onOpenAniList, modifier = Modifier.padding(top = 8.dp)) {
+                        Text("Bring my AniList list")
+                    }
                 }
             }
         }
     } else {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-            contentPadding = PaddingValues(
+        PosterGrid(
+            PaddingValues(
                 start = 16.dp, end = 16.dp,
-                top = 16.dp + contentPadding.calculateTopPadding(), bottom = 16.dp + contentPadding.calculateBottomPadding(),
+                top = LIST_TOP + contentPadding.calculateTopPadding(), bottom = 16.dp + contentPadding.calculateBottomPadding(),
             ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize(),
         ) {
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                val noun = if (searching) "match" else "show"
+                // As far to the end as the buttons in the bar above, so they stand under each other.
+                header(if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}", Modifier.reachEnd(4.dp))
+            }
             if (status == ListStatus.PLANNING && !searching && items.size > 1) {
                 item(key = "pick", span = { GridItemSpan(maxLineSpan) }) {
                     PickForMe(items.mapNotNull { it.anime }, state.favouriteGenres, state.titleLanguage, onOpen)
@@ -300,22 +317,42 @@ private fun StatusPage(
                 val anime = item.anime!!
                 val watched = item.entry.progress
                 val behind = ((anime.availableEpisodes ?: 0) - watched).coerceAtLeast(0)
-                val total = anime.episodes
                 PosterCard(
                     anime,
                     state.titleLanguage,
                     onClick = { onOpen(anime.id) },
-                    subtitle = when {
-                        total != null -> "$watched / $total episodes"
-                        else -> "$watched watched"
-                    },
-                    badge = if (behind > 0 && status != ListStatus.COMPLETED) "$behind new" else null,
-                    progress = total?.takeIf { it > 0 }?.let { watched.toFloat() / it },
+                    subtitle = episodesLine(anime, watched),
+                    // Only where new episodes are what's waited for: a planned show would count every one.
+                    badge = if (behind > 0 && (status == ListStatus.CURRENT || status == ListStatus.PAUSED)) "$behind new" else null,
+                    progress = anime.episodes?.takeIf { it > 0 }?.let { watched.toFloat() / it },
                 )
             }
         }
     }
 }
+
+/** What's under a poster: "5 / 24 episodes", "24 episodes" before the first one, or "Movie". */
+internal fun episodesLine(anime: Anime, watched: Int): String {
+    val total = anime.episodes
+    return when {
+        anime.isMovie -> anime.format.label
+        total != null && watched == 0 -> episodeCount(total)
+        total != null -> "$watched / ${episodeCount(total)}"
+        watched > 0 -> "$watched watched"
+        else -> anime.format.label
+    }
+}
+
+private fun episodeCount(n: Int): String = if (n == 1) "1 episode" else "$n episodes"
+
+/** Makes the content [by] wider at its end than the space it's given. */
+private fun Modifier.reachEnd(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.offset(horizontal = by.roundToPx()))
+    layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(0, 0) }
+}
+
+/** Above a list's name. */
+private val LIST_TOP = 8.dp
 
 /** A search that found nothing in this list: the other lists that have matches, and a way on to AniList. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -360,17 +397,17 @@ private fun NoMatches(
 @Composable
 private fun PickForMe(shows: List<Anime>, favouriteGenres: List<String>, lang: TitleLanguage, onOpen: (Int) -> Unit) {
     var picked by remember { mutableStateOf<Anime?>(null) }
-    androidx.compose.material3.OutlinedButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres) }, modifier = Modifier.fillMaxWidth()) {
-        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Casino, null)
+    OutlinedButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres) }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Filled.Casino, null)
         Text("Pick something for me", modifier = Modifier.padding(start = 8.dp))
     }
     val show = picked ?: return
-    io.github.cyberowl7.nagare.ui.components.SlideAlertDialog(
+    SlideAlertDialog(
         onDismissRequest = { picked = null },
         title = { Text("How about this?") },
         text = {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                io.github.cyberowl7.nagare.ui.components.Artwork(
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Artwork(
                     show.coverUrl,
                     Modifier.size(width = 72.dp, height = 102.dp).clip(MaterialTheme.shapes.small),
                     show.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -379,23 +416,21 @@ private fun PickForMe(shows: List<Anime>, favouriteGenres: List<String>, lang: T
                     Text(show.title.preferred(lang), style = MaterialTheme.typography.titleMedium)
                     val line = listOfNotNull(
                         show.averageScore?.let { "★ ${it / 10.0}" },
-                        show.episodes?.let { if (it == 1) "1 episode" else "$it episodes" },
+                        show.episodes?.let(::episodeCount),
                     ).joinToString(" · ")
-                    if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (show.genres.isNotEmpty()) {
-                        Text(show.genres.take(4).joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    if (line.isNotEmpty()) QuietText(line)
+                    if (show.genres.isNotEmpty()) QuietText(show.genres.take(4).joinToString(", "))
                 }
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
+            TextButton(onClick = {
                 picked = null
                 onOpen(show.id)
             }) { Text("Open") }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres, avoid = show.id) }) { Text("Another") }
+            TextButton(onClick = { picked = PlanningPick.pick(shows, favouriteGenres, avoid = show.id) }) { Text("Another") }
         },
     )
 }

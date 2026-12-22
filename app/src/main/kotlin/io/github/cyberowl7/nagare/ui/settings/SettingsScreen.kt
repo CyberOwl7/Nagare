@@ -1,100 +1,95 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.update.UpdateCheck
-import io.github.cyberowl7.nagare.update.openRelease
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.runtime.saveable.rememberSaveable
-import io.github.cyberowl7.nagare.core.data.AppFont
-import io.github.cyberowl7.nagare.core.data.ColourTheme
-import io.github.cyberowl7.nagare.core.data.Hemisphere
-import io.github.cyberowl7.nagare.core.data.TEXT_SCALE_PRESETS
-import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
+import android.net.Uri
+import android.text.format.DateFormat
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.automirrored.filled.List
-import io.github.cyberowl7.nagare.ui.components.MenuSheet
-import io.github.cyberowl7.nagare.ui.components.MenuItem
-import io.github.cyberowl7.nagare.core.data.BackgroundPlay
-import io.github.cyberowl7.nagare.core.data.PlayerGestures
-import io.github.cyberowl7.nagare.player.GestureChoice
-import io.github.cyberowl7.nagare.player.GestureLabels
-import io.github.cyberowl7.nagare.core.data.ANILIST_PER_MINUTE_PRESETS
-import io.github.cyberowl7.nagare.core.data.ARTWORK_PARALLEL_PRESETS
-import io.github.cyberowl7.nagare.core.data.CONTINUE_LIMIT_PRESETS
-import io.github.cyberowl7.nagare.core.data.OTHER_PER_SECOND_PRESETS
-import io.github.cyberowl7.nagare.core.data.SCHEDULE_PAST_DAYS_PRESETS
-import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.BuildConfig
+import io.github.cyberowl7.nagare.core.data.ANILIST_PER_MINUTE_PRESETS
+import io.github.cyberowl7.nagare.core.data.ARTWORK_PARALLEL_PRESETS
+import io.github.cyberowl7.nagare.core.data.AppFont
+import io.github.cyberowl7.nagare.core.data.AppSettings
+import io.github.cyberowl7.nagare.core.data.BackgroundPlay
+import io.github.cyberowl7.nagare.core.data.CONTINUE_LIMIT_PRESETS
 import io.github.cyberowl7.nagare.core.data.ClockFormat
+import io.github.cyberowl7.nagare.core.data.ColourTheme
 import io.github.cyberowl7.nagare.core.data.DateStyle
+import io.github.cyberowl7.nagare.core.data.Hemisphere
+import io.github.cyberowl7.nagare.core.data.HomeTab
 import io.github.cyberowl7.nagare.core.data.IMAGE_CACHE_PRESETS_MB
+import io.github.cyberowl7.nagare.core.data.OTHER_PER_SECOND_PRESETS
+import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.core.data.SCHEDULE_PAST_DAYS_PRESETS
+import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import io.github.cyberowl7.nagare.core.data.SubtitleRenderMode
+import io.github.cyberowl7.nagare.core.data.TEXT_SCALE_PRESETS
 import io.github.cyberowl7.nagare.core.data.TORRENT_CACHE_PRESETS_MB
+import io.github.cyberowl7.nagare.core.data.TabBarPosition
+import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.data.UiSize
 import io.github.cyberowl7.nagare.core.model.ListStatus
-import io.github.cyberowl7.nagare.ui.components.AppFormats
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.text.input.KeyboardType
-import io.github.cyberowl7.nagare.core.data.TabBarPosition
-import io.github.cyberowl7.nagare.core.data.HomeTab
-import io.github.cyberowl7.nagare.ui.components.LocalFormats
-import io.github.cyberowl7.nagare.core.data.ThemeMode
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.debug.shareDebugFile
+import io.github.cyberowl7.nagare.player.GestureChoice
+import io.github.cyberowl7.nagare.player.GestureLabels
+import io.github.cyberowl7.nagare.ui.components.AppFormats
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.MenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.label
-import kotlinx.coroutines.launch
+import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
+import io.github.cyberowl7.nagare.update.UpdateCheck
+import io.github.cyberowl7.nagare.update.openRelease
+import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,7 +97,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAddons: () -> Unit,
     /** The app's already loaded settings, shown until the screen's own arrive. */
-    initial: io.github.cyberowl7.nagare.core.data.AppSettings? = null,
+    initial: AppSettings? = null,
     onOpenSchedule: () -> Unit = {},
     onOpenAniList: () -> Unit = {},
     onOpenNetworks: () -> Unit = {},
@@ -133,38 +128,34 @@ fun SettingsScreen(
     }
     BackHandler(enabled = search != null) { search = null }
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Settings") },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-            actions = {
-                if (search == null) {
-                    HintIconButton(Icons.Filled.Search, "Search settings", { search = "" })
-                } else {
-                    HintIconButton(Icons.Filled.Close, "Close search", { search = null })
-                }
-                // A long page: jump straight to a section.
-                Box {
-                    HintIconButton(Icons.AutoMirrored.Filled.List, "Go to section", { jumpOpen = true })
-                    MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
-                        SETTINGS_LAYOUT.forEach { group ->
-                            Text(
-                                group.title,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                            )
-                            group.sections.forEach { section ->
-                                MenuItem(text = { Text(section.title) }, onClick = {
-                                    jumpOpen = false
-                                    search = null
-                                    goTo(section.key)
-                                })
-                            }
+        ScreenBar("Settings", onBack) {
+            if (search == null) {
+                HintIconButton(Icons.Filled.Search, "Search settings", { search = "" })
+            } else {
+                HintIconButton(Icons.Filled.Close, "Close search", { search = null })
+            }
+            // A long page: jump straight to a section.
+            Box {
+                HintIconButton(Icons.AutoMirrored.Filled.List, "Go to section", { jumpOpen = true })
+                MenuSheet(expanded = jumpOpen, onDismissRequest = { jumpOpen = false }) {
+                    SETTINGS_LAYOUT.forEach { group ->
+                        Text(
+                            group.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                        group.sections.forEach { section ->
+                            MenuItem(text = { Text(section.title) }, onClick = {
+                                jumpOpen = false
+                                search = null
+                                goTo(section.key)
+                            })
                         }
                     }
                 }
-            },
-        )
+            }
+        }
         search?.let { query ->
             SettingsSearchResults(query, onQuery = { search = it }) { section ->
                 search = null
@@ -176,7 +167,7 @@ fun SettingsScreen(
         // Lazy: only the sections on screen are built, so the page slides in without a first-frame stall.
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
             // In the order of SETTINGS_LAYOUT (SettingsSearch.kt), which the search and "Go to section" follow.
-            item(key = "group-Look & feel") { GroupHeading("Look & feel") }
+            item(key = "group-Look & feel") { GroupHeading("Look & feel", first = true) }
             item(key = "Theme") { SectionCard("Theme") {
                 ChoiceRow("Light or dark", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
                 ColourPicker(s.colourTheme, s.hemisphere, dark = isAppInDarkTheme(s.themeMode)) { c -> vm.update { setColourTheme(c) } }
@@ -233,15 +224,7 @@ fun SettingsScreen(
                     hint = if (s.discoverRowScroll) "Swipes on the tab and header bars still change tabs and pages"
                     else "Each row shows what fits; \"See all\" opens the rest, and sideways swipes always change tabs",
                 ) { v -> vm.update { setDiscoverRowScroll(v) } }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Discover feed")
-                        Text(
-                            "Rows, order and genre rows: the tune button on Discover",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                SettingRow("Discover feed", "Rows, order and genre rows: the tune button on Discover") {
                     OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
                 }
             } }
@@ -266,8 +249,8 @@ fun SettingsScreen(
             item(key = "Region") { SectionCard("Region") {
                 val context = LocalContext.current
                 // The phone's own setting, not the one chosen here: that's what "like the phone" would give.
-                val phoneFormat = remember(context) { AppFormats(use24h = android.text.format.DateFormat.is24HourFormat(context)) }
-                val sample = java.time.LocalDateTime.of(2026, 11, 25, 18, 30)
+                val phoneFormat = remember(context) { AppFormats(use24h = DateFormat.is24HourFormat(context)) }
+                val sample = LocalDateTime.of(2026, 11, 25, 18, 30)
                 ChoiceRow("Clock", ClockFormat.entries, s.clockFormat, { c ->
                     when (c) {
                         ClockFormat.SYSTEM -> "Like the phone (now ${phoneFormat.time(sample.toLocalTime())})"
@@ -304,12 +287,7 @@ fun SettingsScreen(
             } }
             item(key = "Notifications") { SectionCard("Notifications") {
                 val a = s.alerts
-                Text(
-                    "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
+                CardNote("For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.")
                 SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
                 ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
                     vm.update { setAlertRemindBefore(v) }
@@ -350,7 +328,7 @@ fun SettingsScreen(
                 ChoiceRow("Check every", listOf(15, 30, 60, 180, 360), a.checkIntervalMinutes, { m ->
                     if (m < 60) "$m minutes" else if (m == 60) "hour" else "${m / 60} hours"
                 }) { v -> vm.update { setAlertInterval(v) } }
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
                     OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
                 }
@@ -382,10 +360,7 @@ fun SettingsScreen(
                     s.ambientFill,
                     hint = "Shows a blurred copy of the picture where it doesn't fill the screen",
                 ) { v -> vm.update { setAmbientFill(v) } }
-                SliderRow(
-                    "Count as watched after ${(s.completionThreshold * 100).roundToInt()}%",
-                    s.completionThreshold, 0.5f..1f, steps = 9,
-                ) { v -> vm.update { setCompletionThreshold(v) } }
+                SliderRow("Count as watched after", s.completionThreshold, 0.5f..1f, steps = 9, format = { "${(it * 100).roundToInt()}%" }) { v -> vm.update { setCompletionThreshold(v) } }
                 TextSetting("Preferred audio language", s.preferredAudioLanguage, hint = "ISO code, e.g. ja") { v -> vm.update { setPreferredAudioLanguage(v) } }
                 TextSetting("Preferred subtitle language", s.preferredSubtitleLanguage, hint = "ISO code, e.g. en") { v -> vm.update { setPreferredSubtitleLanguage(v) } }
                 ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
@@ -406,15 +381,12 @@ fun SettingsScreen(
                 ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
                     vm.update { setBackgroundPlay(v) }
                 }
-                Text(
+                CardNote(
                     when (s.backgroundPlay) {
                         BackgroundPlay.PIP -> "Home or another app: the video goes on in a small window. Screen off: pauses."
                         BackgroundPlay.AUDIO -> "Home, another app or the screen off: the sound goes on, with controls in the notification."
                         BackgroundPlay.PAUSE -> "Pauses; the player is where you left it when you come back."
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 SwitchRow("Back goes to picture-in-picture", s.pipOnBack, hint = "While playing; otherwise Back closes the player") { v ->
                     vm.update { setPipOnBack(v) }
@@ -441,7 +413,7 @@ fun SettingsScreen(
             item(key = "Torrents") { SectionCard("Torrents") {
                 SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
                 LinkRow("Networks & speed", "Measured speed per network, how streams will play on it, and its own limits", onOpenNetworks)
-                SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
+                SliderRow("Max connections", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18, format = { "${it.roundToInt()}" }) { v ->
                     vm.update { setMaxConnections(v.roundToInt()) }
                 }
                 SwitchRow(
@@ -460,7 +432,7 @@ fun SettingsScreen(
                     "Fast disk engine",
                     s.torrent.threadedDiskIo,
                     hint = if (s.fastDiskFallbackAt > 0) {
-                        "Turned off after Nagare crashed in it (${LocalFormats.current.day(java.time.Instant.ofEpochMilli(s.fastDiskFallbackAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}); the plain engine is " +
+                        "Turned off after Nagare crashed in it ${LocalFormats.current.dayInText(s.fastDiskFallbackAt)}; the plain engine is " +
                             "used instead. Turn it on to try again. Applies after restarting Nagare."
                     } else {
                         "Writes and checks downloaded pieces on their own threads, so fast swarms aren't held back. Should Nagare " +
@@ -468,9 +440,10 @@ fun SettingsScreen(
                     },
                 ) { v -> vm.update { setThreadedDiskIo(v) } }
                 SliderRow(
-                    "Upload limit: " + (if (s.torrent.uploadLimitKiBps == 0) "unlimited" else "${s.torrent.uploadLimitKiBps} KiB/s") +
-                        " (a network's own limit comes first)",
+                    "Upload limit",
                     s.torrent.uploadLimitKiBps.toFloat(), 0f..2000f, steps = 19,
+                    format = { it.roundToInt().let { kib -> if (kib == 0) "Unlimited" else "$kib KiB/s" } },
+                    hint = "A network's own limit comes first",
                 ) { v -> vm.update { setUploadLimit(v.roundToInt()) } }
                 SwitchRow(
                     "Keep downloaded episodes", s.torrent.keepFiles,
@@ -480,12 +453,9 @@ fun SettingsScreen(
                 }
             } }
             item(key = "Requests") { SectionCard("Request limits") {
-                Text(
+                CardNote(
                     "Nagare spaces out its requests so services don't rate-limit it; after a \"too many requests\" " +
                         "answer it waits as long as the service asks. Lower these if you still hit limits.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 val limits = s.rateLimits
                 PresetRow(
@@ -511,20 +481,12 @@ fun SettingsScreen(
                 ChoiceRow("Artwork downloads at once", ARTWORK_PARALLEL_PRESETS, limits.artworkParallel, { "$it" }) { v ->
                     vm.update { setRateLimits(limits.copy(artworkParallel = v)) }
                 }
-                Text(
-                    "Fewer at once loads a list's images in order, top first.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
+                CardNote("Fewer at once loads a list's images in order, top first.")
             } }
             item(key = "Artwork") { SectionCard("Artwork") {
-                Text(
+                CardNote(
                     "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
                         "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
             } }
@@ -559,7 +521,7 @@ fun SettingsScreen(
             item(key = "Data") { SectionCard("Data") {
                 BackupRows(vm)
                 var confirm by remember { mutableStateOf(false) }
-                TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
+                TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Clear watch history") }
                 if (confirm) {
                     SlideAlertDialog(
                         onDismissRequest = { confirm = false },
@@ -587,13 +549,10 @@ fun SettingsScreen(
                 }
             } }
             item(key = "About") { SectionCard("About") {
-                Text(
+                CardNote(
                     "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
                         "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
                         "make sure you're allowed to access what you stream where you live.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
                 )
                 UpdateRow(vm)
             } }
@@ -610,7 +569,7 @@ private fun UpdateRow(vm: SettingsViewModel) {
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<UpdateCheck?>(null) }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled = !checking, onClick = {
                 checking = true
                 scope.launch {
@@ -628,7 +587,7 @@ private fun UpdateRow(vm: SettingsViewModel) {
             is UpdateCheck.Failed -> "Couldn't check: ${r.message}"
             null -> "Nagare also looks for a new version on its own, twice a day at most."
         }
-        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        QuietText(line, Modifier.padding(top = 4.dp))
     }
 }
 
@@ -640,28 +599,24 @@ private fun BackupRows(vm: SettingsViewModel) {
     val busy by vm.backupBusy.collectAsStateWithLifecycle()
     val canUndo by vm.canUndoRestore.collectAsStateWithLifecycle()
     val ready by vm.restoreReady.collectAsStateWithLifecycle()
-    var confirmRestore by remember { mutableStateOf<android.net.Uri?>(null) }
+    var confirmRestore by remember { mutableStateOf<Uri?>(null) }
     var confirmUndo by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let(vm::exportBackup) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmRestore = uri }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Backup")
-        Text(
+        QuietText(
             "Everything Nagare keeps: library, progress, history, addons, settings, network profiles and show marks. " +
                 "Not the AniList login (it stays on this phone). Any later Nagare restores it.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val automatic by vm.autoBackupAt.collectAsStateWithLifecycle(null)
-        Text(
+        QuietText(
             "Nagare also keeps automatic copies on this phone, and goes back to them by itself if its data gets damaged." +
                 automatic?.let { " Last one: ${LocalFormats.current.dateTime(it)}." }.orEmpty(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
+            Modifier.padding(top = 4.dp),
         )
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy, onClick = { save.launch("nagare-backup-${java.time.LocalDate.now()}.zip") }) { Text("Back up") }
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy, onClick = { save.launch("nagare-backup-${LocalDate.now()}.zip") }) { Text("Back up") }
             OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Restore…") }
             if (canUndo) OutlinedButton(enabled = !busy, onClick = { confirmUndo = true }) { Text("Undo last restore") }
         }
@@ -755,151 +710,5 @@ private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {
 }
 
 @Composable
-internal fun SwitchRow(label: String, checked: Boolean, hint: String? = null, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label)
-            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-/** Preset values as chips, plus "Custom…" for any number. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun PresetRow(
-    label: String,
-    presets: List<Int>,
-    value: Int,
-    format: (Int) -> String,
-    customUnit: String,
-    toCustom: (Int) -> String,
-    fromCustom: (String) -> Int?,
-    hint: String? = null,
-    onSelect: (Int) -> Unit,
-) {
-    var custom by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("$label: ${format(value)}")
-        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        FlowRow(
-            Modifier.padding(top = 4.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-        ) {
-            presets.forEach { p -> FilterChip(selected = p == value, onClick = { onSelect(p) }, label = { Text(format(p)) }) }
-            FilterChip(selected = value !in presets, onClick = { custom = true }, label = { Text(if (value in presets) "Custom…" else "Custom: ${format(value)}") })
-        }
-    }
-    if (custom) {
-        var text by remember { mutableStateOf(toCustom(value)) }
-        val parsed = fromCustom(text)
-        SlideAlertDialog(
-            onDismissRequest = { custom = false },
-            title = { Text(label) },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    suffix = { Text(customUnit) },
-                    isError = text.isNotBlank() && parsed == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = parsed != null, onClick = { custom = false; parsed?.let(onSelect) }) { Text("Set") }
-            },
-            dismissButton = { TextButton(onClick = { custom = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> MultiChoiceRow(label: String, options: List<T>, selected: Set<T>, name: (T) -> String, onChange: (Set<T>) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(label)
-        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            options.forEach { o ->
-                FilterChip(
-                    selected = o in selected,
-                    onClick = { onChange(if (o in selected) selected - o else selected + o) },
-                    label = { Text(name(o)) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onChange: (Float) -> Unit) {
-    // Moves freely while dragged; the setting is written once, when the drag ends.
-    val slider = remember(value, steps, range) { SliderState(value, steps, range) }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(label)
-        Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
-    }
-}
-
-@Composable
 private fun <T> GestureChoice<T>.Row(g: PlayerGestures, onChange: (PlayerGestures) -> Unit) =
     ChoiceRow(title, options, get(g), name) { onChange(set(g, it)) }
-
-@Composable
-private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, name: (T) -> String, onSelect: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Text(label)
-        Text(name(selected), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    if (open) {
-        SlideAlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(label) },
-            text = {
-                Column {
-                    options.forEach { option ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { open = false; onSelect(option) }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = option == selected, onClick = { open = false; onSelect(option) })
-                            Text(name(option))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
-        )
-    }
-}
-
-@Composable
-internal fun TextSetting(label: String, value: String, hint: String? = null, onSave: (String) -> Unit) {
-    // Saveable: kept while its section is scrolled out of the lazy list, so unsaved text isn't lost.
-    var text by rememberSaveable(value) { mutableStateOf(value) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
-        label = { Text(label) },
-        supportingText = hint?.let { { Text(it) } },
-        singleLine = true,
-        trailingIcon = {
-            if (text != value) TextButton(onClick = { onSave(text) }) { Text("Save") }
-        },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-}
-
-/** "Label: 1.2 GB" with a Clear button. */
-@Composable
-private fun SizeRow(label: String, bytes: Long, onClear: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("$label: ${formatBytes(bytes)}", modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = onClear) { Text("Clear") }
-    }
-}

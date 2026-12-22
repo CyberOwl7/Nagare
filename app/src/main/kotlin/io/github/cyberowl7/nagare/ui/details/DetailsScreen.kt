@@ -1,8 +1,7 @@
 package io.github.cyberowl7.nagare.ui.details
 
-import io.github.cyberowl7.nagare.ui.components.Hint
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,14 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,23 +47,23 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
-import io.github.cyberowl7.nagare.ui.components.spoiler
-import io.github.cyberowl7.nagare.ui.components.MenuSheet
-import io.github.cyberowl7.nagare.ui.components.MenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,22 +73,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
-import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
+import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.NetworkOutlook
 import io.github.cyberowl7.nagare.core.model.Quality
@@ -97,21 +101,30 @@ import io.github.cyberowl7.nagare.player.PlayerActivity
 import io.github.cyberowl7.nagare.player.StreamingService
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.Badge
+import io.github.cyberowl7.nagare.ui.components.DismissBack
+import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.LoadingBox
+import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
+import io.github.cyberowl7.nagare.ui.components.MenuItem
+import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.PosterRail
+import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
-import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
-import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.label
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.spoiler
 import io.github.cyberowl7.nagare.ui.components.stripHtml
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import io.github.cyberowl7.nagare.ui.select.ShowActionSheet
+import io.github.cyberowl7.nagare.ui.select.ShowActionsViewModel
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -144,7 +157,7 @@ fun DetailsScreen(
     // A selection of marks to save: Back first drops it (its card slides down with the gesture; swiping it down too).
     val marksDrag = io.github.cyberowl7.nagare.ui.components.rememberDismissDrag { vm.discardStaged(); true }
     LaunchedEffect(staged.isNotEmpty()) { if (staged.isNotEmpty()) marksDrag.reset() }
-    io.github.cyberowl7.nagare.ui.components.DismissBack(marksDrag, enabled = staged.isNotEmpty())
+    DismissBack(marksDrag, enabled = staged.isNotEmpty())
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
             anime == null && state.loadError != null -> MessageBox(state.loadError!!, actionLabel = "Retry", onAction = { vm.load() })
@@ -152,7 +165,7 @@ fun DetailsScreen(
             else -> DetailsContent(state, anime, vm, staged, onOpen, onSwitchSeason, onMore = { actionsOpen = true })
         }
         // No back arrow: pull the page down, or use Back.
-        androidx.compose.animation.AnimatedVisibility(
+        AnimatedVisibility(
             staged.isNotEmpty(),
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
             enter = androidx.compose.animation.slideInVertically { it },
@@ -165,22 +178,22 @@ fun DetailsScreen(
             }
         }
     }
-    io.github.cyberowl7.nagare.ui.components.SlideSheet(actionsOpen && anime != null, onDismiss = { actionsOpen = false }) {
-        val shown = io.github.cyberowl7.nagare.ui.components.rememberLast(anime) ?: return@SlideSheet
-        io.github.cyberowl7.nagare.ui.select.ShowActionCard(
-            listOf(shown),
-            onDone = { actionsOpen = false },
-            title = shown.title.preferred(state.titleLanguage),
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
-        )
-    }
-    run {
-        val network by vm.networkOutlook.collectAsStateWithLifecycle()
-        StreamsSheet(state.sheet, network, state.anime?.durationMinutes?.times(60), onDismiss = vm::closeStreams, onPlay = { vm.play(it, external = false) }, onExternal = { vm.play(it, external = true) }, onAddSources = {
+    ShowActionSheet(anime, anime?.title?.preferred(state.titleLanguage).orEmpty(), actionsOpen, onDone = { actionsOpen = false })
+    val network by vm.networkOutlook.collectAsStateWithLifecycle()
+    StreamsSheet(
+        state.sheet,
+        title = { episode -> if (anime?.isMovie == true) anime.title.preferred(state.titleLanguage) else "Episode $episode" },
+        network,
+        durationSec = anime?.durationMinutes?.times(60),
+        onDismiss = vm::closeStreams,
+        onPlay = { vm.play(it, external = false) },
+        onExternal = { vm.play(it, external = true) },
+        onAddSources = {
             vm.closeStreams()
             onAddSources()
-        }, onRetry = { state.sheet?.let { vm.openStreams(it.episode) } })
-    }
+        },
+        onRetry = { state.sheet?.let { vm.openStreams(it.episode) } },
+    )
 }
 
 @Composable
@@ -242,7 +255,7 @@ private fun DetailsContent(
                             onClick = { if (extra.id != anime.id) onOpen(extra.id) },
                             label = {
                                 Text(
-                                    "${formatLabel(extra)}: ${extra.title.preferred(lang)}",
+                                    "${extra.format.label}: ${extra.title.preferred(lang)}",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 220.dp),
@@ -255,9 +268,13 @@ private fun DetailsContent(
         }
 
         item {
+            val counted = state.entry != null && !anime.isMovie
             SectionHeader(
                 if (anime.isMovie) "Movie" else "Episodes",
-                subtitle = if (anime.isMovie || episodes.isEmpty()) null else "${episodes.size} episodes · $watchedCount watched",
+                // The counter already says how many are watched.
+                subtitle = if (anime.isMovie || episodes.isEmpty()) null else episodesOut(episodes.size, anime.episodes) +
+                    if (!counted && watchedCount > 0) " · $watchedCount watched" else "",
+                trailing = { if (counted) EpisodeCounter(state.entry.progress, anime.episodes, vm::setProgress) },
             )
         }
         if (episodes.isEmpty()) {
@@ -285,6 +302,10 @@ private fun DetailsContent(
             ) {
                 EpisodeCard(
                     ep,
+                    // A movie is its one episode: its own name and length say more than "Episode 1".
+                    title = if (anime.isMovie) anime.title.preferred(lang) else ep.title?.let { "${ep.number}. $it" } ?: "Episode ${ep.number}",
+                    minutes = ep.runtimeMinutes ?: anime.durationMinutes.takeIf { anime.isMovie },
+                    numbered = !anime.isMovie,
                     state.progress[ep.number],
                     watched = watched,
                     pending = pending != null,
@@ -308,7 +329,7 @@ private fun DetailsContent(
         val related = details?.relations.orEmpty().map { it.anime }.filter { it.id != anime.id && it.id !in seasonIds }.distinctBy { it.id }
         if (related.isNotEmpty()) {
             item { SectionHeader("Related") }
-            item { PosterRail(related, lang, { onOpen(it.id) }, subtitle = ::formatLabel) }
+            item { PosterRail(related, lang, { onOpen(it.id) }, subtitle = { it.format.label }) }
         }
         val recs = details?.recommendations.orEmpty().map { it.anime }
         if (recs.isNotEmpty()) {
@@ -333,16 +354,6 @@ private fun SwipeBackground(watched: Boolean) {
             }
         }
     }
-}
-
-private fun formatLabel(anime: Anime): String = when (anime.format) {
-    AnimeFormat.TV, AnimeFormat.TV_SHORT -> "TV"
-    AnimeFormat.MOVIE -> "Movie"
-    AnimeFormat.SPECIAL -> "Special"
-    AnimeFormat.OVA -> "OVA"
-    AnimeFormat.ONA -> "ONA"
-    AnimeFormat.MUSIC -> "Music"
-    AnimeFormat.UNKNOWN -> "Other"
 }
 
 /** Full-bleed backdrop under the status bar, fading into the page, with the poster and title on top. */
@@ -376,25 +387,17 @@ private fun Hero(anime: Anime, state: DetailsState) {
                 )
                 val meta = listOfNotNull(
                     anime.seasonYear?.let { y -> anime.season?.let { "${it.lowercase().replaceFirstChar(Char::uppercase)} $y" } ?: "$y" },
-                    formatLabel(anime),
+                    anime.format.label,
                     anime.episodes?.takeIf { !anime.isMovie }?.let { "$it episodes" },
                     anime.durationMinutes?.takeIf { anime.isMovie }?.let { "$it min" },
                 ).joinToString(" · ")
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                QuietText(meta, Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     anime.averageScore?.let { score -> Text("★ ${score / 10.0}", style = MaterialTheme.typography.labelLarge) }
                     if (anime.status == AiringStatus.RELEASING) {
                         Text("Airing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
                     }
-                    state.details?.studios?.firstOrNull()?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    state.details?.studios?.firstOrNull()?.let { QuietText(it, maxLines = 1) }
                 }
             }
         }
@@ -403,143 +406,189 @@ private fun Hero(anime: Anime, state: DetailsState) {
 
 /** Downloads [ep], or every episode left from it, to watch later without waiting (or offline). */
 @Composable
-private fun DownloadButton(state: DetailsState, anime: Anime, ep: Int, vm: DetailsViewModel) {
+private fun RowScope.DownloadButton(state: DetailsState, anime: Anime, ep: Int, vm: DetailsViewModel) {
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(start = 8.dp)) {
-        Hint("Download") {
-            FilledTonalIconButton(
-                onClick = { open = true },
-                modifier = Modifier.size(52.dp),
-                shape = MaterialTheme.shapes.medium,
-            ) { Icon(Icons.Filled.Download, contentDescription = "Download") }
-        }
-        val left = remember(state, ep) { vm.episodesLeft(state, ep) }
-        MenuSheet(expanded = open, onDismissRequest = { open = false }) {
+    SquareButton(Icons.Filled.Download, "Download", { open = true })
+    val left = remember(state, ep) { vm.episodesLeft(state, ep) }
+    MenuSheet(expanded = open, onDismissRequest = { open = false }) {
+        MenuItem(
+            text = { Text(if (anime.isMovie) "Download the movie" else "Download episode $ep") },
+            onClick = {
+                open = false
+                vm.download(listOf(ep))
+            },
+        )
+        if (left.size > 1) {
             MenuItem(
-                text = { Text(if (anime.isMovie) "Download the movie" else "Download episode $ep") },
+                text = { Text("Download the ${left.size} episodes left (${left.first()}–${left.last()})") },
                 onClick = {
                     open = false
-                    vm.download(listOf(ep))
+                    vm.download(left)
                 },
             )
-            if (left.size > 1) {
-                MenuItem(
-                    text = { Text("Download the ${left.size} episodes left (${left.first()}–${left.last()})") },
-                    onClick = {
-                        open = false
-                        vm.download(left)
-                    },
-                )
+        }
+    }
+}
+
+/** A square button beside a wide one, with the same height and look in both of the page's rows; shares the width in a row of its own. */
+@Composable
+private fun RowScope.SquareButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val tight = LocalUiDims.current.tight
+    Box(if (tight) Modifier.weight(1f) else Modifier) {
+        Hint(label) {
+            FilledTonalIconButton(
+                onClick = onClick,
+                modifier = if (tight) Modifier.fillMaxWidth().height(ACTION_HEIGHT) else Modifier.size(ACTION_HEIGHT),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Icon(icon, contentDescription = label)
             }
         }
     }
 }
 
-/** Play/resume, and the list entry: status and how many episodes are watched. */
+private val ACTION_HEIGHT = 52.dp
+
+/** "12 episodes", or "8 of 24 episodes out" while a show is airing. */
+internal fun episodesOut(out: Int, total: Int?): String =
+    if (total != null && total > out) "$out of $total episodes out" else if (out == 1) "1 episode" else "$out episodes"
+
+/** How many episodes are watched, one less or one more at a tap. */
+@Composable
+private fun EpisodeCounter(progress: Int, total: Int?, onChange: (Int) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = CircleShape, modifier = Modifier.padding(end = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HintIconButton(Icons.Filled.Remove, "One episode less", { onChange(progress - 1) }, enabled = progress > 0)
+            Text("$progress / ${total ?: "?"}", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+            HintIconButton(Icons.Filled.Add, "One episode more", { onChange(progress + 1) })
+        }
+    }
+}
+
+/** Play/resume, and the list entry: its status and what else can be done with the show. */
 @Composable
 private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onMore: () -> Unit) {
+    // Where the wide buttons need the whole width for their words, the square ones share a row of their own.
+    val tight = LocalUiDims.current.tight
+    val forPlaying: @Composable RowScope.() -> Unit = {
+        state.nextEpisode?.let { ep ->
+            if (state.autoPick) SquareButton(Icons.Filled.Layers, "Choose a source", { vm.openStreams(ep) })
+            DownloadButton(state, anime, ep, vm)
+        }
+    }
+    val forTheShow: @Composable RowScope.() -> Unit = {
+        if (state.entry != null && (anime.status == AiringStatus.RELEASING || anime.status == AiringStatus.NOT_YET_RELEASED)) {
+            SquareButton(
+                if (state.alertsMuted) Icons.Outlined.NotificationsOff else Icons.Filled.NotificationsActive,
+                if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
+                { vm.toggleAlerts() },
+            )
+        }
+        // The actions of Discover's and Activity's card, for this show: watch later, remind, ignore, hide...
+        SquareButton(Icons.Filled.MoreVert, "More actions", onMore)
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.nextEpisode?.let { ep ->
+            ActionRow {
+                PlayButton(state, anime, ep, vm, Modifier.weight(1f))
+                if (!tight) forPlaying()
+            }
+        }
+        ActionRow {
+            ListButton(state, vm, Modifier.weight(1f))
+            if (!tight) forTheShow()
+        }
+        if (tight) ActionRow {
+            forPlaying()
+            forTheShow()
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(content: @Composable RowScope.() -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** Tap: the best stream starts at once. Hold (or the button beside it): pick the source. */
+@Composable
+private fun PlayButton(state: DetailsState, anime: Anime, ep: Int, vm: DetailsViewModel, modifier: Modifier = Modifier) {
+    val resume = state.progress[ep]?.takeIf { !it.watched && it.positionMs > 0 }
+    Surface(
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.heightIn(min = ACTION_HEIGHT).clip(MaterialTheme.shapes.medium)
+            .combinedClickable(onClick = { vm.playEpisode(ep) }, onLongClick = { vm.openStreams(ep) }),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.PlayArrow, null)
+            Column(Modifier.padding(start = 8.dp)) {
+                Text(
+                    (if (resume != null) "Resume" else "Play") + if (anime.isMovie) "" else " episode $ep",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                timeLeftLabel(resume)?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+            }
+        }
+    }
+}
+
+/** The show's place in the library and its score; tap to change either. */
+@Composable
+private fun ListButton(state: DetailsState, vm: DetailsViewModel, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
     var scoring by remember { mutableStateOf(false) }
     if (scoring) {
         ScoreDialog(state.entry?.rating, onPick = { vm.setScore(it) }, onDismiss = { scoring = false })
     }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        state.nextEpisode?.let { ep ->
-            val resume = state.progress[ep]?.takeIf { !it.watched && it.positionMs > 0 }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Tap: the best stream starts at once. Hold (or the button beside it): pick the source.
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.weight(1f).height(52.dp).clip(MaterialTheme.shapes.medium)
-                        .combinedClickable(onClick = { vm.playEpisode(ep) }, onLongClick = { vm.openStreams(ep) }),
-                ) {
-                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.PlayArrow, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            when {
-                                anime.isMovie -> if (resume != null) "Resume" else "Play"
-                                resume != null -> "Resume episode $ep" + (timeLeftLabel(resume)?.let { " · $it" } ?: "")
-                                else -> "Play episode $ep"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                    }
-                }
-                if (state.autoPick) {
-                    Hint("Choose a source", Modifier.padding(start = 8.dp)) {
-                        FilledTonalIconButton(
-                            onClick = { vm.openStreams(ep) },
-                            modifier = Modifier.size(52.dp),
-                            shape = MaterialTheme.shapes.medium,
-                        ) { Icon(Icons.Filled.Layers, contentDescription = "Choose a source") }
-                    }
-                }
-                DownloadButton(state, anime, ep, vm)
-            }
+    FilledTonalButton(
+        onClick = { menu = true },
+        modifier = modifier.heightIn(min = ACTION_HEIGHT),
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            state.entry?.let { e -> e.status.label + (e.rating?.let { " · ★ ${formatScore(it)}" } ?: "") } ?: "Add to library",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    // What the menu shows is frozen while it's open, so it doesn't change as it slides away after a choice.
+    val menuEntry = remember { arrayOfNulls<LibraryEntry>(1) }
+    if (menu) menuEntry[0] = state.entry
+    MenuSheet(expanded = menu, onDismissRequest = { menu = false }) {
+        ListStatus.entries.forEach { status ->
+            MenuItem(
+                text = { Text(status.label) },
+                onClick = {
+                    menu = false
+                    vm.setStatus(status)
+                },
+                trailingIcon = { if (menuEntry[0]?.status == status) Icon(Icons.Filled.Check, null) },
+            )
         }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                FilledTonalButton(onClick = { menu = true }, modifier = Modifier.height(48.dp), shape = MaterialTheme.shapes.medium) {
-                    Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        state.entry?.let { e -> e.status.label + (e.rating?.let { " · ★ ${formatScore(it)}" } ?: "") } ?: "Add to library",
-                    )
-                }
-                // What the menu shows is frozen while it's open, so it doesn't change as it slides away after a choice.
-                val menuEntry = remember { arrayOfNulls<LibraryEntry>(1) }
-                if (menu) menuEntry[0] = state.entry
-                MenuSheet(expanded = menu, onDismissRequest = { menu = false }) {
-                    ListStatus.entries.forEach { status ->
-                        MenuItem(
-                            text = { Text(status.label) },
-                            onClick = {
-                                menu = false
-                                vm.setStatus(status)
-                            },
-                            trailingIcon = { if (menuEntry[0]?.status == status) Icon(Icons.Filled.Check, null) },
-                        )
-                    }
-                    if (menuEntry[0] != null) {
-                        HorizontalDivider()
-                        MenuItem(
-                            text = { Text(menuEntry[0]?.rating?.let { "Your score: ${formatScore(it)} / 10" } ?: "Rate it") },
-                            onClick = {
-                                menu = false
-                                scoring = true
-                            },
-                        )
-                        MenuItem(text = { Text("Remove from library") }, onClick = {
-                            menu = false
-                            vm.removeFromList()
-                        })
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (state.entry != null && (anime.status == AiringStatus.RELEASING || anime.status == AiringStatus.NOT_YET_RELEASED)) {
-                HintIconButton(
-                    if (state.alertsMuted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                    if (state.alertsMuted) "New-episode alerts off" else "New-episode alerts on",
-                    { vm.toggleAlerts() },
-                    tint = if (state.alertsMuted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (state.entry != null && !anime.isMovie) {
-                val progress = state.entry.progress
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = CircleShape) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        HintIconButton(Icons.Filled.Remove, "One episode less", { vm.setProgress(progress - 1) }, enabled = progress > 0)
-                        Text("$progress / ${anime.episodes ?: "?"}", style = MaterialTheme.typography.titleSmall)
-                        HintIconButton(Icons.Filled.Add, "One episode more", { vm.setProgress(progress + 1) })
-                    }
-                }
-            }
-            // The action card of Discover and Activity, for this show: watch later, remind, ignore, hide...
-            HintIconButton(Icons.Filled.MoreVert, "More actions", onMore)
+        if (menuEntry[0] != null) {
+            HorizontalDivider()
+            MenuItem(
+                text = { Text(menuEntry[0]?.rating?.let { "Your score: ${formatScore(it)} / 10" } ?: "Rate it") },
+                onClick = {
+                    menu = false
+                    scoring = true
+                },
+            )
+            MenuItem(text = { Text("Remove from library") }, onClick = {
+                menu = false
+                vm.removeFromList()
+            })
         }
     }
 }
@@ -570,6 +619,10 @@ private fun isNew(ep: Episode, watched: Boolean): Boolean {
 @Composable
 private fun EpisodeCard(
     ep: Episode,
+    title: String,
+    minutes: Int?,
+    /** Writes the episode's number over a picture that isn't its own. */
+    numbered: Boolean,
     progress: EpisodeProgress?,
     /** As it will be after Save ([pending]: changed and not saved yet). */
     watched: Boolean,
@@ -583,12 +636,13 @@ private fun EpisodeCard(
     Row(
         Modifier.fillMaxWidth().background(if (pending) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Choose a source")
-            .padding(horizontal = 16.dp, vertical = LocalUiDims.current.rowPadding),
+            // The tick has its own space around it.
+            .padding(start = 16.dp, end = 4.dp, top = LocalUiDims.current.rowPadding, bottom = LocalUiDims.current.rowPadding),
         verticalAlignment = Alignment.Top,
     ) {
         Box(Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)) {
             Artwork(ep.thumbnailUrl ?: fallbackImage, Modifier.fillMaxSize().spoiler(!watched && ep.thumbnailUrl != null).alpha(if (watched) 0.55f else 1f))
-            if (ep.thumbnailUrl == null) {
+            if (ep.thumbnailUrl == null && numbered) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                 Text("${ep.number}", style = MaterialTheme.typography.headlineMedium, color = Color.White, modifier = Modifier.align(Alignment.Center))
             }
@@ -600,30 +654,22 @@ private fun EpisodeCard(
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
-                "${ep.number}. ${ep.title ?: "Episode ${ep.number}"}",
+                title,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = if (watched) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
-            listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, ep.runtimeMinutes?.let { "$it min" }, timeLeftLabel(progress?.takeIf { !it.watched }))
-                .joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            // Once started, what's left says more than the whole length, and both don't fit on a line.
+            listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, timeLeftLabel(progress?.takeIf { !it.watched }) ?: minutes?.let { "$it min" })
+                .joinToString(" · ").takeIf { it.isNotEmpty() }?.let { QuietText(it) }
             ep.overview?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp).spoiler(!watched, radius = 5.dp),
-                )
+                QuietText(it, Modifier.padding(top = 4.dp).spoiler(!watched, radius = 5.dp), maxLines = 2)
             }
         }
         // Tap: stage this episode; hold: every episode up to here.
         Box(
-            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+            Modifier.align(Alignment.CenterVertically).size(48.dp).clip(CircleShape).combinedClickable(
                 onClick = onToggleWatched,
                 onLongClick = onMarkUpTo,
                 onClickLabel = if (watched) "Mark unwatched" else "Mark watched",
@@ -644,8 +690,8 @@ private fun EpisodeCard(
 @Composable
 private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = LocalUiDims.current.rowPadding),
+        verticalAlignment = Alignment.Top,
     ) {
         Box(
             Modifier.width(LocalUiDims.current.episodeThumb).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
@@ -655,8 +701,8 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
             Icon(Icons.Outlined.Schedule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text("$episode. Next episode", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Airs ${LocalFormats.current.airing(airingAtEpochSec)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Episode $episode", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            QuietText("Airs ${LocalFormats.current.airing(airingAtEpochSec, inText = true)}")
         }
     }
 }
@@ -666,6 +712,7 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
 private fun StreamsSheet(
     /** Null when closed (it then slides away showing the last list). */
     current: StreamSheet?,
+    title: (episode: Int) -> String,
     network: NetworkOutlook,
     /** The episode's length, which turns a file's size into the bitrate it needs. */
     durationSec: Int?,
@@ -678,7 +725,13 @@ private fun StreamsSheet(
     io.github.cyberowl7.nagare.ui.components.SlideSheet(current != null, onDismiss = onDismiss) {
         val sheet = io.github.cyberowl7.nagare.ui.components.rememberLast(current) ?: return@SlideSheet
         Column(Modifier.fillMaxWidth().height(560.dp)) {
-            Text("Episode ${sheet.episode}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            Text(
+                title(sheet.episode),
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+            )
             when {
                 sheet.loading -> LoadingBox()
                 sheet.noAddons -> MessageBox("No stream sources yet. Add a Stremio addon to find streams.", actionLabel = "Add source", onAction = onAddSources)
@@ -722,7 +775,7 @@ private fun StreamRow(stream: Stream, lastUsed: Boolean, outlook: StreamOutlook?
             shape = RoundedCornerShape(6.dp),
             modifier = Modifier.width(56.dp),
         ) {
-            Text(stream.quality.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(stream.quality.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp), textAlign = TextAlign.Center)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
@@ -771,7 +824,7 @@ private fun SaveMarksCard(
     staged: Map<Int, Boolean>,
     onSave: (Boolean) -> Unit,
     onCancel: () -> Unit,
-    actions: io.github.cyberowl7.nagare.ui.select.ShowActionsViewModel = hiltViewModel(),
+    actions: ShowActionsViewModel = hiltViewModel(),
 ) {
     val linked by actions.state.collectAsStateWithLifecycle()
     var sync by remember { mutableStateOf(true) }
@@ -793,14 +846,17 @@ private fun SaveMarksCard(
                 style = MaterialTheme.typography.titleSmall,
             )
             if (linked.linked) {
-                Row(Modifier.fillMaxWidth().clickable { sync = !sync }, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(sync, role = Role.Switch, onValueChange = { sync = it }).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("Also update AniList", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    androidx.compose.material3.Switch(checked = sync, onCheckedChange = { sync = it })
+                    Switch(checked = sync, onCheckedChange = null)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-                androidx.compose.material3.TextButton(onClick = onCancel) { Text("Cancel") }
-                androidx.compose.material3.Button(onClick = { onSave(sync) }, modifier = Modifier.padding(start = 8.dp)) { Text("Save") }
+                TextButton(onClick = onCancel) { Text("Cancel") }
+                Button(onClick = { onSave(sync) }, modifier = Modifier.padding(start = 8.dp)) { Text("Save") }
             }
         }
     }
