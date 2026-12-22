@@ -174,11 +174,9 @@ interface SyncDao {
     @Query("SELECT * FROM pending_sync ORDER BY createdAt")
     suspend fun pending(): List<PendingSyncEntity>
 
-    @Query("SELECT COUNT(*) FROM pending_sync WHERE operation != '${PendingSyncEntity.REJECTED}'")
+    /** Changes waiting to be pushed: not the refused ones, nor those kept local. */
+    @Query("SELECT COUNT(*) FROM pending_sync WHERE operation NOT IN ('${PendingSyncEntity.REJECTED}', '${PendingSyncEntity.LOCAL}')")
     fun observeCount(): Flow<Int>
-
-    @Query("SELECT anilistId FROM pending_sync")
-    suspend fun pendingIds(): List<Int>
 
     @Upsert
     suspend fun upsert(op: PendingSyncEntity)

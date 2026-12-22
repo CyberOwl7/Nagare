@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -171,8 +172,9 @@ internal class FileSink(private val dir: File, private val maxBytes: Long = 4L s
 
     private fun run() {
         dir.mkdirs()
-        var out = open()
+        var out: FileOutputStream? = null
         try {
+            out = open()
             while (running) {
                 val batch = StringBuilder()
                 val markers = mutableListOf<Marker>()
@@ -185,17 +187,21 @@ internal class FileSink(private val dir: File, private val maxBytes: Long = 4L s
                     next = queue.poll()
                 }
                 dropped.getAndSet(0).takeIf { it > 0 }?.let { batch.append("(debug log: $it lines dropped, too many at once)\n") }
-                if (batch.isNotEmpty()) out.write(batch.toString().toByteArray())
+                if (batch.isNotEmpty()) out!!.write(batch.toString().toByteArray())
                 if (markers.any { it.truncate } || File(dir, CURRENT).length() > maxBytes) {
-                    out.close()
+                    out!!.close()
                     if (markers.any { it.truncate }) File(dir, CURRENT).delete() else File(dir, CURRENT).renameTo(File(dir, OLD).also { it.delete() })
                     out = open()
                 }
                 markers.forEach { it.done.countDown() }
             }
         } catch (_: InterruptedException) {
+        } catch (_: IOException) {
+            // The disk is full, say: the log ends here, rather than Nagare crashing over it.
         } finally {
-            runCatching { out.close() }
+            running = false
+            queue.clear()
+            runCatching { out?.close() }
         }
     }
 

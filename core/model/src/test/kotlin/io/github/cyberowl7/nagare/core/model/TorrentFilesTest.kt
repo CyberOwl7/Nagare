@@ -17,6 +17,14 @@ class TorrentFilesTest {
             "[Group] Show [08] [1080p].mkv" to 8,
             "Show_11_[720p].mkv" to 11,
             "Show (2023) - 04 [1080p x265 10bit AAC 2.0].mkv" to 4,
+            "Show 05.mkv" to 5,
+            "Show_05.mkv" to 5,
+            "Show.05.mkv" to 5,
+            "Show Season 2 05v2.mkv" to 5,
+            "05.mkv" to 5,
+            "05. The Title.mkv" to 5,
+            "05 - The Title.mkv" to 5,
+            "91 Days 03 (BD 1080p).mkv" to 3,
         )
         cases.forEach { (name, ep) -> assertWithMessage(name).that(EpisodeNumberParser.parse(name)).isEqualTo(ep) }
     }
@@ -25,6 +33,8 @@ class TorrentFilesTest {
     fun `a recap episode isn't read as its whole-number neighbour`() {
         assertThat(EpisodeNumberParser.parse("[G] Show - 05.5 [1080p].mkv")).isNotEqualTo(5)
         assertThat(EpisodeNumberParser.parse("Show.05.5.mkv")).isNotEqualTo(5)
+        assertThat(EpisodeNumberParser.parse("Show 05.5.mkv")).isNotEqualTo(5)
+        assertThat(EpisodeNumberParser.parse("05.5 - Recap.mkv")).isNotEqualTo(5)
         assertThat(EpisodeNumberParser.parse("Show.05.WEB-DL.mkv")).isEqualTo(5)
     }
 
@@ -40,7 +50,20 @@ class TorrentFilesTest {
     }
 
     @Test
+    fun `a torrent's name that ends in a number names no episode`() {
+        assertThat(EpisodeNumberParser.parse("[G] Show Season 02")).isNull()
+        assertThat(EpisodeNumberParser.parse("[G] Show S02")).isNull()
+    }
+
+    @Test
+    fun `plainly numbered files of a batch are told apart`() {
+        val files = (1..3).map { TorrentFile(it, "Show/%02d.mkv".format(it), 1000L * it) }
+        assertThat(TorrentFileSelector.select(files, null, null, 2)?.index).isEqualTo(2)
+    }
+
+    @Test
     fun `no episode number in movie names`() {
+        assertThat(EpisodeNumberParser.parse("Movie 2019.mkv")).isNull()
         assertThat(EpisodeNumberParser.parse("Movie (2019) [1080p BD x265 10bit].mkv")).isNull()
     }
 

@@ -49,7 +49,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
                 "Notifications", "Notifications",
                 listOf(
                     "When an episode airs", "Remind me before it airs", "When a good stream is up",
-                    "Download new episodes in the background", "Only while charging", "Lowest quality",
+                    "Download new episodes in the background", "Only while charging", "Lowest quality", "Fewest seeders",
                     "Only my preferred release groups", "Shows to watch", "Check every", "Check now", "Release alerts",
                 ),
             ),
@@ -68,7 +68,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
                 listOf(
                     "Start the best stream right away", "Suggest another source when a stream is slow",
                     "Play next episode automatically", "Preferred audio language", "Preferred subtitle language",
-                    "Subtitle renderer (ASS/SSA)", "Subtitles",
+                    "Subtitle renderer (ASS/SSA)", "Subtitles", "Fill black bars", "Count as watched after",
                 ),
             ),
             SettingsSection("Player gestures", "Player gestures", listOf("Swipes", "Double tap", "Pinch to zoom", "Brightness", "Volume", "Seek")),
@@ -81,7 +81,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
             ),
             SettingsSection(
                 "Player notification", "Player notification",
-                listOf("Seek buttons", "Next episode button", "Close button", "Show artwork"),
+                listOf("Media notification", "Seek buttons", "Next episode button", "Close button", "Show artwork"),
             ),
         ),
     ),

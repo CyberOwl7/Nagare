@@ -49,8 +49,10 @@ class PlaybackCoordinator @Inject constructor(
 
     val stats: StateFlow<StreamStats?> = engine.stats
 
-    /** Prepares [request] for [owner], replacing whatever streamed before. */
-    /** [resumeAt]: where playback will start as a share of the play time, when it resumes partway. */
+    /**
+     * Prepares [request] for [owner], replacing whatever streamed before. [resumeAt]: where playback will start as a
+     * share of the play time, when it resumes partway.
+     */
     suspend fun prepare(request: PlaybackRequest, owner: Any, resumeAt: Double? = null): PreparedStream = mutex.withLock {
         // The service stays up from one torrent to the next: stopping it here would also cancel an external open
         // running in it.

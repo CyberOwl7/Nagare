@@ -84,6 +84,20 @@ class AnimeMappingClientTest {
     }
 
     @Test
+    fun `fails when ani zip doesn't know the show and kitsu can't be asked, but not when kitsu doesn't know it either`() = runTest {
+        server.enqueue(MockResponse(code = 404))
+        server.enqueue(MockResponse(body = """{"data":[]}"""))
+        server.enqueue(MockResponse(code = 503))
+        assertThat(runCatching { client.fetch(1, malId = 55) }.exceptionOrNull()).isInstanceOf(HttpException::class.java)
+
+        server.enqueue(MockResponse(code = 404))
+        repeat(2) { server.enqueue(MockResponse(body = """{"data":[]}""")) }
+        val meta = client.fetch(1, malId = 55)
+        assertThat(meta.mapping.kitsuId).isNull()
+        assertThat(meta.complete).isTrue()
+    }
+
+    @Test
     fun `a kitsu answer while ani zip is down is kept but marked incomplete`() = runTest {
         server.enqueue(MockResponse(code = 503))
         server.enqueue(MockResponse(body = """{"data":[{"id":"9","relationships":{"item":{"data":{"type":"anime","id":"777"}}}}]}"""))

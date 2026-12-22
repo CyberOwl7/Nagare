@@ -19,7 +19,7 @@ import okhttp3.OkHttpClient
 data class AnimeMetadata(
     val mapping: IdMapping,
     val episodes: List<Episode>,
-    /** False when ani.zip couldn't be reached and only the Kitsu fallback answered: worth asking again soon. */
+    /** False when one of the sources couldn't be reached and an answer of its is missing: worth asking again soon. */
     val complete: Boolean = true,
     /** The show's title logo (a "clear logo", the name drawn in the show's own lettering), if TheTVDB has one. */
     val logoUrl: String? = null,
@@ -56,14 +56,21 @@ class AnimeMappingClient(
         }
         var mapping = aniZip?.mapping ?: IdMapping(anilistId = anilistId, malId = malId)
         if (mapping.malId == null && malId != null) mapping = mapping.copy(malId = malId)
+        var kitsuError: Throwable? = null
         if (mapping.kitsuId == null) {
             // By MAL id first, then by AniList id, also when the first lookup fails rather than finds nothing.
-            val kitsu = mapping.malId?.let { kitsuOrNull("myanimelist/anime", it) } ?: kitsuOrNull("anilist/anime", anilistId)
-            if (kitsu != null) mapping = mapping.copy(kitsuId = kitsu)
+            val asked = listOfNotNull(mapping.malId?.let { "myanimelist/anime" to it }, "anilist/anime" to anilistId)
+            for ((site, id) in asked) {
+                val kitsu = attempt { kitsuIdFor(site, id) }.onFailure { kitsuError = it }.getOrNull() ?: continue
+                mapping = mapping.copy(kitsuId = kitsu)
+                kitsuError = null
+                break
+            }
         }
         if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
+        if (mapping.kitsuId == null && mapping.imdbId == null) kitsuError?.let { throw it }
         return AnimeMetadata(
-            mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null,
+            mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null && kitsuError == null,
             logoUrl = aniZip?.logoUrl, fanartUrl = aniZip?.fanartUrl,
         )
     }
@@ -104,9 +111,6 @@ class AnimeMappingClient(
         val logo = image("Clearlogo")?.takeIf { "/icons/" !in it }
         return AnimeMetadata(mapping, episodes, logoUrl = logo, fanartUrl = image("Fanart"))
     }
-
-    private suspend fun kitsuOrNull(externalSite: String, externalId: Int): Int? =
-        attempt { kitsuIdFor(externalSite, externalId) }.getOrNull()
 
     internal suspend fun kitsuIdFor(externalSite: String, externalId: Int): Int? {
         val url = kitsuBase.newBuilder().addPathSegment("mappings")

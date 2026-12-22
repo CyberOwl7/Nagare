@@ -74,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -129,6 +130,11 @@ import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.TreeSet
@@ -212,6 +218,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** The video track was turned off for sound-only playback in the background. */
     private var videoOffInBackground = false
+
+    /** On screen, or playing on as sound only: the view model's streams go into the player. Otherwise they wait. */
+    private val loads = MutableStateFlow(false)
     private var settings by mutableStateOf(AppSettings())
     private var loadedGeneration = -1
     private var keepingScreenOn = false
@@ -292,15 +301,22 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     updateKeepScreenOn()
                 }
             }
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    vm.art.collect { updateMediaMetadata() }
-                }
-                vm.state.collect { s ->
+            launch {
+                vm.art.collect { updateMediaMetadata() }
+            }
+            launch {
+                // Also with the sound playing in the background: the next episode follows there too.
+                combine(vm.state, loads) { s, on -> s.takeIf { on } }.filterNotNull().collect { s ->
                     val media = s.media
                     if (media != null) load(media, s.isTorrent) else if (loadedGeneration != -1) unload()
                     updateKeepScreenOn()
                     playerSession?.update(settings, s.hasNextEpisode)
+                }
+            }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.state.map { it.notice }.distinctUntilChanged().filterNotNull().collect {
+                    showMessage(it)
+                    vm.consumeNotice()
                 }
             }
         }
@@ -376,6 +392,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
+            // Other apps' sound: music stops for the player, a call or another player pauses it, a notification lowers it.
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                /* handleAudioFocus = */ true,
+            )
+            // Headphones unplugged or disconnected: pause, rather than play on from the speaker.
+            .setHandleAudioBecomingNoisy(true)
+            // With the screen off (sound only in the background), the processor and Wi-Fi stay on while it plays.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(step)
             .setSeekForwardIncrementMs(step)
             .setMediaSourceFactory(mediaSources)
@@ -1193,6 +1218,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onStart() {
         super.onStart()
+        loads.value = true
         if (videoOffInBackground) {
             videoOffInBackground = false
             player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }
@@ -1201,12 +1227,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     override fun onStop() {
         super.onStop()
+        loads.value = false
         saveProgress()
         val p = player ?: return
         // Stopped means not visible (a PiP window is only paused). Closing the PiP window stops the activity too (on
         // Android 8-13 before it leaves PiP mode): that pauses. Otherwise, as set: sound only, or pause.
         if (!isFinishing && !chrome.inPip && settings.backgroundPlay == BackgroundPlay.AUDIO && p.playWhenReady) {
             videoOffInBackground = true
+            loads.value = true
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
         } else {
             p.pause()

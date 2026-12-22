@@ -181,7 +181,8 @@ class ShowActionsViewModel @Inject constructor(
 
     fun apply(action: ShowAction, shows: List<Anime>, sync: Boolean) {
         val ids = shows.map { it.id }
-        val toAniList = sync && state.value.linked
+        // Without a login the change waits for one, as an edit on the show's page does; the switch only shows with one.
+        val toAniList = sync || !state.value.linked
         viewModelScope.launch {
             when (action) {
                 ShowAction.WATCHING -> shows.forEach { library.setStatus(it, ListStatus.CURRENT, toAniList) }

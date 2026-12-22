@@ -119,7 +119,7 @@ enum class BrowseKind(val title: String) {
 
 data class DiscoverRows(
     val rows: Map<BrowseKind, List<Anime>> = emptyMap(),
-    /** Rows of the genres the user pinned to the feed. */
+    /** Rows of the genres the user pinned to the feed; empty for one that has nothing to show or couldn't be loaded. */
     val genreRows: Map<String, List<Anime>> = emptyMap(),
     val suggestions: List<Suggestion> = emptyList(),
     val genres: List<String> = emptyList(),
@@ -232,8 +232,12 @@ class DiscoverViewModel @Inject constructor(
         val loaded = coroutineScope {
             genres.map { g -> async { g to runCatching { catalog.byGenre(g, 1).items }.getOrDefault(emptyList()) } }.map { it.await() }
         }
-        rows.update { it.copy(genreRows = it.genreRows + loaded.filter { (_, list) -> list.isNotEmpty() }) }
+        rows.update { it.copy(genreRows = it.genreRows.withRows(loaded.toMap())) }
     }
+
+    /** These rows with [loaded] over them. One that came back empty is known as such, but doesn't replace what's there. */
+    private fun Map<String, List<Anime>>.withRows(loaded: Map<String, List<Anime>>) =
+        this + loaded.filter { (genre, list) -> list.isNotEmpty() || this[genre].isNullOrEmpty() }
 
     fun refresh() {
         rows.update { it.copy(loading = true, error = null) }
@@ -241,8 +245,9 @@ class DiscoverViewModel @Inject constructor(
             // Suggestions need the library and are a separate, optional request; until they arrive, the old ones stay.
             launch {
                 if (settings.current().discoverFeed.isVisible(FeedSection.FOR_YOU)) attempt {
-                    val items = library.library.first()
-                    rows.update { it.copy(suggestions = discover.suggestions(items)) }
+                    // Asked for before the update, which runs again when the feed's rows land in the meantime.
+                    val suggestions = discover.suggestions(library.library.first())
+                    rows.update { it.copy(suggestions = suggestions) }
                 }
             }
             attempt {
@@ -256,9 +261,9 @@ class DiscoverViewModel @Inject constructor(
                     BrowseKind.TOP_RATED to feed.topRated,
                     BrowseKind.POPULAR to feed.popular,
                 )
-                val genreRows = feed.genreRows.mapValues { it.value.items }.filterValues { it.isNotEmpty() }
+                val genreRows = pinned.associateWith { feed.genreRows[it]?.items.orEmpty() }
                 rows.update {
-                    DiscoverRows(kinds.mapValues { it.value.items }, it.genreRows + genreRows, it.suggestions, feed.genres, loading = false)
+                    DiscoverRows(kinds.mapValues { it.value.items }, it.genreRows.withRows(genreRows), it.suggestions, feed.genres, loading = false)
                 }
             }.onFailure { e -> rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") } }
         }
@@ -312,7 +317,7 @@ fun DiscoverScreen(
                     if (list.isNotEmpty()) {
                         item(key = "hg$genre") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
                         item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
-                    } else if (r.loading || genre !in r.genreRows) {
+                    } else if (r.loading || genre !in r.genreRows && r.error == null) {
                         item(key = "hg$genre") { SectionHeader(genre) }
                         item(key = "pg$genre") { PlaceholderRail() }
                     }

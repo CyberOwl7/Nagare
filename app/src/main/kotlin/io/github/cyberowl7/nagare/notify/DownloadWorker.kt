@@ -70,7 +70,7 @@ class DownloadWorker @AssistedInject constructor(
         if (!manual && !s.alerts.autoDownload) return Result.success()
         val request = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() }
             ?: manualRequest()
-            ?: return if (manual && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            ?: return noStream(manual)
         val source = request.source as? StreamSource.Torrent ?: return Result.success()
         // The torrent is busy (streaming, or another of its episodes downloading, as in a season batch): queued again
         // to look in a minute, before a notification goes up only to go away at once. Result.retry() came back
@@ -154,6 +154,18 @@ class DownloadWorker @AssistedInject constructor(
             ?: StreamRanker.pickBest(pick.results.streams.filter { it.source is StreamSource.Torrent }, library.lastStreamKey(anilistId, episode))
             ?: return null
         return PlaybackRequest.from(anilistId, episode, title, stream)
+    }
+
+    /** No torrent to download (yet): looked for again a few times, then the user, who asked for it, is told. */
+    private fun noStream(manual: Boolean): Result {
+        if (!manual) return Result.failure()
+        if (runAttemptCount < MAX_ATTEMPTS) return Result.retry()
+        val anilistId = inputData.getInt(KEY_ANIME, -1)
+        val title = inputData.getString(KEY_TITLE)
+        if (anilistId > 0 && title != null) {
+            notifyFailed(PlaybackRequest.auto(anilistId, inputData.getInt(KEY_EPISODE, -1), title), "No torrent found for it in your stream sources")
+        }
+        return Result.failure()
     }
 
     private fun foregroundInfo(id: Int, notification: Notification): ForegroundInfo =

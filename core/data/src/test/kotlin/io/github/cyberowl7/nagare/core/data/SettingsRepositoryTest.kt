@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,5 +42,15 @@ class SettingsRepositoryTest {
             settings.setSeekStepSeconds(1 + i)
             assertThat(settings.current().seekStepSeconds).isEqualTo(1 + i)
         }
+    }
+
+    @Test
+    fun `reminding unmutes a show, and muting ends its reminder`() = runBlocking {
+        val settings = repo()
+        settings.setAlertsMuted(1, true)
+        settings.setShowFlag(ShowFlag.REMIND, listOf(1, 2), on = true)
+        assertThat(settings.showFlags.first()).isEqualTo(ShowFlags(remind = setOf(1, 2)))
+        settings.setAlertsMuted(1, true)
+        assertThat(settings.showFlags.first()).isEqualTo(ShowFlags(remind = setOf(2), muted = setOf(1)))
     }
 }

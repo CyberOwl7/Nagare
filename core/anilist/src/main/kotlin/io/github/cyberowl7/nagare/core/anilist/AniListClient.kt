@@ -381,7 +381,7 @@ class AniListClient(
         }
         val collection = data.obj("MediaListCollection") ?: throw AniListException("There's no AniList user called $userName")
         val user = collection.obj("user")?.let(::parseUser) ?: Viewer(-1, userName, null)
-        val entries = (collection["lists"] as? JsonArray).orEmpty()
+        val entries = listsOf(collection)
             .flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
             .mapNotNull { parseListEntry(it.jsonObject) }
             .distinctBy { it.remoteId }
@@ -389,6 +389,13 @@ class AniListClient(
     }
 
     private fun parseUser(v: JsonObject) = Viewer(v.int("id")!!, v.string("name") ?: "?", v.obj("avatar")?.string("medium"))
+
+    /**
+     * A list collection's lists. An answer without them is a failure, never an empty list (that one has `lists: []`):
+     * a sync would take every show for removed on AniList, and delete it here.
+     */
+    private fun listsOf(collection: JsonObject?): JsonArray =
+        collection?.get("lists") as? JsonArray ?: throw AniListException("AniList's answer had no list in it. Try again later.")
 
     /** All anime list entries of [userId], across custom lists, de-duplicated. */
     suspend fun animeList(userId: Int): List<RemoteListEntry> {
@@ -398,8 +405,7 @@ class AniListClient(
             vars { put("userId", userId) },
             auth = true,
         )
-        val lists = data.obj("MediaListCollection")?.get("lists") as? JsonArray ?: return emptyList()
-        return lists.flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
+        return listsOf(data.obj("MediaListCollection")).flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
             .mapNotNull { parseListEntry(it.jsonObject) }
             .distinctBy { it.remoteId }
     }

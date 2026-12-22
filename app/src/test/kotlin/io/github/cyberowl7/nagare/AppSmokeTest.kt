@@ -21,6 +21,8 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
+import androidx.work.await
 import androidx.work.testing.WorkManagerTestInitHelper
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -36,6 +38,7 @@ import io.github.cyberowl7.nagare.core.model.AnimeTitle
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.di.FakeApis
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +77,13 @@ class AppSmokeTest {
                 }
             }.default(ColorImage(androidx.compose.ui.graphics.Color.DarkGray.toArgb())).build()
             SingletonImageLoader.setUnsafe(ImageLoader.Builder(context).components { add(engine) }.build())
+        }
+
+        // The app queued work that waits for the battery, network and so on. Left waiting, it asks about them after
+        // Robolectric is gone, and the test that runs next in this JVM fails for it.
+        override fun after() {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            runBlocking { withTimeoutOrNull(5_000) { WorkManager.getInstance(context).cancelAllWork().await() } }
         }
     }
 

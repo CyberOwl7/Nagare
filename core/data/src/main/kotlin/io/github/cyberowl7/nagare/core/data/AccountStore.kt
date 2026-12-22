@@ -108,8 +108,10 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         if (name.isNullOrBlank()) it.remove(K.followedUser) else it[K.followedUser] = name.trim()
     }
 
+    /** The login's token; null when there's none, it expired, or AniList rejected it (every request would be sent twice). */
     suspend fun token(): String? {
         val p = store.data.first()
+        if (p[K.reauth] == "1") return null
         val enc = p[K.token] ?: return null
         if ((p[K.expires] ?: 0) in 1 until System.currentTimeMillis()) return null
         return runCatching { String(cipher.decrypt(Base64.decode(enc, Base64.NO_WRAP))) }.getOrNull()

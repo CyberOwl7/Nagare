@@ -66,7 +66,7 @@ class LibraryRepository @Inject constructor(
      * Makes [streamKey] the stream offered first for the episode (auto-pick prefers it), e.g. the one downloaded in
      * the background, without touching its position or watched mark.
      */
-    suspend fun rememberStream(anilistId: Int, episode: Int, streamKey: String) {
+    suspend fun rememberStream(anilistId: Int, episode: Int, streamKey: String) = playbackMutex.withLock {
         val existing = progressDao.get(anilistId, episode)
         progressDao.upsert(
             existing?.copy(streamKey = streamKey)
@@ -122,25 +122,31 @@ class LibraryRepository @Inject constructor(
     /** Marks [episode] watched by hand (from the episode list); [sync] false keeps it off AniList. */
     suspend fun markWatched(anime: Anime, episode: Int, sync: Boolean = true) {
         catalog.cache(listOf(anime))
-        val existing = progressDao.get(anime.id, episode)
-        progressDao.upsert(
-            EpisodeProgressEntity(
-                anilistId = anime.id,
-                episode = episode,
-                positionMs = existing?.positionMs ?: 0,
-                durationMs = existing?.durationMs ?: 0,
-                watched = true,
-                updatedAt = System.currentTimeMillis(),
-                streamKey = existing?.streamKey,
-            ),
-        )
+        val existing = playbackMutex.withLock {
+            val row = progressDao.get(anime.id, episode)
+            progressDao.upsert(
+                EpisodeProgressEntity(
+                    anilistId = anime.id,
+                    episode = episode,
+                    positionMs = row?.positionMs ?: 0,
+                    durationMs = row?.durationMs ?: 0,
+                    watched = true,
+                    updatedAt = System.currentTimeMillis(),
+                    streamKey = row?.streamKey,
+                ),
+            )
+            row
+        }
         if (existing?.watched != true) history.record(anime, WatchEventType.MARKED_WATCHED, episode, synced = sync)
         onEpisodeFinished(anime, episode, sync)
     }
 
     suspend fun markUnwatched(anime: Anime, episode: Int, sync: Boolean = true) {
-        val existing = progressDao.get(anime.id, episode) ?: return
-        progressDao.upsert(existing.copy(watched = false, positionMs = 0, updatedAt = System.currentTimeMillis()))
+        val existing = playbackMutex.withLock {
+            val row = progressDao.get(anime.id, episode) ?: return
+            progressDao.upsert(row.copy(watched = false, positionMs = 0, updatedAt = System.currentTimeMillis()))
+            row
+        }
         if (existing.watched) history.record(anime, WatchEventType.MARKED_UNWATCHED, episode, synced = sync)
     }
 
@@ -161,6 +167,8 @@ class LibraryRepository @Inject constructor(
         val current = libraryDao.get(anime.id)?.toModel()
         val progress = when {
             status == ListStatus.COMPLETED && anime.episodes != null -> anime.episodes
+            // A rewatch starts over: left at the end, no finished episode would move it on.
+            status == ListStatus.REPEATING && current?.status == ListStatus.COMPLETED -> 0
             else -> current?.progress ?: 0
         }
         save(LibraryEntry(anime.id, status, progress ?: 0, current?.score, System.currentTimeMillis()), sync)
@@ -205,7 +213,10 @@ class LibraryRepository @Inject constructor(
         val existing = libraryDao.get(anilistId) ?: return
         libraryDao.delete(anilistId)
         catalog.cached(anilistId)?.let { history.record(it, WatchEventType.REMOVED, synced = sync) }
-        if (!sync) return
+        if (!sync) {
+            keepLocal(anilistId) // the next sync mustn't bring it back
+            return
+        }
         if (existing.remoteId != null) {
             syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.DELETE, System.currentTimeMillis(), existing.remoteId))
             syncRequester.requestSync()
@@ -219,11 +230,20 @@ class LibraryRepository @Inject constructor(
 
     private suspend fun save(entry: LibraryEntry, sync: Boolean = true) {
         libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
-        // Kept local: nothing queued for AniList (a later change that syncs carries the entry as it is then).
-        if (!sync) return
+        if (!sync) {
+            keepLocal(entry.anilistId)
+            return
+        }
         syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, System.currentTimeMillis()))
         syncRequester.requestSync()
     }
+
+    /**
+     * Keeps this show's change off AniList, and AniList's entry from replacing it. A later change that syncs carries
+     * the entry as it is then.
+     */
+    private suspend fun keepLocal(anilistId: Int) =
+        syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.LOCAL, System.currentTimeMillis()))
 
     private companion object {
         /** The lowest score that counts as one; 0 means cleared. */

@@ -147,7 +147,7 @@ fun DetailsScreen(
     io.github.cyberowl7.nagare.ui.components.DismissBack(marksDrag, enabled = staged.isNotEmpty())
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
-            anime == null && state.loadError != null -> MessageBox(state.loadError!!)
+            anime == null && state.loadError != null -> MessageBox(state.loadError!!, actionLabel = "Retry", onAction = { vm.load() })
             anime == null -> LoadingBox()
             else -> DetailsContent(state, anime, vm, staged, onOpen, onSwitchSeason, onMore = { actionsOpen = true })
         }

@@ -171,6 +171,11 @@ data class PendingSyncEntity(
         const val DELETE = "DELETE"
         /** A save the tracker refused too often: not pushed or counted as pending, but keeps the pull from queueing it again. */
         const val REJECTED = "REJECTED"
+        /**
+         * A change kept off the tracker: never pushed or counted as pending, and the pull leaves the show alone (local
+         * version kept, or gone when removed) until an edit that syncs replaces this row or both sides match again.
+         */
+        const val LOCAL = "LOCAL"
     }
 }
 

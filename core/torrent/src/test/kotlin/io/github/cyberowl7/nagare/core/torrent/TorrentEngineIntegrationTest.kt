@@ -529,6 +529,29 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `an episode opened while a preload of its batch is being removed still plays`() = runBlocking {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        val source = StreamSource.Torrent(seeded.hash)
+        // The removal takes a few milliseconds: opened as it starts, and part way.
+        for (wait in listOf(0L, 2L, 5L)) {
+            // Asked for again until it's taken: a torrent still leaving the session isn't preloaded.
+            withTimeout(30_000) {
+                while (e.handleFor(seeded.hash)?.torrentFile() == null) {
+                    e.preload(source, episode = 1, displayName = "Show")
+                    delay(10)
+                }
+            }
+            e.cancelPreload(source)
+            delay(wait)
+            val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 45_000)
+            assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+            e.close(stream)
+            withTimeout(20_000) { while (inSession(e, seeded.hash)) delay(20) }
+        }
+    }
+
+    @Test
     fun `a preload is held back while another torrent opens, and goes on once it's gone`() = runBlocking {
         // A preload of an earlier episode took the bandwidth of the one being watched (owner's debug log).
         val seeded = seedBatch()
