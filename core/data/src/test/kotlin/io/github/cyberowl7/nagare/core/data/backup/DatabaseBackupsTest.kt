@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -53,6 +54,15 @@ class DatabaseBackupsTest {
     private fun damage(target: File, from: Long = 0, count: Int = 4096) = RandomAccessFile(target, "rw").use {
         it.seek(from)
         it.write(ByteArray(count) { i -> (i * 31 + 7).toByte() })
+    }
+
+    /** Copies a database with 200 addons, then opens it with its last page, part of those, damaged. */
+    private suspend fun openWithDamagedAddons() {
+        repeat(200) { add("addon-$it") }
+        copy()
+        db.close()
+        damage(file, from = file.length() - 4096)
+        db = open()
     }
 
     @After fun tearDown() = db.close()
@@ -118,14 +128,9 @@ class DatabaseBackupsTest {
 
     @Test
     fun `damage found when copying keeps the good copy, and the next start goes back to it`() = runBlocking<Unit> {
-        repeat(200) { add("addon-$it") } // enough for the damaged part not to be needed to open it
-        copy()
-        db.close()
-        val size = file.length()
-        // The last pages: the database still opens.
-        damage(file, from = size - 4096, count = 4096)
-        db = open()
-        db.addonDao().nextPosition()
+        openWithDamagedAddons()
+        assertThat(db.libraryDao().getAll()).isEmpty() // opens, and the rest can be read
+        assertThat(backups.database.restartNeeded.value).isFalse()
         file.setLastModified(System.currentTimeMillis() + 5_000) // changed since the copy
         copy()
         assertThat(backups.database.restartNeeded.value).isTrue()
@@ -133,6 +138,17 @@ class DatabaseBackupsTest {
         assertThat(addons()).hasSize(200)
         assertThat(recovered()).hasSize(1)
         assertThat(backups.database.restartNeeded.value).isFalse()
+    }
+
+    @Test
+    fun `damage that a query runs into is noted, and the next start goes back to the copy`() = runBlocking<Unit> {
+        openWithDamagedAddons()
+        assertThat(runCatching { addons() }.exceptionOrNull()).isInstanceOf(SQLiteDatabaseCorruptException::class.java)
+        assertThat(backups.database.restartNeeded.value).isTrue()
+        assertThat(file.length()).isGreaterThan(0) // Android would have deleted it
+        restart()
+        assertThat(addons()).hasSize(200)
+        assertThat(recovered()).hasSize(1)
     }
 
     @Test

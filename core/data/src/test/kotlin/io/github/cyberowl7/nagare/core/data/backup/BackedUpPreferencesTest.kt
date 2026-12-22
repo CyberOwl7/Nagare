@@ -12,8 +12,14 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
+/** With Robolectric: without an Android version, DataStore replaces files in a way that fails on Windows. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class BackedUpPreferencesTest {
     @get:Rule val tmp = TemporaryFolder()
 
