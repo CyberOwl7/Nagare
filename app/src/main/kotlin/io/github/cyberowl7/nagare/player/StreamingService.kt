@@ -65,7 +65,6 @@ class StreamingService : LifecycleService() {
         return START_NOT_STICKY
     }
 
-
     private suspend fun openExternally(app: Context, request: PlaybackRequest) {
         try {
             val prepared = coordinator.prepare(request, PlaybackCoordinator.EXTERNAL)

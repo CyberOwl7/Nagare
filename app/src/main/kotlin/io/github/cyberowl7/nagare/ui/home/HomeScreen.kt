@@ -1,6 +1,5 @@
 package io.github.cyberowl7.nagare.ui.home
 
-import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.Orientation
@@ -13,8 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,8 +23,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -54,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -63,12 +63,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -76,6 +75,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.HomeTab
 import io.github.cyberowl7.nagare.core.data.TabBarPosition
@@ -83,24 +83,23 @@ import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.ui.activity.ActivityScreen
-import io.github.cyberowl7.nagare.ui.activity.HistoryActions
 import io.github.cyberowl7.nagare.ui.activity.HistoryScreen
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.DismissBack
-import io.github.cyberowl7.nagare.ui.components.dismissDrag
-import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
+import io.github.cyberowl7.nagare.ui.components.Hint
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.SearchField
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
+import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.label
-import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
 import io.github.cyberowl7.nagare.ui.discover.BrowseKind
 import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
-import io.github.cyberowl7.nagare.ui.library.LibraryActions
 import io.github.cyberowl7.nagare.ui.library.LibraryPage
 import io.github.cyberowl7.nagare.ui.library.LibrarySort
 import io.github.cyberowl7.nagare.ui.library.LibraryViewModel
-import io.github.cyberowl7.nagare.ui.components.SearchField
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import io.github.cyberowl7.nagare.ui.library.libraryCounts
 import io.github.cyberowl7.nagare.ui.library.libraryStatuses
 import io.github.cyberowl7.nagare.ui.select.AnimeSelection
@@ -298,6 +297,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         HomeTab.LIBRARY -> LibraryPage(
                             page = page,
                             sort = librarySort,
+                            onSort = { librarySort = it },
                             onOpen = actions.open,
                             onDiscover = { select(HomeTab.DISCOVER) },
                             onOpenAniList = actions.openAniList,
@@ -330,7 +330,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val nameMax = maxWidth * 0.4f
                     // Many pages (Library's lists): they get the room, the name goes.
-                    val showName = pageItems.size <= 1 || (pageItems.size <= 2 && maxWidth >= NAME_MIN_WIDTH)
+                    val showName = pageItems.size <= 1 || (pageItems.size <= 2 && maxWidth >= NAME_MIN_WIDTH * density.fontScale)
                     Row(
                         Modifier.heightIn(min = HEADER_SPACE - HEADER_PAD * 2),
                         verticalAlignment = Alignment.CenterVertically,
@@ -359,14 +359,9 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             when (current) {
-                                HomeTab.ACTIVITY -> {
-                                    if (ActivityPage.entries.getOrNull(activityPager.currentPage) == ActivityPage.HISTORY) {
-                                        HistoryActions(button = { icon, label, onClick -> BarButton(icon, label, onClick) })
-                                    }
-                                    BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
-                                }
+                                HomeTab.ACTIVITY -> BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
                                 HomeTab.DISCOVER -> BarButton(Icons.Filled.Tune, "Customize feed") { editingFeed = true }
-                                HomeTab.LIBRARY -> LibraryActions(librarySort, { librarySort = it }, actions.openAniList, button = { icon, label, onClick -> BarButton(icon, label, onClick) })
+                                HomeTab.LIBRARY -> Unit // Sorting and syncing are next to the list's name.
                             }
                             if (current == HomeTab.DISCOVER && searchOpen) BarButton(Icons.Filled.Close, "Close search") { searchOpen = false }
                             else if (current == HomeTab.LIBRARY && librarySearchOpen) BarButton(Icons.Filled.Close, "Close search", ::closeLibrarySearch)
@@ -473,11 +468,7 @@ private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () ->
                 )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        nextEpisodeLine(show),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    QuietText(nextEpisodeLine(show), maxLines = 1)
                 }
                 Hint("Play episode ${show.nextEpisode}") {
                     FilledIconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}") }
@@ -497,7 +488,7 @@ private val BAR_SPACE = 84.dp
 private val HEADER_PAD = 6.dp
 private val HEADER_SPACE = 60.dp
 private val TOP_TABS_SPACE = 60.dp
-/** Narrower than this, the header row leaves out the tab's name when it shows pages. */
+/** Narrower than this (at normal text size), the header row leaves out the tab's name when it shows pages, so their names fit. */
 private val NAME_MIN_WIDTH = 380.dp
 /** A swipe this fast (per second) moves on a page however far it got. */
 private val FLING_VELOCITY = 400.dp

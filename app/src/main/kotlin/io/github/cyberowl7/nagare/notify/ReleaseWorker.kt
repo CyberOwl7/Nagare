@@ -21,18 +21,18 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import io.github.cyberowl7.nagare.core.net.background
-import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.ReleaseRepository
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlertSettings
+import io.github.cyberowl7.nagare.core.net.background
+import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.player.PlayerViewModel
 import io.github.cyberowl7.nagare.ui.components.AppFormats
-import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /**
  * The release watcher: every few minutes (Settings → Notifications), checks the airing schedule of library shows
@@ -116,7 +116,7 @@ object ReleaseNotifier {
         ensureChannel(context)
         val title = alert.anime.title.preferred(settings.titleLanguage)
         val (heading, text) = when (alert) {
-            is ReleaseAlert.Reminder -> "Episode ${alert.episode} airs ${formats.airing(alert.airingAtSec)}" to title
+            is ReleaseAlert.Reminder -> "Episode ${alert.episode} airs ${formats.airing(alert.airingAtSec, inText = true)}" to title
             is ReleaseAlert.Aired -> "Episode ${alert.episode} is out" to
                 (title + if (settings.alerts.whenStreamable) " · you'll hear when a good stream is up" else "")
             is ReleaseAlert.Streamable -> "Episode ${alert.episode} is ready to watch" to "$title · ${PlayerViewModel.describe(alert.stream)}"

@@ -1,25 +1,21 @@
 package io.github.cyberowl7.nagare.ui.discover
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,17 +26,15 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import io.github.cyberowl7.nagare.ui.components.SlideSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -48,7 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -65,22 +61,28 @@ import io.github.cyberowl7.nagare.core.model.AnimePage
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.FeedSection
 import io.github.cyberowl7.nagare.core.model.ListStatus
-import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.core.model.attempt
-import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PlaceholderRail
 import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.PosterGrid
 import io.github.cyberowl7.nagare.ui.components.PosterRail
 import io.github.cyberowl7.nagare.ui.components.SearchField
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
-import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.SlideSheet
 import io.github.cyberowl7.nagare.ui.components.label
+import io.github.cyberowl7.nagare.ui.components.metaLine
+import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.settings.SwitchRow
+import javax.inject.Inject
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,9 +95,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /** The Discover rows; each also has a full "See all" grid. */
 enum class BrowseKind(val title: String) {
@@ -319,7 +319,7 @@ fun DiscoverScreen(
                         item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
                     } else if (r.loading || genre !in r.genreRows && r.error == null) {
                         item(key = "hg$genre") { SectionHeader(genre) }
-                        item(key = "pg$genre") { PlaceholderRail() }
+                        item(key = "pg$genre") { PlaceholderRail(scroll = scroll) }
                     }
                     continue
                 }
@@ -333,7 +333,7 @@ fun DiscoverScreen(
                                 hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen, swipe = scroll)
                                 // Same size as the hero, so the list anchors on this slot from the first frame.
                                 r.loading -> Box(
-                                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().aspectRatio(16f / 10f)
+                                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).heroSize()
                                         .clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer),
                                 )
                             }
@@ -366,7 +366,7 @@ fun DiscoverScreen(
                         val list = r.rows[kind].orEmpty()
                         if (r.loading && list.isEmpty()) {
                             item(key = "h$kind") { SectionHeader(kind.title) }
-                            item(key = "p$kind") { PlaceholderRail() }
+                            item(key = "p$kind") { PlaceholderRail(scroll = scroll) }
                         } else if (list.isNotEmpty()) {
                             item(key = "h$kind") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
                             item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
@@ -408,30 +408,14 @@ private fun FeedEditor(
                     TextButton(onClick = onReset) { Text("Reset") }
                 }
             }
+            item { SwitchRow("Hide shows already in my library", feed.hideInLibrary) { v -> onChange { it.copy(hideInLibrary = v) } } }
             item {
-                Row(
-                    Modifier.fillMaxWidth().clickable { onChange { it.copy(hideInLibrary = !it.hideInLibrary) } }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Hide shows already in my library", modifier = Modifier.weight(1f))
-                    Switch(checked = feed.hideInLibrary, onCheckedChange = { v -> onChange { it.copy(hideInLibrary = v) } })
-                }
-            }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().clickable { onRowScroll(!rowScroll) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Scroll rows sideways")
-                        Text(
-                            "Off: each row shows what fits, \"See all\" opens the rest, and sideways swipes always change tabs",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = rowScroll, onCheckedChange = onRowScroll)
-                }
+                SwitchRow(
+                    "Scroll rows sideways",
+                    rowScroll,
+                    hint = "Off: each row shows what fits, \"See all\" opens the rest, and sideways swipes always change tabs",
+                    onChange = onRowScroll,
+                )
             }
             item { SectionHeader("Rows", subtitle = "Tick to show; arrows to reorder") }
             itemsIndexed(feed.rows, key = { _, row -> row.key }) { i, row ->
@@ -462,26 +446,16 @@ private fun FeedEditor(
     }
 }
 
-/** "2024 · TV · ★ 86" */
-fun metaLine(anime: Anime): String = listOfNotNull(
-    anime.seasonYear?.toString(),
-    anime.format.name.replace('_', ' ').takeIf { anime.format.name != "UNKNOWN" },
-    anime.averageScore?.let { "★ $it" },
-).joinToString(" · ")
-
 @Composable
 private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit, padding: PaddingValues) {
     val s = state.search
     when {
-        s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 16.dp)) { PlaceholderRail() }
         s.error != null -> MessageBox(s.error)
         s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${s.query}\"")
         else -> Box {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            PosterGrid(
+                PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
+                placeholders = if (s.loading && s.items.isEmpty()) SEARCH_PLACEHOLDERS else 0,
             ) {
                 items(s.items, key = { it.id }) { anime ->
                     PosterCard(
@@ -494,10 +468,21 @@ private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int)
                 }
             }
             // The shows on the device are up; AniList's answer is still on its way.
-            if (s.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            if (s.loading && s.items.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         }
     }
 }
+
+/** The hero's shape: 16:10 on a phone, no taller than [HERO_MAX_HEIGHT] on wider screens, where it would fill the page. */
+private fun Modifier.heroSize(): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = minOf(width * 10 / 16, HERO_MAX_HEIGHT.roundToPx())
+    val placeable = measurable.measure(Constraints.fixed(width, height))
+    layout(width, height) { placeable.place(0, 0) }
+}
+
+private val HERO_MAX_HEIGHT = 320.dp
+private const val SEARCH_PLACEHOLDERS = 18
 
 /** Swipeable banners of what's trending, with title, genres and score over the artwork. */
 @Composable
@@ -522,15 +507,12 @@ private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> 
             modifier = Modifier.padding(top = 12.dp),
         ) { page ->
             val anime = items[page]
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(MaterialTheme.shapes.large).clickable { onOpen(anime.id) }) {
+            Box(Modifier.heroSize().clip(MaterialTheme.shapes.large).clickable { onOpen(anime.id) }) {
                 Artwork(anime.bannerUrl ?: anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))))
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Text(
-                        "TRENDING",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    // Over a picture: light in either theme.
+                    Text("TRENDING", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
                     Text(
                         anime.title.preferred(lang),
                         style = MaterialTheme.typography.headlineSmall,

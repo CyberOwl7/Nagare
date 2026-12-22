@@ -1,9 +1,7 @@
 package io.github.cyberowl7.nagare.ui.home
 
-import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
@@ -13,17 +11,17 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,33 +32,38 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.composed
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import io.github.cyberowl7.nagare.ui.components.Hint
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -103,7 +106,7 @@ fun PillTabBar(
     showLabels: Boolean = true,
     /** Smaller, for the header row. */
     compact: Boolean = false,
-    /** Scrolls sideways inside the pill, whose ends stay in place, when the entries don't fit. */
+    /** Many entries: closer together when they don't fit, then scrolling sideways inside the pill, whose ends stay in place. */
     scrolls: Boolean = false,
 ) {
     val bounds = remember(items) { mutableStateMapOf<Int, Pair<Float, Float>>() }
@@ -116,6 +119,7 @@ fun PillTabBar(
             items.map { with(density) { measurer.measure(it.label, labelStyle, maxLines = 1, softWrap = false).size.width.toDp() } }
         }
         val mode = if (showLabels) tabLabelMode(maxWidth, labelWidths, compact) else TabLabels.IconsOnly
+        val side = if (scrolls) tabPadding(maxWidth, items.size, compact) else if (compact) COMPACT_TAB_PADDING else TAB_PADDING
         BarSurface {
             Row(
                 Modifier.then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
@@ -141,6 +145,8 @@ fun PillTabBar(
                         label = "tabTint",
                     )
                     val showLabel = mode == TabLabels.All || (mode == TabLabels.SelectedOnly && isSelected)
+                    // With room for one label, it moves with the highlight: this one closes as the next one opens.
+                    fun open(): Float = (1f - abs((position?.invoke() ?: selected.toFloat()) - index)).coerceIn(0f, 1f)
                     // Measured outside the Hint: its modifier goes on a box inside the tooltip's own, where the
                     // position is always 0 and the highlight would stay on the first entry.
                     Box(Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }) {
@@ -151,15 +157,17 @@ fun PillTabBar(
                                     .clip(CircleShape)
                                     .semantics { this.selected = isSelected; role = Role.Tab }
                                     .clickable { onSelect(index) }
-                                    .animateContentSize(Motion.move(Motion.SHORT))
-                                    .padding(horizontal = if (compact) COMPACT_TAB_PADDING else TAB_PADDING, vertical = if (compact) 8.dp else 10.dp),
+                                    .padding(horizontal = side, vertical = if (compact) 8.dp else 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(item.icon, if (showLabel) null else item.label, tint = tint, modifier = Modifier.size(TAB_ICON))
-                                if (showLabel) {
+                                if (mode != TabLabels.IconsOnly) {
                                     Text(
-                                        item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false,
-                                        overflow = TextOverflow.Clip, modifier = Modifier.padding(start = TAB_GAP),
+                                        item.label, color = tint, style = labelStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+                                        modifier = Modifier
+                                            .then(if (mode == TabLabels.SelectedOnly) Modifier.openWidth(::open) else Modifier)
+                                            .then(if (showLabel) Modifier else Modifier.clearAndSetSemantics {})
+                                            .padding(start = TAB_GAP),
                                     )
                                 }
                             }
@@ -169,6 +177,12 @@ fun PillTabBar(
             }
         }
     }
+}
+
+/** Shows [fraction] of the content's width. Read while laying out, so following a finger doesn't recompose. */
+private fun Modifier.openWidth(fraction: () -> Float): Modifier = clipToBounds().layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    layout((placeable.width * fraction()).roundToInt(), placeable.height) { placeable.place(0, 0) }
 }
 
 internal enum class TabLabels { All, SelectedOnly, IconsOnly }
@@ -182,6 +196,13 @@ internal fun tabLabelMode(available: Dp, labelWidths: List<Dp>, compact: Boolean
     val widest = labelWidths.maxOrNull() ?: 0.dp
     if (base + widest + TAB_GAP <= available) return TabLabels.SelectedOnly
     return TabLabels.IconsOnly
+}
+
+/** The space beside each of [count] icons that fits them all in [available], down to a sliver and no more than usual. */
+internal fun tabPadding(available: Dp, count: Int, compact: Boolean): Dp {
+    val usual = if (compact) COMPACT_TAB_PADDING else TAB_PADDING
+    val room = available - (if (compact) COMPACT_BAR_PADDING else BAR_PADDING) * 2 - TAB_SPACING * (count - 1)
+    return ((room / count.coerceAtLeast(1) - TAB_ICON) / 2).coerceIn(MIN_TAB_PADDING, usual)
 }
 
 /** The floating pill the tab bar and the header's pages sit on. */
@@ -331,5 +352,6 @@ private val TAB_SPACING = 4.dp
 private val BAR_PADDING = 6.dp
 private val COMPACT_TAB_PADDING = 10.dp
 private val COMPACT_BAR_PADDING = 4.dp
+private val MIN_TAB_PADDING = 5.dp
 /** A header button's size. */
 internal val BAR_BUTTON = 40.dp

@@ -1,12 +1,13 @@
 package io.github.cyberowl7.nagare.ui.details
 
 import android.content.Context
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -25,11 +26,11 @@ import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
-import kotlin.math.roundToInt
 
 /** Shows whose "Rate it?" card was closed without a score: it doesn't come back for them. */
 @Singleton
@@ -76,9 +77,10 @@ internal fun formatScore(score: Double): String {
 @Composable
 fun ScoreStars(score: Double?, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val filled = score?.roundToInt() ?: 0
-    Row(modifier, horizontalArrangement = Arrangement.Center) {
+    // Shared out over the width: ten fixed ones run off a small phone.
+    Row(modifier.widthIn(max = 400.dp).fillMaxWidth()) {
         (1..10).forEach { n ->
-            IconButton(onClick = { onPick(n) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { onPick(n) }, modifier = Modifier.weight(1f).height(40.dp)) {
                 Icon(
                     if (n <= filled) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     contentDescription = "$n out of 10",
@@ -94,10 +96,12 @@ fun ScoreStars(score: Double?, onPick: (Int) -> Unit, modifier: Modifier = Modif
 @Composable
 fun RatePromptCard(onRate: (Int) -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("You finished it. Rate it?", style = MaterialTheme.typography.titleSmall)
-            ScoreStars(null, onRate, Modifier.padding(top = 4.dp))
-            TextButton(onClick = onDismiss) { Text("Not now") }
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("You finished it. Rate it?", Modifier.weight(1f).padding(start = 8.dp, top = 8.dp, bottom = 8.dp), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = onDismiss) { Text("Not now") }
+            }
+            ScoreStars(null, onRate)
         }
     }
 }

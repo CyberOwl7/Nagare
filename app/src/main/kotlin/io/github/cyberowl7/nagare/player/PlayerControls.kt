@@ -405,7 +405,6 @@ sealed interface SleepTimer {
     data class After(val minutes: Int, val endsAt: Long) : SleepTimer
 }
 
-
 /** Back, title, the pinned actions of the player's [menu] (see [playerMenu]) that fit, and the More panel with all. */
 @Composable
 fun TopBar(
@@ -541,7 +540,14 @@ fun BottomBar(
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     if (chapter != null && chapter.title.isNotBlank()) {
                         TextButton(onClick = { actions.open(Panel.CHAPTERS) }) {
-                            Text(chapter.title, color = OnVideoDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+                            Text(
+                                chapter.title,
+                                color = OnVideoDim,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 200.dp),
+                            )
                         }
                     }
                     if (!compact && stats != null) {

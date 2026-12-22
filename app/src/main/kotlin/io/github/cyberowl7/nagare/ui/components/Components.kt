@@ -4,22 +4,61 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.ListStatus
+
+/**
+ * The bar on top of a screen opened from another: the way back, [title] on one line (smaller where large text wouldn't
+ * fit) and [actions].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScreenBar(title: String, onBack: () -> Unit, backIcon: ImageVector = Icons.AutoMirrored.Filled.ArrowBack, backLabel: String = "Back", actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = {
+            Text(
+                title,
+                Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = MaterialTheme.typography.titleLarge.fontSize),
+            )
+        },
+        navigationIcon = { HintIconButton(backIcon, backLabel, onBack) },
+        actions = actions,
+    )
+}
+
+/** Small, quiet text: what's under a title in a list, and what explains a setting. */
+@Composable
+fun QuietText(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines: Int = Int.MAX_VALUE) {
+    Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
 fun LoadingBox(modifier: Modifier = Modifier) {
@@ -71,6 +110,7 @@ fun InfoCard(title: String, body: String, action: String, onAction: () -> Unit, 
 }
 
 fun formatBytes(bytes: Long): String = when {
+    bytes >= 1L shl 30 && bytes % (1L shl 30) == 0L -> "${bytes shr 30} GB"
     bytes >= 1L shl 30 -> "%.2f GB".format(bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> "%.0f MB".format(bytes / (1L shl 20).toDouble())
     bytes >= 1L shl 10 -> "%.0f KB".format(bytes / (1L shl 10).toDouble())
@@ -103,3 +143,21 @@ val ListStatus.label: String
         ListStatus.REPEATING -> "Rewatching"
     }
 
+/** How a kind of show is named in the UI. */
+val AnimeFormat.label: String
+    get() = when (this) {
+        AnimeFormat.TV, AnimeFormat.TV_SHORT -> "TV"
+        AnimeFormat.MOVIE -> "Movie"
+        AnimeFormat.SPECIAL -> "Special"
+        AnimeFormat.OVA -> "OVA"
+        AnimeFormat.ONA -> "ONA"
+        AnimeFormat.MUSIC -> "Music"
+        AnimeFormat.UNKNOWN -> "Other"
+    }
+
+/** "2024 · TV · ★ 86" */
+fun metaLine(anime: Anime): String = listOfNotNull(
+    anime.seasonYear?.toString(),
+    anime.format.takeIf { it != AnimeFormat.UNKNOWN }?.label,
+    anime.averageScore?.let { "★ $it" },
+).joinToString(" · ")

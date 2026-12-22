@@ -1,7 +1,5 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 import android.content.Context
 import android.text.format.DateUtils
 import android.webkit.CookieManager
@@ -24,10 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ContentCopy
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,7 +35,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +56,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.core.anilist.AniListAuth
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 import kotlinx.coroutines.launch
 
 /** The full guide, for what doesn't fit on the screen. */
@@ -85,13 +85,9 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("AniList") },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-            actions = {
-                HintIconButton(Icons.AutoMirrored.Outlined.HelpOutline, "Guide", { openInBrowser(context, ANILIST_GUIDE_URL) })
-            },
-        )
+        ScreenBar("AniList", onBack) {
+            HintIconButton(Icons.AutoMirrored.Outlined.HelpOutline, "Guide", { openInBrowser(context, ANILIST_GUIDE_URL) })
+        }
         val scroll = rememberScrollState()
         BarLine(scroll.canScrollBackward)
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
@@ -108,7 +104,7 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
                     hint = "Right after each change when online, and every few hours to pick up edits from the website or other devices",
                 ) { vm.setSyncEnabled(it) }
             }
-            TextButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }, modifier = Modifier.padding(8.dp)) {
+            TextButton(onClick = { openInBrowser(context, ANILIST_GUIDE_URL) }, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text("Read the full AniList guide")
             }
             Spacer(Modifier.height(24.dp))
@@ -141,7 +137,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(statusLine(state), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    QuietText(statusLine(state))
                 }
             }
             state.status.lastError?.takeIf { state.status.lastErrorAt > state.status.lastSuccessAt }?.let {
@@ -226,7 +222,7 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     SectionCard("Log in") {
-        Hint(
+        CardNote(
             "Logging in sends what you watch to your AniList list and brings your list here: progress, statuses and scores, " +
                 "both ways. Without it, everything still works on this device.",
         )
@@ -243,20 +239,20 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
                     modifier = Modifier.padding(start = 8.dp),
                 ) { Text("Use the browser") }
             }
-            Hint(
+            CardNote(
                 "The login page opens inside Nagare and works with any client. \"Use the browser\" needs the client's redirect " +
                     "URL to be ${AniListAuth.REDIRECT_URI}, and is handy when you're already logged in to AniList there.",
             )
         } else {
-            Hint(
+            CardNote(
                 "This build has no AniList client ID, so set one up first (it takes two minutes, see \"Your AniList client\" " +
                     "below). Or import your list by user name without logging in.",
-                error = true,
+                color = MaterialTheme.colorScheme.error,
             )
         }
 
         var showPaste by rememberSaveable { mutableStateOf(false) }
-        TextButton(onClick = { showPaste = !showPaste }, modifier = Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = { showPaste = !showPaste }, modifier = Modifier.padding(horizontal = 4.dp)) {
             Text(if (showPaste) "Hide token login" else "Log in with a token instead")
         }
         if (showPaste) {
@@ -308,7 +304,7 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
                 TextButton(onClick = { vm.stopFollowing() }) { Text("Stop") }
             }
         }
-        Hint(
+        CardNote(
             if (state.loggedIn) {
                 "Copies someone's public list into your library. Logged in, the changes are also saved to your AniList account."
             } else {
@@ -334,7 +330,7 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
             FilterChip(selected = !replace, onClick = { replace = false }, label = { Text("Merge") })
             FilterChip(selected = replace, onClick = { replace = true }, label = { Text("Replace my library") })
         }
-        Hint(
+        CardNote(
             if (replace) {
                 "Replace: the library becomes a copy of that list; shows not on it are removed."
             } else {
@@ -356,7 +352,7 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
 private fun ClientIdSection(state: AniListUiState, vm: AniListViewModel) {
     val context = LocalContext.current
     SectionCard("Your AniList client") {
-        Hint(
+        CardNote(
             if (state.hasBuiltInClientId) {
                 "This build comes with a client, so logging in needs no setup. Set your own only if the built-in one stops working."
             } else {
@@ -368,7 +364,7 @@ private fun ClientIdSection(state: AniListUiState, vm: AniListViewModel) {
         }
         Step(2, "Name it anything (e.g. Nagare). As the redirect URL, enter:")
         CopyRow(AniListAuth.REDIRECT_URI)
-        Hint("Or, to log in by pasting a token, AniList's own page:")
+        CardNote("Or, to log in by pasting a token, AniList's own page:")
         CopyRow(AniListAuth.PIN_REDIRECT_URI)
         Step(3, "Save. AniList shows the client's ID, a number. Paste it here and save.")
         val invalid = state.userClientId.isNotBlank() && !AniListAuth.isValidClientId(state.userClientId)
@@ -402,16 +398,6 @@ private fun CopyRow(value: String) {
         Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
         HintIconButton(Icons.Outlined.ContentCopy, "Copy $value", { copyToClipboard(context, "AniList", value) })
     }
-}
-
-@Composable
-private fun Hint(text: String, error: Boolean = false) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-    )
 }
 
 internal fun openInBrowser(context: Context, url: String) {

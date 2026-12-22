@@ -5,31 +5,27 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -39,15 +35,23 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.downloads.DownloadIndex
 import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.ListHeading
+import io.github.cyberowl7.nagare.ui.components.MessageBox
+import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.ShowRow
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import java.util.UUID
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,8 +60,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import javax.inject.Inject
 
 /** A download that's queued or running. */
 data class QueuedDownload(
@@ -84,6 +86,8 @@ data class DownloadsState(
     val kept: List<KeptDownload> = emptyList(),
     /** What the kept downloads take on disk, each torrent counted once. */
     val keptBytes: Long = 0,
+    /** The shows listed, for their covers; one that isn't known on this device is missing. */
+    val shows: Map<Int, Anime> = emptyMap(),
 )
 
 /**
@@ -115,6 +119,7 @@ class DownloadsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val engine: TorrentEngine,
     private val index: DownloadIndex,
+    private val catalog: CatalogRepository,
 ) : ViewModel() {
     private val work = WorkManager.getInstance(context)
 
@@ -134,7 +139,8 @@ class DownloadsViewModel @Inject constructor(
             val present = kept.map { it.entry.infoHash }.toSet()
             index.prune { it in present }
         }
-        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt }, keptBytes = keptBytes)
+        val shows = (queued.mapNotNull { it.anilistId } + kept.map { it.entry.anilistId }).distinct().mapNotNull { catalog.cached(it) }.associateBy { it.id }
+        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt }, keptBytes = keptBytes, shows = shows)
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState())
 
     private fun queuedOf(info: WorkInfo, manual: Boolean): QueuedDownload {
@@ -180,38 +186,26 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
     var deleting by remember { mutableStateOf<KeptDownload?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Downloads") },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-        )
+        ScreenBar("Downloads", onBack)
+        if (state.loaded && state.queued.isEmpty() && state.kept.isEmpty()) {
+            MessageBox(
+                "Nothing downloaded yet. Download episodes from a show page (the download button next to Play), " +
+                    "or turn on automatic downloads of new episodes in Settings → Notifications.",
+            )
+            return@Column
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (state.loaded && state.queued.isEmpty() && state.kept.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        "Nothing downloaded yet. Download episodes from a show page (the download button next to Play), " +
-                            "or turn on automatic downloads of new episodes in Settings → Notifications.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
             if (state.queued.isNotEmpty()) {
                 item(key = "h-queued") { ListHeading("Downloading") }
-                items(state.queued, key = { "q-${it.id}" }) { q -> QueuedRow(q, onCancel = { vm.cancel(q.id) }) }
+                items(state.queued, key = { "q-${it.id}" }) { q -> QueuedRow(q, state.shows[q.anilistId], onCancel = { vm.cancel(q.id) }) }
             }
             if (state.kept.isNotEmpty()) {
                 item(key = "h-kept") { ListHeading("On this device · ${formatBytes(state.keptBytes)}") }
                 items(state.kept, key = { "k-${it.entry.infoHash}-${it.entry.anilistId}-${it.entry.episode}" }) { k ->
-                    KeptRow(k, onPlay = { onPlay(k.entry.anilistId, k.entry.episode) }, onDelete = { deleting = k })
+                    KeptRow(k, state.shows[k.entry.anilistId], onPlay = { onPlay(k.entry.anilistId, k.entry.episode) }, onDelete = { deleting = k })
                 }
                 item(key = "note") {
-                    Text(
-                        "Downloads live in the torrent cache: its limit (Settings → Storage) applies, oldest first.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                    QuietText("Downloads live in the torrent cache: its limit (Settings → Storage) applies, oldest first.", Modifier.padding(16.dp))
                 }
             }
         }
@@ -239,40 +233,38 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
 }
 
 @Composable
-private fun QueuedRow(q: QueuedDownload, onCancel: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(q.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                when {
-                    q.running && q.progress != null -> "${(q.progress * 100).toInt()}%"
-                    q.running -> "Starting…"
-                    q.manual -> "Waiting for a connection"
-                    else -> "Waiting for Wi-Fi"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (q.running) {
-                val p = q.progress
-                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-            }
+private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
+    val (title, episode) = splitTitle(q.title)
+    val state = when {
+        q.running && q.progress != null -> "${(q.progress * 100).toInt()}%"
+        q.running -> "Starting…"
+        q.manual -> "Waiting for a connection"
+        else -> "Waiting for Wi-Fi"
+    }
+    ShowRow(show, title, trailing = { HintIconButton(Icons.Filled.Close, "Cancel download", onCancel) }) {
+        QuietText(listOfNotNull(episode, state).joinToString(" · "))
+        if (q.running) {
+            val line = Modifier.fillMaxWidth().padding(top = 6.dp)
+            if (q.progress != null) LinearProgressIndicator(progress = { q.progress }, modifier = line) else LinearProgressIndicator(line)
         }
-        HintIconButton(Icons.Filled.Close, "Cancel download", onCancel)
     }
 }
 
 @Composable
-private fun KeptRow(k: KeptDownload, onPlay: () -> Unit, onDelete: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun KeptRow(k: KeptDownload, show: Anime?, onPlay: () -> Unit, onDelete: () -> Unit) {
+    val (title, episode) = splitTitle(k.entry.title)
+    ShowRow(
+        show,
+        title,
+        Modifier.clickable(onClickLabel = "Play", onClick = onPlay),
+        trailing = { HintIconButton(Icons.Outlined.Delete, "Delete download", onDelete, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(k.entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(formatBytes(k.bytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        HintIconButton(Icons.Filled.Delete, "Delete download", onDelete)
+        QuietText(listOfNotNull(episode, formatBytes(k.bytes)).joinToString(" · "))
     }
+}
+
+/** A download's title in two: "Show · Episode 3" is the show, and which episode (null for a movie). */
+internal fun splitTitle(title: String): Pair<String, String?> {
+    val at = title.lastIndexOf(" · Episode ")
+    return if (at < 0) title to null else title.take(at) to title.substring(at + 3)
 }

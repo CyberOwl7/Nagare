@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
-import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.copyToClipboard
 
 /** Shows how the last run ended, from [io.github.cyberowl7.nagare.CrashLog], with ways to pass it on. */
 @Composable

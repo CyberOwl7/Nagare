@@ -1,20 +1,12 @@
 package io.github.cyberowl7.nagare.ui.discover
 
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -36,10 +28,12 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.BrowseRoute
-import io.github.cyberowl7.nagare.ui.components.LocalUiDims
 import io.github.cyberowl7.nagare.ui.components.MessageBox
-import io.github.cyberowl7.nagare.ui.components.PlaceholderRail
 import io.github.cyberowl7.nagare.ui.components.PosterCard
+import io.github.cyberowl7.nagare.ui.components.PosterGrid
+import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.metaLine
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,7 +44,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class BrowseState(
     val title: String = "",
@@ -113,24 +106,18 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
     val grid = rememberLazyGridState()
     // Load the next page when the last rows come into view.
     val nearEnd by remember {
-        derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - 6 } ?: false }
+        derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= grid.layoutInfo.totalItemsCount - NEXT_PAGE } ?: false }
     }
     // Also when a page arrived and the end is still in view (a short page, a tall screen).
     LaunchedEffect(nearEnd, state.fetched) { if (nearEnd && state.error == null) vm.loadMore() }
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(state.title) },
-            navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
-        )
+        ScreenBar(state.title, onBack)
         when {
             state.items.isEmpty() && state.error != null -> MessageBox(state.error!!, actionLabel = "Retry", onAction = vm::loadMore)
-            state.items.isEmpty() && state.loading -> PlaceholderRail(count = 3)
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(LocalUiDims.current.gridMin),
+            else -> PosterGrid(
+                PaddingValues(16.dp),
                 state = grid,
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                placeholders = if (!state.loading) 0 else if (state.items.isEmpty()) FULL_PAGE else NEXT_PAGE,
             ) {
                 items(state.items, key = { it.id }) { anime ->
                     PosterCard(
@@ -141,7 +128,6 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
                         badge = if (anime.id in state.inLibrary) "In library" else null,
                     )
                 }
-                if (state.loading) item(span = { GridItemSpan(maxLineSpan) }) { PlaceholderRail(count = 3) }
                 // A later page failed (offline, rate-limited): say so, instead of the list just ending.
                 state.error?.let { error ->
                     item(span = { GridItemSpan(maxLineSpan) }) { MessageBox(error, actionLabel = "Retry", onAction = vm::loadMore) }
@@ -150,3 +136,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
         }
     }
 }
+
+/** Placeholders shown while the first page loads, and at the end of the list while the next one does. */
+private const val FULL_PAGE = 18
+private const val NEXT_PAGE = 6
