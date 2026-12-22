@@ -3,6 +3,46 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.24 - 2026-12-22
+
+### Added
+- Player: swipe the "Skip opening/ending" prompt sideways to put it away for that part of the episode. The "Next episode"
+  prompt near the end can be swiped away too, and doesn't pop up over an ending you chose to watch.
+
+### Changed
+- Schedule: scrolling back to earlier days no longer moves the page when they load. What's on screen stays where it
+  is, and the earlier days are there to scroll on to.
+- Player: double tapping the left or right side seeks 5 s instead of 10. Settings → Player gestures still offers 10 s.
+- Player: a cleaner look. The top bar keeps subtitles, save frame and lock, with everything else under ⋮; the seek bar
+  is slimmer and split where chapters start; prompts and pop-ups share one dark style.
+- A cleaner look throughout: tighter text, one accent colour instead of pink next to purple, quieter headings, and
+  flatter floating bars. What scrolls under the bars fades out, and the header's buttons no longer sit in a box.
+- Settings, AniList and Networks group their options on cards, one per section.
+- Show page: score, airing status and studio on one plain line, the episode counter in its own pill, and one tick per
+  watched episode instead of two.
+- The floating "Continue watching" bar shows just the show and where you left off.
+- Stream list: seeders are written out, and streams that should play smoothly are marked in their own colour.
+
+### Fixed
+- Skipping a little back or forward keeps every subtitle on screen when lines overlap, for SRT, WebVTT and the Static ASS
+  renderer; before, only the latest one came back. Subtitles with a delay set are kept the same way.
+- A subtitle already on screen where you resume, seek to or recover from an error now shows at once (MKV files);
+  before, it only showed after skipping back past its start.
+- Subtitles are drawn again after seeking while paused, and after turning the screen back on while paused.
+- Seeking in an MKV lands on a video keyframe even when the file also indexes its subtitles, so the picture doesn't have
+  to wait for the next one.
+- Player: the time bubble shown while dragging the seek bar no longer runs off the right edge.
+- Resuming or seeking in an MKV no longer hangs for minutes, or fails, when the data of an earlier subtitle doesn't
+  arrive: playback goes on without that line after about 5 seconds.
+- Seeking with subtitles off, or with a subtitle file of your own, no longer loads the video's earlier subtitles first.
+- Loading another subtitle file or episode can't show a line left over from the one before.
+- Schedule, All shows: no crash when AniList lists the same episode twice, and "Earlier · last N days" says how many
+  days it really has.
+- Discover loads row by row when AniList can't finish everything in one request, instead of showing an error.
+- Pulling to refresh, searching and opening a show no longer wait behind the same or other background refreshes.
+- Addons whose answers start with a byte order mark work again.
+- A torrent whose removal fails no longer counts as in use until the app restarts, so its files can be cleared.
+
 ## 0.7.23 - 2026-12-20
 
 ### Added
