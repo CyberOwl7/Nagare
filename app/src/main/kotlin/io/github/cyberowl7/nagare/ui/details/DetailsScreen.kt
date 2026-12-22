@@ -482,7 +482,7 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                FilledTonalButton(onClick = { menu = true }, shape = MaterialTheme.shapes.medium) {
+                FilledTonalButton(onClick = { menu = true }, modifier = Modifier.height(48.dp), shape = MaterialTheme.shapes.medium) {
                     Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(

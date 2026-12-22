@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,7 +65,7 @@ internal fun Section(title: String) {
         title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 28.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
     )
 }
 
@@ -79,11 +80,17 @@ internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> U
             shape = MaterialTheme.shapes.large,
             // E-ink's cards are the page's own black or white: a line shows where they end.
             border = if (colors.surfaceContainer == colors.background) BorderStroke(1.dp, colors.outlineVariant) else null,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         ) {
             Column(Modifier.padding(vertical = 8.dp), content = content)
         }
     }
+}
+
+/** The line under a page's top bar while something is scrolled beneath it; its space is always there. */
+@Composable
+internal fun BarLine(scrolled: Boolean) {
+    HorizontalDivider(color = if (scrolled) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
 }
 
 /** A row that opens another page. */

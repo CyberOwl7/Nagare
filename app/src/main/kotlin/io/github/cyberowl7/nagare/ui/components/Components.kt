@@ -59,7 +59,7 @@ fun InfoCard(title: String, body: String, action: String, onAction: () -> Unit, 
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
                 body,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )

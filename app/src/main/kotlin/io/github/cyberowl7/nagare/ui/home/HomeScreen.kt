@@ -3,8 +3,6 @@ package io.github.cyberowl7.nagare.ui.home
 import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -26,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -329,6 +328,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val nameMax = maxWidth * 0.4f
                     // Many pages (Library's lists): they get the room, the name goes.
                     val showName = pageItems.size <= 1 || (pageItems.size <= 2 && maxWidth >= NAME_MIN_WIDTH)
                     Row(
@@ -339,7 +339,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         if (showName) {
                             Text(
                                 current.title, style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).weight(1f, fill = false),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).widthIn(max = nameMax),
                             )
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -353,7 +353,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                                     position = { pages.currentPage + pages.currentPageOffsetFraction },
                                     compact = true,
                                     showLabels = !many,
-                                    modifier = if (many) Modifier.clip(androidx.compose.foundation.shape.CircleShape).horizontalScroll(rememberScrollState()) else Modifier,
+                                    scrolls = many,
                                 )
                             }
                         }

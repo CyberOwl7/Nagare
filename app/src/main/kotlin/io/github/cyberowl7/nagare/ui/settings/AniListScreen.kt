@@ -92,7 +92,9 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
                 HintIconButton(Icons.AutoMirrored.Outlined.HelpOutline, "Guide", { openInBrowser(context, ANILIST_GUIDE_URL) })
             },
         )
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        val scroll = rememberScrollState()
+        BarLine(scroll.canScrollBackward)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             AccountCard(state, vm)
             if (!state.loggedIn) {
                 LoginOptions(state, login, onOpenLogin, vm)
@@ -120,7 +122,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
     var confirmDownload by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {

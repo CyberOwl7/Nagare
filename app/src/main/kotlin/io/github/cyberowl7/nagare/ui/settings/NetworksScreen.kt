@@ -55,7 +55,9 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
             title = { Text("Networks & speed") },
             navigationIcon = { HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack) },
         )
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        val scroll = rememberScrollState()
+        BarLine(scroll.canScrollBackward)
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
             val current = state.current
             val profile = state.profile
             val outlook = state.outlook

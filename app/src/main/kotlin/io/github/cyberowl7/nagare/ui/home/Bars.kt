@@ -16,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -101,6 +103,8 @@ fun PillTabBar(
     showLabels: Boolean = true,
     /** Smaller, for the header row. */
     compact: Boolean = false,
+    /** Scrolls sideways inside the pill, whose ends stay in place, when the entries don't fit. */
+    scrolls: Boolean = false,
 ) {
     val bounds = remember(items) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val highlight = MaterialTheme.colorScheme.primaryContainer
@@ -114,7 +118,8 @@ fun PillTabBar(
         val mode = if (showLabels) tabLabelMode(maxWidth, labelWidths, compact) else TabLabels.IconsOnly
         BarSurface {
             Row(
-                Modifier.padding(if (compact) COMPACT_BAR_PADDING else BAR_PADDING).drawBehind {
+                Modifier.then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                    .padding(if (compact) COMPACT_BAR_PADDING else BAR_PADDING).drawBehind {
                     val at = (position?.invoke() ?: selected.toFloat()).coerceIn(0f, (items.size - 1).coerceAtLeast(0).toFloat())
                     val from = bounds[floor(at).toInt()] ?: return@drawBehind
                     val to = bounds[ceil(at).toInt()] ?: from
@@ -200,8 +205,9 @@ internal fun barOutline() = BorderStroke(1.dp, MaterialTheme.colorScheme.outline
 internal fun Modifier.barScrim(top: Boolean): Modifier {
     val page = MaterialTheme.colorScheme.background
     val stops = remember(page, top) {
-        val solid = listOf(0f to page.copy(alpha = 0.96f), 0.6f to page.copy(alpha = 0.85f), 1f to page.copy(alpha = 0f))
-        (if (top) solid else solid.map { (at, color) -> 1f - at to color }.reversed()).toTypedArray()
+        // The header holds plain text and icons, so it stays solid for longer; the bottom bars have their own surface.
+        if (top) arrayOf(0f to page.copy(alpha = 0.96f), 0.6f to page.copy(alpha = 0.85f), 1f to page.copy(alpha = 0f))
+        else arrayOf(0f to page.copy(alpha = 0f), 0.5f to page.copy(alpha = 0.5f), 1f to page.copy(alpha = 0.92f))
     }
     return background(Brush.verticalGradient(*stops))
 }

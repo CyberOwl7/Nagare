@@ -172,6 +172,7 @@ fun SettingsScreen(
             }
             return@Column
         }
+        BarLine(list.canScrollBackward)
         // Lazy: only the sections on screen are built, so the page slides in without a first-frame stall.
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
             // In the order of SETTINGS_LAYOUT (SettingsSearch.kt), which the search and "Go to section" follow.
