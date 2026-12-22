@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil3.ImageLoader
@@ -10,6 +11,8 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import dagger.hilt.android.HiltAndroidApp
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackupRunner
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
@@ -23,6 +26,7 @@ import io.github.cyberowl7.nagare.notify.ReleaseNotifier
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -55,6 +59,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject lateinit var okHttp: dagger.Lazy<OkHttpClient>
 
+    @Inject lateinit var autoBackup: dagger.Lazy<AutoBackupRunner>
+
     /** Runs artwork downloads; set from Settings in [onCreate], without blocking start-up to read them. */
     private val artworkDispatcher = Dispatcher().also { limitArtwork(it, AppSettings().rateLimits.artworkParallel) }
 
@@ -65,6 +71,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         super.attachBaseContext(base)
         // A restore staged in Settings → Data replaces the database and settings before anything opens them.
         BackupManager.applyPending(base)
+        // And a database that's gone or was found damaged comes back from its automatic copy.
+        runCatching { AutoBackups.repairAtStart(base) }.onFailure { Log.e("NagareBackup", "Couldn't repair the database", it) }
     }
 
     override fun onCreate() {
@@ -95,6 +103,12 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
                 limitArtwork(artworkDispatcher, it.artworkParallel)
             }
         }
+        // The automatic copies: once the start is over (an update may have changed things), and each time Nagare is left.
+        appScope.launch {
+            delay(AUTO_BACKUP_DELAY_MS)
+            autoBackup.get().run()
+        }
+        registerActivityLifecycleCallbacks(LeavingScreen { appScope.launch { autoBackup.get().run() } })
         // Keep the release watcher in line with Settings → Notifications; check at once after a change.
         appScope.launch {
             settings.settings.map { it.alerts }.distinctUntilChanged().collect { alerts -> releaseScheduler.apply(alerts) }
@@ -120,6 +134,8 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             .build()
 
     companion object {
+        private const val AUTO_BACKUP_DELAY_MS = 15_000L
+
         /**
          * Artwork's HTTP client: the app's, so it's paced like everything else (RequestPacer), but without its HTTP
          * cache (Coil keeps its own, and artwork would push API responses out of it), and with its own [dispatcher]

@@ -29,6 +29,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.core.data.AppSettings
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
@@ -40,6 +41,7 @@ import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
+import io.github.cyberowl7.nagare.ui.RecoveryDialogs
 import io.github.cyberowl7.nagare.ui.components.AppFormats
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalSpoilerBlur
@@ -58,6 +60,8 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var debugMode: DebugMode
     @Inject lateinit var updates: UpdateChecker
+
+    @Inject lateinit var autoBackups: AutoBackups
 
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
                         NagareNavHost(controller, current, continueShow)
                         val update by updates.offer.collectAsStateWithLifecycle()
                         update?.let { UpdateDialog(it, onDismiss = updates::dismiss) }
+                        RecoveryDialogs(autoBackups)
                         var crash by remember { mutableStateOf<String?>(null) }
                         LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.pending(context) } }
                         crash?.let { report ->

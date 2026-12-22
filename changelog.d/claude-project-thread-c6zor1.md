@@ -1,4 +1,5 @@
 ### Added
+- Automatic copies of everything Nagare keeps: library, progress, history, addons, settings, network profiles, the AniList login, player choices per show and the list of downloads. If something gets damaged, Nagare goes back to the newest good copy by itself and says so.
 - The show page has a Retry button when it couldn't be loaded.
 - Settings search finds "Fill black bars", "Count as watched after", "Fewest seeders" and "Media notification".
 
@@ -9,6 +10,8 @@
 - Setting a completed show to Rewatching starts its progress over.
 
 ### Fixed
+- A damaged settings file no longer keeps Nagare from opening, and a damaged database is no longer deleted.
+- Restoring an old backup no longer sends the AniList changes that were waiting in it over newer ones.
 - Changes saved without AniList ("only here") are no longer undone by the next sync.
 - An incomplete answer from AniList no longer empties the library.
 - Playing an episode right after its batch torrent was dropped (e.g. a cancelled preload) no longer fails with "Torrent metadata missing".

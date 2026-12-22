@@ -2,9 +2,7 @@ package io.github.cyberowl7.nagare.core.data.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import androidx.work.WorkManager
 import dagger.Module
@@ -15,6 +13,8 @@ import dagger.hilt.components.SingletonComponent
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.KeystoreSecretCipher
+import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
+import io.github.cyberowl7.nagare.core.data.backup.BackupManager
 import io.github.cyberowl7.nagare.core.data.db.AddonDao
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeDao
@@ -61,8 +61,10 @@ annotation class NetworkPrefs
 @InstallIn(SingletonComponent::class)
 object DataModule {
     @Provides @Singleton
-    fun database(@ApplicationContext context: Context): NagareDatabase =
-        Room.databaseBuilder(context, NagareDatabase::class.java, "nagare.db").build()
+    fun database(@ApplicationContext context: Context, backups: AutoBackups): NagareDatabase =
+        Room.databaseBuilder(context, NagareDatabase::class.java, BackupManager.DB_NAME)
+            .openHelperFactory(backups.database.openHelperFactory())
+            .build()
 
     @Provides fun animeDao(db: NagareDatabase): AnimeDao = db.animeDao()
     @Provides fun episodeDao(db: NagareDatabase): EpisodeDao = db.episodeDao()
@@ -73,26 +75,23 @@ object DataModule {
     @Provides fun addonDao(db: NagareDatabase): AddonDao = db.addonDao()
 
     @Provides @Singleton @SettingsStore
-    fun settingsStore(@ApplicationContext context: Context): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("settings") }
+    fun settingsStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("settings", "settings")
 
     @Provides @Singleton
     fun settingsDataStore(@SettingsStore store: DataStore<Preferences>): DataStore<Preferences> = store
 
     @Provides @Singleton @AccountPrefs
-    fun accountDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("account") }
+    fun accountDataStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("account", "AniList login", secret = true)
 
     @Provides @Singleton @NetworkPrefs
-    fun networkDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
-        PreferenceDataStoreFactory.create { context.preferencesDataStoreFile("networks") }
+    fun networkDataStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("networks", "network profiles")
 
     @Provides @Singleton
     fun speedTest(http: OkHttpClient) = SpeedTestClient(http)
 
     @Provides @Singleton
-    fun accountStore(@ApplicationContext context: Context, @AccountPrefs store: DataStore<Preferences>): AccountStore =
-        AccountStore(store, KeystoreSecretCipher(context))
+    fun accountStore(@ApplicationContext context: Context, @AccountPrefs store: DataStore<Preferences>, backups: AutoBackups): AccountStore =
+        AccountStore(store, KeystoreSecretCipher(context, backups.loginKeyCopy))
 
     @Provides @Singleton
     fun aniList(http: OkHttpClient, accounts: AccountStore): AniListClient = AniListClient(http, { accounts.token() })
