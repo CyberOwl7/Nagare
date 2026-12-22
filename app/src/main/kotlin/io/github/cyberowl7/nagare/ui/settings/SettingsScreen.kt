@@ -37,12 +37,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -175,11 +173,10 @@ fun SettingsScreen(
             return@Column
         }
         // Lazy: only the sections on screen are built, so the page slides in without a first-frame stall.
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
             // In the order of SETTINGS_LAYOUT (SettingsSearch.kt), which the search and "Go to section" follow.
             item(key = "group-Look & feel") { GroupHeading("Look & feel") }
-            item(key = "Theme") { Column {
-                Section("Theme")
+            item(key = "Theme") { SectionCard("Theme") {
                 ChoiceRow("Light or dark", ThemeMode.entries, s.themeMode, ::themeLabel) { m -> vm.update { setThemeMode(m) } }
                 ColourPicker(s.colourTheme, s.hemisphere, dark = isAppInDarkTheme(s.themeMode)) { c -> vm.update { setColourTheme(c) } }
                 if (s.colourTheme == ColourTheme.SEASONAL) {
@@ -202,8 +199,7 @@ fun SettingsScreen(
                     hint = "Thumbnails and descriptions of episodes you haven't watched, so they don't spoil them",
                 ) { v -> vm.update { setSpoilerBlur(v) } }
             } }
-            item(key = "Home") { Column {
-                Section("Home screen")
+            item(key = "Home") { SectionCard("Home screen") {
                 ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
                     vm.update { setTabBarPosition(p) }
                 }
@@ -247,10 +243,8 @@ fun SettingsScreen(
                     }
                     OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
                 }
-
             } }
-            item(key = "Schedule") { Column {
-                Section("Schedule")
+            item(key = "Schedule") { SectionCard("Schedule") {
                 SwitchRow(
                     "Closest airing at the bottom",
                     s.scheduleBottomUp,
@@ -268,8 +262,7 @@ fun SettingsScreen(
                     hint = "How far back the schedule goes; loaded only when you scroll to them",
                 ) { v -> vm.update { setSchedulePastDays(v) } }
             } }
-            item(key = "Region") { Column {
-                Section("Region")
+            item(key = "Region") { SectionCard("Region") {
                 val context = LocalContext.current
                 // The phone's own setting, not the one chosen here: that's what "like the phone" would give.
                 val phoneFormat = remember(context) { AppFormats(use24h = android.text.format.DateFormat.is24HourFormat(context)) }
@@ -288,47 +281,33 @@ fun SettingsScreen(
                         else -> example
                     }
                 }) { v -> vm.update { setDateStyle(v) } }
-
             } }
             item(key = "group-Your list") { GroupHeading("Your list") }
-            item(key = "AniList") { Column {
-                Section("AniList")
+            item(key = "AniList") { SectionCard("AniList") {
                 val account = state.account
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onOpenAniList).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            when {
-                                account == null -> "Connect AniList"
-                                account.needsReauth -> "Log in to AniList again"
-                                else -> "Logged in as ${account.name}"
-                            },
-                        )
-                        Text(
-                            when {
-                                account == null -> "Log in, or import a public list by user name"
-                                account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
-                                state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
-                                else -> "Sync, download your list, import another"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (account?.needsReauth == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
-
+                LinkRow(
+                    when {
+                        account == null -> "Connect AniList"
+                        account.needsReauth -> "Log in to AniList again"
+                        else -> "Logged in as ${account.name}"
+                    },
+                    when {
+                        account == null -> "Log in, or import a public list by user name"
+                        account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
+                        state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
+                        else -> "Sync, download your list, import another"
+                    },
+                    onOpenAniList,
+                    hintColor = if (account?.needsReauth == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } }
-            item(key = "Notifications") { Column {
-                Section("Notifications")
+            item(key = "Notifications") { SectionCard("Notifications") {
                 val a = s.alerts
                 Text(
                     "For airing shows in your library. Turn them off for one show with the bell on its page or in the schedule.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 SwitchRow("When an episode airs", a.onAir, hint = "From AniList's airing schedule") { v -> vm.update { setAlertOnAir(v) } }
                 ChoiceRow("Remind me before it airs", listOf(0, 15, 30, 60, 180), a.remindBeforeMinutes, ::leadLabel) { v ->
@@ -374,19 +353,12 @@ fun SettingsScreen(
                     OutlinedButton(onClick = vm::checkReleasesNow, enabled = a.enabled) { Text("Check now") }
                     OutlinedButton(onClick = onOpenSchedule) { Text("Schedule") }
                 }
-
             } }
             item(key = "group-Watching") { GroupHeading("Watching") }
-            item(key = "Stream sources") { Column {
-                Section("Stream sources")
-                Text(
-                    "${state.addonCount} addon(s) installed",
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAddons).padding(16.dp),
-                )
-
+            item(key = "Stream sources") { SectionCard("Stream sources") {
+                LinkRow("Stremio addons", if (state.addonCount == 0) "None yet: add one to find streams" else "${state.addonCount} installed", onOpenAddons)
             } }
-            item(key = "Streams") { Column {
-                Section("Streams")
+            item(key = "Streams") { SectionCard("Streams") {
                 ChoiceRow("Preferred maximum quality", Quality.entries.filter { it != Quality.UNKNOWN && it != Quality.P360 && it != Quality.P576 }, s.stream.maxQuality, { it.label }) { q ->
                     vm.update { setMaxQuality(q) }
                 }
@@ -395,10 +367,8 @@ fun SettingsScreen(
                 TextSetting("Preferred release groups", s.stream.preferredGroups.joinToString(", "), hint = "Comma separated, best first") { v ->
                     vm.update { setPreferredGroups(v.split(',').map { it.trim() }.filter { it.isNotEmpty() }) }
                 }
-
             } }
-            item(key = "Playback") { Column {
-                Section("Playback")
+            item(key = "Playback") { SectionCard("Playback") {
                 SwitchRow(
                     "Start the best stream right away",
                     s.autoPickStream,
@@ -420,10 +390,8 @@ fun SettingsScreen(
                 ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
                     vm.update { setSubtitleRenderMode(m) }
                 }
-
             } }
-            item(key = "Player gestures") { Column {
-                Section("Player gestures")
+            item(key = "Player gestures") { SectionCard("Player gestures") {
                 val g = s.gestures
                 fun set(v: PlayerGestures) = vm.update { setPlayerGestures(v) }
                 SwitchRow(GestureLabels.SWIPES, g.swipes, hint = "Off: no swipe does anything (taps, hold and pinch still work)") { v ->
@@ -433,8 +401,7 @@ fun SettingsScreen(
                 SwitchRow(GestureLabels.MIDDLE_DOUBLE_TAP, g.middleDoubleTapPlays) { v -> set(g.copy(middleDoubleTapPlays = v)) }
                 SwitchRow(GestureLabels.PINCH, g.pinchZoom) { v -> set(g.copy(pinchZoom = v)) }
             } }
-            item(key = "Leaving the player") { Column {
-                Section("Leaving the player")
+            item(key = "Leaving the player") { SectionCard("Leaving the player") {
                 ChoiceRow("When Nagare leaves the screen while playing", BackgroundPlay.entries, s.backgroundPlay, ::backgroundLabel) { v ->
                     vm.update { setBackgroundPlay(v) }
                 }
@@ -446,7 +413,7 @@ fun SettingsScreen(
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 SwitchRow("Back goes to picture-in-picture", s.pipOnBack, hint = "While playing; otherwise Back closes the player") { v ->
                     vm.update { setPipOnBack(v) }
@@ -455,10 +422,8 @@ fun SettingsScreen(
                     vm.update { setPipSeekButtons(v) }
                 }
                 ChoiceRow("Seek buttons jump", SEEK_STEP_PRESETS_S, s.seekStepSeconds, { "$it seconds" }) { v -> vm.update { setSeekStepSeconds(v) } }
-
             } }
-            item(key = "Player notification") { Column {
-                Section("Player notification")
+            item(key = "Player notification") { SectionCard("Player notification") {
                 val n = s.notification
                 SwitchRow(
                     "Media notification",
@@ -470,26 +435,11 @@ fun SettingsScreen(
                 SwitchRow("Next episode button", n.nextButton) { v -> vm.update { setPlayerNotification(n.copy(nextButton = v)) } }
                 SwitchRow("Close button", n.stopButton, hint = "Closes the player") { v -> vm.update { setPlayerNotification(n.copy(stopButton = v)) } }
                 SwitchRow("Show artwork", n.artwork, hint = "The show's banner, also on the lock screen") { v -> vm.update { setPlayerNotification(n.copy(artwork = v)) } }
-
             } }
             item(key = "group-Network & storage") { GroupHeading("Network & storage") }
-            item(key = "Torrents") { Column {
-                Section("Torrents")
+            item(key = "Torrents") { SectionCard("Torrents") {
                 SwitchRow("Wi-Fi only", s.wifiOnly) { v -> vm.update { setWifiOnly(v) } }
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onOpenNetworks).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Networks & speed")
-                        Text(
-                            "Measured speed per network, how streams will play on it, and its own limits",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
+                LinkRow("Networks & speed", "Measured speed per network, how streams will play on it, and its own limits", onOpenNetworks)
                 SliderRow("Max connections: ${s.torrent.maxConnections}", s.torrent.maxConnections.toFloat(), 50f..1000f, steps = 18) { v ->
                     vm.update { setMaxConnections(v.roundToInt()) }
                 }
@@ -527,16 +477,14 @@ fun SettingsScreen(
                 ) { v ->
                     vm.update { setKeepFiles(v) }
                 }
-
             } }
-            item(key = "Requests") { Column {
-                Section("Request limits")
+            item(key = "Requests") { SectionCard("Request limits") {
                 Text(
                     "Nagare spaces out its requests so services don't rate-limit it; after a \"too many requests\" " +
                         "answer it waits as long as the service asks. Lower these if you still hit limits.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 val limits = s.rateLimits
                 PresetRow(
@@ -566,37 +514,21 @@ fun SettingsScreen(
                     "Fewer at once loads a list's images in order, top first.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             } }
-            item(key = "Artwork") { Column {
-                Section("Artwork")
+            item(key = "Artwork") { SectionCard("Artwork") {
                 Text(
                     "Covers, banners and episode thumbnails come from AniList and ani.zip. With a free TMDB API key " +
                         "(themoviedb.org → Settings → API), show pages also get TMDB's sharper backdrops.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 TextSetting("TMDB API key or read access token", s.tmdbApiKey) { v -> vm.update { setTmdbApiKey(v) } }
-
             } }
-            item(key = "Storage") { Column {
-                Section("Storage")
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onOpenDownloads).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Downloads")
-                        Text(
-                            "Episodes downloading and on this device, to play or delete",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
+            item(key = "Storage") { SectionCard("Storage") {
+                LinkRow("Downloads", "Episodes downloading and on this device, to play or delete", onOpenDownloads)
                 val torrentLimitMb = if (s.torrent.cacheLimitBytes == Long.MAX_VALUE) 0 else (s.torrent.cacheLimitBytes shr 20).toInt()
                 PresetRow(
                     "Episode cache limit",
@@ -621,11 +553,9 @@ fun SettingsScreen(
                     hint = "Applies after restarting the app",
                 ) { v -> vm.update { setImageCacheMb(v) } }
                 SizeRow("Artwork on disk", disk.images) { vm.clearImageCache() }
-
             } }
             item(key = "group-App") { GroupHeading("App") }
-            item(key = "Data") { Column {
-                Section("Data")
+            item(key = "Data") { SectionCard("Data") {
                 BackupRows(vm)
                 var confirm by remember { mutableStateOf(false) }
                 TextButton(onClick = { confirm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear watch history") }
@@ -638,10 +568,8 @@ fun SettingsScreen(
                         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
                     )
                 }
-
             } }
-            item(key = "Debug") { Column {
-                Section("Debug")
+            item(key = "Debug") { SectionCard("Debug") {
                 SwitchRow(
                     "Debug mode",
                     s.debugMode,
@@ -656,10 +584,8 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     ) { Text("Share debug log") }
                 }
-
             } }
-            item(key = "About") { Column {
-                Section("About")
+            item(key = "About") { SectionCard("About") {
                 Text(
                     "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
                         "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
@@ -817,12 +743,6 @@ private fun renderModeLabel(m: SubtitleRenderMode) = when (m) {
     SubtitleRenderMode.OVERLAY_CANVAS -> "Overlay, CPU"
     SubtitleRenderMode.EFFECTS_OPEN_GL -> "Video effect, GPU"
     SubtitleRenderMode.CUES -> "Static (no animations)"
-}
-
-@Composable
-internal fun Section(title: String) {
-    HorizontalDivider(Modifier.padding(top = 8.dp))
-    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
 }
 
 @Composable

@@ -70,6 +70,7 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -423,7 +424,7 @@ internal fun ScheduleList(
                     "Nothing airs today",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
                 )
             }
         }
@@ -456,11 +457,10 @@ private const val KEY_SEARCH_ROWS = 50
 @Composable
 private fun DayHeading(day: LocalDate) {
     val formats = LocalFormats.current
-    Text(
+    ListHeading(
         formats.day(day).let { label -> formats.date(day).let { date -> if (label == date) date else "$label · $date" } },
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
+        // Only today stands out.
+        color = if (day == LocalDate.now(formats.zone)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -549,7 +549,7 @@ private fun AiringRow(
                 Icon(
                     if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
                     contentDescription = if (muted) "Alerts off" else "Alerts on",
-                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

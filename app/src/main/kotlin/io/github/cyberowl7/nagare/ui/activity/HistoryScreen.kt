@@ -71,12 +71,13 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.select.selectableShow
-import io.github.cyberowl7.nagare.ui.home.COMPACT_ITEM
+import io.github.cyberowl7.nagare.ui.home.BAR_BUTTON
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -198,7 +199,7 @@ fun HistoryActions(button: @Composable (ImageVector, String, () -> Unit) -> Unit
     LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
     if (!linked) return
     if (syncing) {
-        Box(Modifier.size(COMPACT_ITEM), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(BAR_BUTTON), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         }
     } else {
@@ -373,8 +374,8 @@ private fun HistoryRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatsCard(stats: WatchStats, modifier: Modifier = Modifier) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium, modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Stat(formatWatchTime(stats.watchedMs), "watched")
                 Stat(stats.episodes.toString(), if (stats.episodes == 1) "episode" else "episodes")
@@ -420,12 +421,7 @@ internal fun formatPerWeek(perWeek: Double): String {
 
 @Composable
 private fun DayHeader(day: LocalDate) {
-    Text(
-        LocalFormats.current.day(day),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-    )
+    ListHeading(LocalFormats.current.day(day))
 }
 
 @Composable

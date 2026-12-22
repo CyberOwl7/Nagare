@@ -1,6 +1,5 @@
 package io.github.cyberowl7.nagare.ui.activity
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,7 +63,7 @@ import io.github.cyberowl7.nagare.ui.select.selectionStripes
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.FastScrollbar
 import io.github.cyberowl7.nagare.ui.components.InfoCard
-import io.github.cyberowl7.nagare.ui.components.Pill
+import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
@@ -216,7 +215,7 @@ fun ActivityScreen(
             }
 
             if (feed.upcoming.isNotEmpty()) {
-                item { SectionHeader("Upcoming", subtitle = "New episodes of shows in your library", action = "Schedule", onAction = onOpenSchedule) }
+                item { SectionHeader("Upcoming", action = "Schedule", onAction = onOpenSchedule) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(feed.upcoming, key = { "c${it.anime.id}" }) { up -> UpcomingCard(up, state.titleLanguage) { onOpen(up.anime.id) } }
@@ -228,12 +227,7 @@ fun ActivityScreen(
                 item { SectionHeader("History") }
                 feed.timeline.forEach { day ->
                     item(key = "d${day.day}") {
-                        Text(
-                            LocalFormats.current.day(day.day),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
-                        )
+                        ListHeading(LocalFormats.current.day(day.day))
                     }
                     items(day.events, key = { "e${day.day}-${it.anime.id}-${it.at}-${it is TimelineEvent.Finished}" }) { event ->
                         TimelineRow(event, state.titleLanguage) { onOpen(event.anime.id) }
@@ -292,11 +286,11 @@ private fun UnfinishedRow(
                 modifier = Modifier.padding(top = 2.dp),
             )
             if (show.behind > 0) {
-                Pill(
+                Text(
                     behindLabel(show.behind),
-                    Modifier.padding(top = 6.dp),
-                    container = MaterialTheme.colorScheme.primaryContainer,
-                    content = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
@@ -309,7 +303,7 @@ private fun UpcomingCard(up: UpcomingEpisode, lang: TitleLanguage, onClick: () -
         up.anime,
         lang,
         onClick,
-        modifier = Modifier.width(124.dp),
+        modifier = Modifier.width(LocalUiDims.current.posterWidth),
         subtitle = "Ep ${up.episode} · ${LocalFormats.current.airing(up.airingAtEpochSec)}",
     )
 }

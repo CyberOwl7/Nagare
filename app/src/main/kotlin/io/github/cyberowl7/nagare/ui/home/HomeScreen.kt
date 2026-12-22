@@ -3,7 +3,6 @@ package io.github.cyberowl7.nagare.ui.home
 import io.github.cyberowl7.nagare.ui.components.Hint
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.Orientation
@@ -69,7 +68,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -325,6 +323,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .onSizeChanged { if (it.height > 0) topSpace = with(density) { it.height.toDp() } }
                     .graphicsLayer { translationY = -barShift * size.height }
+                    .barScrim(top = true)
                     .statusBarsPadding().padding(horizontal = 12.dp, vertical = HEADER_PAD),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -358,23 +357,21 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                                 )
                             }
                         }
-                        BarSurface {
-                            Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                when (current) {
-                                    HomeTab.ACTIVITY -> {
-                                        if (ActivityPage.entries.getOrNull(activityPager.currentPage) == ActivityPage.HISTORY) {
-                                            HistoryActions(button = { icon, label, onClick -> BarButton(icon, label, onClick) })
-                                        }
-                                        BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (current) {
+                                HomeTab.ACTIVITY -> {
+                                    if (ActivityPage.entries.getOrNull(activityPager.currentPage) == ActivityPage.HISTORY) {
+                                        HistoryActions(button = { icon, label, onClick -> BarButton(icon, label, onClick) })
                                     }
-                                    HomeTab.DISCOVER -> BarButton(Icons.Filled.Tune, "Customize feed") { editingFeed = true }
-                                    HomeTab.LIBRARY -> LibraryActions(librarySort, { librarySort = it }, actions.openAniList, button = { icon, label, onClick -> BarButton(icon, label, onClick) })
+                                    BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
                                 }
-                                if (current == HomeTab.DISCOVER && searchOpen) BarButton(Icons.Filled.Close, "Close search") { searchOpen = false }
-                                else if (current == HomeTab.LIBRARY && librarySearchOpen) BarButton(Icons.Filled.Close, "Close search", ::closeLibrarySearch)
-                                else BarButton(Icons.Filled.Search, if (current == HomeTab.LIBRARY) "Search your lists" else "Search", ::openSearch)
-                                BarButton(Icons.Filled.Settings, "Settings", actions.openSettings)
+                                HomeTab.DISCOVER -> BarButton(Icons.Filled.Tune, "Customize feed") { editingFeed = true }
+                                HomeTab.LIBRARY -> LibraryActions(librarySort, { librarySort = it }, actions.openAniList, button = { icon, label, onClick -> BarButton(icon, label, onClick) })
                             }
+                            if (current == HomeTab.DISCOVER && searchOpen) BarButton(Icons.Filled.Close, "Close search") { searchOpen = false }
+                            else if (current == HomeTab.LIBRARY && librarySearchOpen) BarButton(Icons.Filled.Close, "Close search", ::closeLibrarySearch)
+                            else BarButton(Icons.Filled.Search, if (current == HomeTab.LIBRARY) "Search your lists" else "Search", ::openSearch)
+                            BarButton(Icons.Filled.Settings, "Settings", actions.openSettings)
                         }
                     }
                 }
@@ -392,6 +389,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .onSizeChanged { bottomSpace = with(density) { it.height.toDp() } }
                     .graphicsLayer { translationY = (if (selection.active) 0f else barShift) * size.height } // Read here: draw only, no recomposition per frame.
+                    .barScrim(top = false)
                     .navigationBarsPadding().padding(bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -459,11 +457,12 @@ private val ListStatus.icon
 @Composable
 private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () -> Unit, onPlay: () -> Unit, onDismiss: () -> Unit) {
     Surface(
+        onClick = onOpen,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        tonalElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).shadow(6.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp)).clickable(onClick = onOpen),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = barOutline(),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -473,11 +472,10 @@ private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () ->
                     show.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
                 )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("Continue watching", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         nextEpisodeLine(show),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

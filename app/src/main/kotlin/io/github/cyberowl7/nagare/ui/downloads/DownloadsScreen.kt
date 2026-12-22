@@ -46,8 +46,8 @@ import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.formatBytes
-import io.github.cyberowl7.nagare.ui.settings.Section
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -197,11 +197,11 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
                 }
             }
             if (state.queued.isNotEmpty()) {
-                item(key = "h-queued") { Section("Downloading") }
+                item(key = "h-queued") { ListHeading("Downloading") }
                 items(state.queued, key = { "q-${it.id}" }) { q -> QueuedRow(q, onCancel = { vm.cancel(q.id) }) }
             }
             if (state.kept.isNotEmpty()) {
-                item(key = "h-kept") { Section("On this device · ${formatBytes(state.keptBytes)}") }
+                item(key = "h-kept") { ListHeading("On this device · ${formatBytes(state.keptBytes)}") }
                 items(state.kept, key = { "k-${it.entry.infoHash}-${it.entry.anilistId}-${it.entry.episode}" }) { k ->
                     KeptRow(k, onPlay = { onPlay(k.entry.anilistId, k.entry.episode) }, onDelete = { deleting = k })
                 }
