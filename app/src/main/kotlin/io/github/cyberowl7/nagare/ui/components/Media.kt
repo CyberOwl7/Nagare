@@ -169,7 +169,7 @@ fun SectionHeader(
 ) {
     Row(
         // As tall with a button as without, so every section starts the same distance below its heading.
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 16.dp, bottom = if (subtitle == null) 4.dp else 8.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {

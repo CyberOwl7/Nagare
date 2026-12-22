@@ -50,6 +50,7 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.ShowRow
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import io.github.cyberowl7.nagare.ui.components.splitTitle
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -262,10 +263,4 @@ private fun KeptRow(k: KeptDownload, show: Anime?, onPlay: () -> Unit, onDelete:
     ) {
         QuietText(listOfNotNull(episode, formatBytes(k.bytes)).joinToString(" · "))
     }
-}
-
-/** A download's title in two: "Show · Episode 3" is the show, and which episode (null for a movie). */
-internal fun splitTitle(title: String): Pair<String, String?> {
-    val at = title.lastIndexOf(" · Episode ")
-    return if (at < 0) title to null else title.take(at) to title.substring(at + 3)
 }

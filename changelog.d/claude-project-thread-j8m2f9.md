@@ -20,6 +20,6 @@
 - Large text and small phones: titles, buttons, times, statistics and the rating stars no longer wrap mid-word, get cut
   off or squeeze each other. Thumbnails shrink to leave room for the text.
 - The header's page names no longer vanish while swiping between pages.
-- Player: a long title is cut in the middle, so the episode number stays readable on a narrow screen.
+- Player: on a narrow screen the episode number has moved to the second line, so a long title no longer pushes it out.
 - Settings: a slider's value updates while dragging, not only after letting go.
 - Reminder notifications say "airs tomorrow 18:00" instead of "airs Tomorrow 18:00".

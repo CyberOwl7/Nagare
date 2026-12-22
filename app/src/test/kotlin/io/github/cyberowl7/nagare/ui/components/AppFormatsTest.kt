@@ -105,4 +105,11 @@ class AppFormatsTest {
         assertThat(airing(26, 18)).isEqualTo("tomorrow 18:00")
         assertThat(airing(28, 18)).isEqualTo("Sat 18:00")
     }
+
+    @Test
+    fun `a title splits into the show and its episode`() {
+        assertThat(splitTitle("Show · Episode 3")).isEqualTo("Show" to "Episode 3")
+        assertThat(splitTitle("A · Episode of Life · Episode 12")).isEqualTo("A · Episode of Life" to "Episode 12")
+        assertThat(splitTitle("Glass Harbor")).isEqualTo("Glass Harbor" to null)
+    }
 }

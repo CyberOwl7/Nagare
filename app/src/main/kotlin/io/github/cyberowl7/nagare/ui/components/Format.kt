@@ -170,3 +170,9 @@ fun timeLeftLabel(progress: EpisodeProgress?): String? {
 }
 
 fun episodeRange(from: Int, to: Int): String = if (from == to) "Episode $from" else "Episodes $from–$to"
+
+/** What's played or downloaded, in two: "Show · Episode 3" is the show, and which episode (null for a movie). */
+internal fun splitTitle(title: String): Pair<String, String?> {
+    val at = title.lastIndexOf(" · Episode ")
+    return if (at < 0) title to null else title.take(at) to title.substring(at + 3)
+}

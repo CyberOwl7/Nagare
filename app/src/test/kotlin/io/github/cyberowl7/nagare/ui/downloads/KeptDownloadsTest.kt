@@ -45,11 +45,4 @@ class KeptDownloadsTest {
         val (kept, _) = keptDownloads(listOf(ep("batch", 1, 5 * gb))) { gb }
         assertThat(kept.single().bytes).isEqualTo(gb)
     }
-
-    @Test
-    fun `a title splits into the show and its episode`() {
-        assertThat(splitTitle("Show · Episode 3")).isEqualTo("Show" to "Episode 3")
-        assertThat(splitTitle("A · Episode of Life · Episode 12")).isEqualTo("A · Episode of Life" to "Episode 12")
-        assertThat(splitTitle("Glass Harbor")).isEqualTo("Glass Harbor" to null)
-    }
 }

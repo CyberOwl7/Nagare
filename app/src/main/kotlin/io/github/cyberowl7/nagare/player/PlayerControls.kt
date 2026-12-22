@@ -126,6 +126,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.splitTitle
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -419,13 +420,15 @@ fun TopBar(
         // Room for the back button and at least ~140 dp of title; every action is a 48 dp button.
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = menu.filter { it.pinned }.take(fit - 1)
+        // On a narrow screen the episode goes on the second line, so a long name doesn't push it out.
+        val (show, episode) = if (maxWidth < NARROW_BAR) splitTitle(title) else title to null
+        val line = listOfNotNull(episode, subtitle?.takeIf { it.isNotEmpty() }).joinToString(" · ")
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                // Cut in the middle: the episode is at the end.
-                Text(title, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (!subtitle.isNullOrEmpty()) {
-                    Text(subtitle, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(show, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (line.isNotEmpty()) {
+                    Text(line, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             shown.forEach { a -> HintIconButton(a.icon, a.label, a.run, tint = OnVideo) }
@@ -434,6 +437,8 @@ fun TopBar(
         }
     }
 }
+
+private val NARROW_BAR = 480.dp
 
 /**
  * Play/pause with the seek steps on a ring around it, like a dial: forward runs clockwise from the top
