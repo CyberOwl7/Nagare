@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -35,21 +38,25 @@ import kotlin.math.roundToInt
  * while [playing] (at most [MAX_FPS]), the frame shown is copied from [surface] into a small bitmap (PixelCopy scales
  * it on the GPU), blurred and lightly smoothed over time on the CPU ([AmbientBlur]), and drawn stretched over the
  * screen and dimmed. No cross-fades (they dimmed the picture between updates, so it pulsed) and no full-screen GPU blur.
- * The video's surface covers it where the picture is, so it only shows in the bars. Paused, it copies once and stops.
+ * The video's surface covers it where the picture is, so it only shows in the bars. Paused, it copies once and stops;
+ * while the picture fills the screen (zoomed in, or a screen of its shape) there are no bars, and nothing is copied.
  */
 @Composable
 fun AmbientBackdrop(surface: () -> SurfaceView?, playing: Boolean, frameRate: () -> Float, modifier: Modifier = Modifier) {
     val frames = remember { AmbientFrames() }
     DisposableEffect(Unit) { onDispose { frames.release() } }
+    var screen by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(playing) {
         while (true) {
             val view = surface()
-            if (view != null && view.holder.surface?.isValid == true && view.width > 0) frames.capture(view)
+            // Paused, also behind a picture that fills the screen: zooming out then shows bars, and nothing copies again.
+            val needed = !playing || view?.fills(screen) != true
+            if (needed && view != null && view.holder.surface?.isValid == true && view.width > 0) frames.capture(view)
             if (!playing) break
             delay(frameIntervalMs(frameRate()))
         }
     }
-    Canvas(modifier.fillMaxSize()) {
+    Canvas(modifier.fillMaxSize().onSizeChanged { screen = it }) {
         val bitmap = frames.front // a state: each new frame redraws (only this layer)
         if (bitmap != null) {
             drawImage(
@@ -62,6 +69,13 @@ fun AmbientBackdrop(surface: () -> SurfaceView?, playing: Boolean, frameRate: ()
         drawRect(Color.Black.copy(alpha = DIM))
     }
 }
+
+/** Whether this picture, centred on a [screen] and zoomed and moved by its scale and translation, leaves no bar. */
+private fun View.fills(screen: IntSize): Boolean =
+    fillsAxis(width * scaleX, translationX, screen.width) && fillsAxis(height * scaleY, translationY, screen.height)
+
+/** Whether a picture [size] px long, moved by [offset] from the middle, covers [screen] px (a pixel short is no bar). */
+internal fun fillsAxis(size: Float, offset: Float, screen: Int): Boolean = screen > 0 && size / 2 - abs(offset) >= screen / 2f - 1
 
 /** Time between copies: one per video frame, between [MIN_FPS] and [MAX_FPS] (30 when the rate isn't known). */
 internal fun frameIntervalMs(fps: Float): Long {

@@ -76,6 +76,7 @@ class CatalogRepository @Inject constructor(
         val now = System.currentTimeMillis()
         details[id]?.takeIf { !forceRefresh && now - it.first < DETAILS_TTL_MS }?.let { return it.second }
         val fresh = aniList.details(id)
+        details.values.removeIf { now - it.first >= DETAILS_TTL_MS }
         details[id] = now to fresh
         cache(listOf(fresh.anime))
         return fresh

@@ -100,7 +100,10 @@ class StreamRepository @Inject constructor(
         // A partial result never replaces a complete one.
         val existing = cached(anilistId, episode)
         if (!results.complete && existing?.complete == true) return
-        recent[anilistId to episode] = System.currentTimeMillis() to results
+        val now = System.currentTimeMillis()
+        // Lists too old to use would stay until the app closes: hundreds of streams for every episode opened.
+        recent.values.removeIf { now - it.first >= CACHE_MS }
+        recent[anilistId to episode] = now to results
     }
 
     /** Asks the addons, and keeps the answer in [recent]. */

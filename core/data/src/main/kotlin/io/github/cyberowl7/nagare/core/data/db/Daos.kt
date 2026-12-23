@@ -162,6 +162,9 @@ interface ProgressDao {
     @Upsert
     suspend fun upsert(progress: EpisodeProgressEntity)
 
+    @Upsert
+    suspend fun upsertAll(progress: List<EpisodeProgressEntity>)
+
     @Query("DELETE FROM episode_progress WHERE anilistId = :anilistId")
     suspend fun deleteForAnime(anilistId: Int)
 
@@ -263,6 +266,9 @@ data class WatchEventRow(
 interface WatchEventDao {
     @androidx.room.Insert
     suspend fun insert(event: WatchEventEntity): Long
+
+    @androidx.room.Insert
+    suspend fun insertAll(events: List<WatchEventEntity>)
 
     @Transaction
     @Query("SELECT * FROM watch_events ORDER BY at DESC, id DESC LIMIT :limit")

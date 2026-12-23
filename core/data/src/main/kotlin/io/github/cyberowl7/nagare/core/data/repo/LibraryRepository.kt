@@ -14,10 +14,15 @@ import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,7 +51,7 @@ class LibraryRepository @Inject constructor(
 ) {
     val library: Flow<List<LibraryItem>> = libraryDao.observeAll().map { rows ->
         rows.map { LibraryItem(it.entry.toModel(), it.anime?.toModel()) }
-    }
+    }.flowOn(Dispatchers.Default) // Discover reads it on the main thread, and a list can hold a thousand shows
 
     /** Each listed show's status, by AniList id; lighter than [library] when only membership or status matters. */
     val statuses: Flow<Map<Int, ListStatus>> = libraryDao.observeStatuses().map { rows ->
@@ -119,47 +124,52 @@ class LibraryRepository @Inject constructor(
         finishedNow && existing?.watched != true
     }
 
-    /** Marks [episode] watched by hand (from the episode list); [sync] false keeps it off AniList. */
-    suspend fun markWatched(anime: Anime, episode: Int, sync: Boolean = true) {
+    /**
+     * Applies marks made by hand in the episode list ([marks]: episode to watched) as one change: one save of the list
+     * entry and one sync, however many episodes. [sync] false keeps it off AniList. Runs to its end even when the
+     * caller is cancelled (the page closed right after Save), so the episodes and the list never disagree.
+     */
+    suspend fun mark(anime: Anime, marks: Map<Int, Boolean>, sync: Boolean = true) = withContext(NonCancellable) {
+        if (marks.isEmpty()) return@withContext
         catalog.cache(listOf(anime))
-        val existing = playbackMutex.withLock {
-            val row = progressDao.get(anime.id, episode)
-            progressDao.upsert(
-                EpisodeProgressEntity(
-                    anilistId = anime.id,
-                    episode = episode,
-                    positionMs = row?.positionMs ?: 0,
-                    durationMs = row?.durationMs ?: 0,
-                    watched = true,
-                    updatedAt = System.currentTimeMillis(),
-                    streamKey = row?.streamKey,
-                ),
+        playbackMutex.withLock {
+            val now = System.currentTimeMillis()
+            val rows = progressDao.observeForAnime(anime.id).first().associateBy { it.episode }
+            progressDao.upsertAll(
+                marks.mapNotNull { (episode, watched) ->
+                    val row = rows[episode]
+                    when {
+                        !watched -> row?.copy(watched = false, positionMs = 0, updatedAt = now)
+                        row != null -> row.copy(watched = true, updatedAt = now)
+                        else -> EpisodeProgressEntity(anime.id, episode, positionMs = 0, durationMs = 0, watched = true, updatedAt = now, streamKey = null)
+                    }
+                },
             )
-            row
+            val (watched, unwatched) = marks.keys.sorted().filter { (rows[it]?.watched == true) != marks[it] }.partition { marks[it] == true }
+            history.recordAll(anime, WatchEventType.MARKED_WATCHED, watched, synced = sync)
+            history.recordAll(anime, WatchEventType.MARKED_UNWATCHED, unwatched, synced = sync)
+            val current = libraryDao.get(anime.id)?.toModel()
+            val updated = ProgressRules.afterMarks(current, anime.id, marks, anime.length, now) ?: return@withLock
+            save(updated, sync)
+            recordIfCompleted(anime, current, updated, sync)
         }
-        if (existing?.watched != true) history.record(anime, WatchEventType.MARKED_WATCHED, episode, synced = sync)
-        onEpisodeFinished(anime, episode, sync)
     }
 
-    suspend fun markUnwatched(anime: Anime, episode: Int, sync: Boolean = true) {
-        val existing = playbackMutex.withLock {
-            val row = progressDao.get(anime.id, episode) ?: return
-            progressDao.upsert(row.copy(watched = false, positionMs = 0, updatedAt = System.currentTimeMillis()))
-            row
-        }
-        if (existing.watched) history.record(anime, WatchEventType.MARKED_UNWATCHED, episode, synced = sync)
-    }
-
-    private suspend fun onEpisodeFinished(anime: Anime, episode: Int, sync: Boolean = true) {
+    private suspend fun onEpisodeFinished(anime: Anime, episode: Int) {
         val current = libraryDao.get(anime.id)?.toModel()
-        val total = anime.episodes ?: if (anime.isMovie) 1 else null
-        val updated = ProgressRules.afterEpisodeFinished(current, anime.id, episode, total, System.currentTimeMillis())
+        val updated = ProgressRules.afterEpisodeFinished(current, anime.id, episode, anime.length, System.currentTimeMillis())
             ?: return
-        save(updated, sync)
-        if (updated.status == ListStatus.COMPLETED && current?.status != ListStatus.COMPLETED) {
-            history.record(anime, WatchEventType.SEASON_FINISHED, episode, if (total != null) "$total episodes" else null, synced = sync)
-        }
+        save(updated)
+        recordIfCompleted(anime, current, updated)
     }
+
+    private suspend fun recordIfCompleted(anime: Anime, before: LibraryEntry?, after: LibraryEntry, sync: Boolean = true) {
+        if (after.status != ListStatus.COMPLETED || before?.status == ListStatus.COMPLETED) return
+        history.record(anime, WatchEventType.SEASON_FINISHED, after.progress, anime.length?.let { if (it == 1) "1 episode" else "$it episodes" }, synced = sync)
+    }
+
+    /** How many episodes the show has, when that's known. */
+    private val Anime.length: Int? get() = episodes ?: if (isMovie) 1 else null
 
     /** Sets the list status ([sync] false: only in Nagare's library, not sent to AniList). */
     suspend fun setStatus(anime: Anime, status: ListStatus, sync: Boolean = true) {
@@ -180,15 +190,7 @@ class LibraryRepository @Inject constructor(
     suspend fun setProgress(anime: Anime, progress: Int, sync: Boolean = true) {
         catalog.cache(listOf(anime))
         val current = libraryDao.get(anime.id)?.toModel()
-        val total = anime.episodes
-        val clamped = if (total != null) progress.coerceIn(0, total) else progress.coerceAtLeast(0)
-        val status = when {
-            total != null && clamped >= total -> ListStatus.COMPLETED
-            // Moved back from the end (an episode unmarked): watching again, not completed.
-            current == null || current.status == ListStatus.PLANNING || current.status == ListStatus.COMPLETED -> ListStatus.CURRENT
-            else -> current.status
-        }
-        save(LibraryEntry(anime.id, status, clamped, current?.score, System.currentTimeMillis()), sync)
+        save(ProgressRules.withProgress(current, anime.id, progress, anime.episodes, System.currentTimeMillis()), sync)
     }
 
     /**

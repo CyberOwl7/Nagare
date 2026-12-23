@@ -356,7 +356,7 @@ private fun DetailsContent(
             item { SectionHeader("Related") }
             item { PosterRail(related, lang, { onOpen(it.id) }, subtitle = { it.format.label }) }
         }
-        val recs = details?.recommendations.orEmpty().map { it.anime }
+        val recs = details?.recommendations.orEmpty().map { it.anime }.distinctBy { it.id }
         if (recs.isNotEmpty()) {
             item { SectionHeader("More like this") }
             item { PosterRail(recs, lang, { onOpen(it.id) }, subtitle = { it.starScore }) }

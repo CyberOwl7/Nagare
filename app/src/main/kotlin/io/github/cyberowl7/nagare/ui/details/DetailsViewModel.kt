@@ -319,14 +319,7 @@ class DetailsViewModel @Inject constructor(
     fun saveStaged(sync: Boolean) {
         val changes = _staged.value
         _staged.update { emptyMap() }
-        withAnime { anime ->
-            for ((ep, _) in changes.filterValues { it }.toSortedMap()) library.markWatched(anime, ep, sync)
-            for (ep in changes.filterValues { !it }.keys.sortedDescending()) {
-                library.markUnwatched(anime, ep, sync)
-                // Counted by the list's progress too: move it back, or the episode would stay watched.
-                if ((state.value.entry?.progress ?: 0) >= ep) library.setProgress(anime, ep - 1, sync)
-            }
-        }
+        withAnime { library.mark(it, changes, sync) }
     }
 
     private fun DetailsState.playbackTitle(anime: Anime, episode: Int) =

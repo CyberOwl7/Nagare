@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.model
 
 import java.text.Normalizer
+import kotlin.math.abs
 
 /**
  * How closely a search matches a show's titles: romaji, English and native together, any part of any of them,
@@ -51,7 +52,9 @@ class TitleQuery(raw: String) {
 
         /** Lower case, accents dropped, punctuation turned into single spaces: "Re:Zero − Starting Life" → "re zero starting life". */
         fun normalize(s: String): String {
-            val decomposed = Normalizer.normalize(s, Normalizer.Form.NFD).lowercase()
+            // Plain ASCII, as most titles are, has no accents to take apart: a search normalizes every show on the device.
+            val ascii = s.all { it.code < 0x80 }
+            val decomposed = (if (ascii) s else Normalizer.normalize(s, Normalizer.Form.NFD)).lowercase()
             val out = StringBuilder(decomposed.length)
             var space = false
             var base = ' '.code
@@ -74,7 +77,7 @@ class TitleQuery(raw: String) {
                     space = true
                 }
             }
-            return Normalizer.normalize(out, Normalizer.Form.NFC)
+            return if (ascii) out.toString() else Normalizer.normalize(out, Normalizer.Form.NFC)
         }
 
         private fun fold(s: String): String = LONG_VOWELS.fold(s) { acc, (from, to) -> acc.replace(from, to) }
@@ -135,8 +138,8 @@ class TitleQuery(raw: String) {
                     0.0
                 } else {
                     // A typo in the whole word, or in the part typed so far.
-                    val whole = editDistance(q, t)
-                    val prefix = if (t.length > q.length) editDistance(q, t.substring(0, q.length)) else whole
+                    val whole = editDistance(q, t, allowed)
+                    val prefix = if (t.length > q.length) editDistance(q, t.substring(0, q.length), allowed) else whole
                     when {
                         whole <= allowed -> 0.75 * (1 - whole.toDouble() / maxOf(q.length, t.length))
                         prefix <= allowed -> 0.6 * (1 - prefix.toDouble() / q.length)
@@ -162,8 +165,8 @@ class TitleQuery(raw: String) {
             val qc = q.compact
             if (qc.length < 4) return 0.0
             val allowed = allowedEdits(qc.length) + qc.length / 10
-            val whole = editDistance(qc, t.compact)
-            val prefix = if (t.compact.length > qc.length) editDistance(qc, t.compact.substring(0, qc.length)) else whole
+            val whole = editDistance(qc, t.compact, allowed)
+            val prefix = if (t.compact.length > qc.length) editDistance(qc, t.compact.substring(0, qc.length), allowed) else whole
             return when {
                 whole <= allowed -> 0.7 * (1 - whole.toDouble() / maxOf(qc.length, t.compact.length))
                 prefix <= allowed -> 0.6 * (1 - prefix.toDouble() / qc.length)
@@ -177,22 +180,32 @@ class TitleQuery(raw: String) {
             else -> 2
         }
 
-        /** Edits (insert, delete, replace, swap two neighbours) between [a] and [b]. */
-        internal fun editDistance(a: String, b: String): Int {
+        /**
+         * Edits (insert, delete, replace, swap two neighbours) between [a] and [b]. Past [max] it stops counting and
+         * returns some number above it: a search compares its words with every title, and hardly any come close.
+         */
+        internal fun editDistance(a: String, b: String, max: Int = Int.MAX_VALUE - 1): Int {
             if (a == b) return 0
+            if (abs(a.length - b.length) > max) return max + 1
             if (a.isEmpty()) return b.length
             if (b.isEmpty()) return a.length
             var prev2 = IntArray(b.length + 1)
             var prev = IntArray(b.length + 1) { it }
             var cur = IntArray(b.length + 1)
+            var closestBefore = 0
             for (i in 1..a.length) {
                 cur[0] = i
+                var closest = i
                 for (j in 1..b.length) {
                     val cost = if (a[i - 1] == b[j - 1]) 0 else 1
                     var v = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
                     if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) v = minOf(v, prev2[j - 2] + 1)
                     cur[j] = v
+                    closest = minOf(closest, v)
                 }
+                // Every way to the end passes this row or, by a swap, the one before.
+                if (closest > max && closestBefore > max) return max + 1
+                closestBefore = closest
                 val t = prev2
                 prev2 = prev
                 prev = cur

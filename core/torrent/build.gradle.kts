@@ -95,6 +95,12 @@ tasks.withType<Test>().configureEach {
         val file = layout.buildDirectory.file("desktop-native/" + native.entry.substringAfterLast('/')).get().asFile
         systemProperty("libtorrent4j.jni.path", file.absolutePath)
     }
+    // libtorrent replaces the JVM's SIGSEGV handler, and the JVM needs that signal for its null checks: every few runs a
+    // test JVM died of one. The JDK's libjsig keeps both handlers. (Android chains them by itself.)
+    if ("linux" in hostOs) {
+        val signalChaining = File(System.getProperty("java.home"), "lib/libjsig.so")
+        if (signalChaining.isFile) environment("LD_PRELOAD", signalChaining.path)
+    }
     testLogging {
         events("skipped", "failed")
         showStandardStreams = true

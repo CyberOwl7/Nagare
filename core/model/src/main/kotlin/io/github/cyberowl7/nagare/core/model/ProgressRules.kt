@@ -49,6 +49,32 @@ object ProgressRules {
         return current.copy(status = status, progress = episode, updatedAt = now)
     }
 
+    /** The list entry with its progress set to [progress] by hand, within the show's length when that's known. */
+    fun withProgress(current: LibraryEntry?, anilistId: Int, progress: Int, totalEpisodes: Int?, now: Long): LibraryEntry {
+        val clamped = if (totalEpisodes != null) progress.coerceIn(0, totalEpisodes) else progress.coerceAtLeast(0)
+        val status = when {
+            totalEpisodes != null && clamped >= totalEpisodes -> ListStatus.COMPLETED
+            // Moved back from the end (an episode unmarked): watching again, not completed.
+            current == null || current.status == ListStatus.PLANNING || current.status == ListStatus.COMPLETED -> ListStatus.CURRENT
+            else -> current.status
+        }
+        return LibraryEntry(anilistId, status, clamped, current?.score, now)
+    }
+
+    /**
+     * The list entry after episodes were marked by hand ([marks]: episode to watched), or null when it stays as it is.
+     * Watched ones count like [afterEpisodeFinished], in order. Unmarking an episode the progress covers moves the
+     * progress back to before it, or it would still count as watched.
+     */
+    fun afterMarks(current: LibraryEntry?, anilistId: Int, marks: Map<Int, Boolean>, totalEpisodes: Int?, now: Long): LibraryEntry? {
+        val (watched, unwatched) = marks.keys.sorted().partition { marks[it] == true }
+        var entry = current
+        for (episode in watched) entry = afterEpisodeFinished(entry, anilistId, episode, totalEpisodes, now) ?: entry
+        val first = unwatched.firstOrNull()
+        if (first != null && (entry?.progress ?: 0) >= first) entry = withProgress(entry, anilistId, first - 1, totalEpisodes, now)
+        return entry.takeIf { it != current }
+    }
+
     /**
      * How far a show is watched: its list progress, or further when later episodes were watched. On a rewatch
      * (REPEATING) only the list's progress counts: the episodes stay marked from the first time.

@@ -35,6 +35,14 @@ class HistoryRepository @Inject constructor(
         dao.insert(WatchEventEntity(anilistId = anime.id, episode = episode, type = type.name, detail = detail, at = System.currentTimeMillis(), synced = synced))
     }
 
+    /** The same event for several [episodes], in one write. */
+    suspend fun recordAll(anime: Anime, type: WatchEventType, episodes: List<Int>, synced: Boolean = true) {
+        if (episodes.isEmpty()) return
+        if (catalog.cached(anime.id) == null) catalog.cache(listOf(anime))
+        val now = System.currentTimeMillis()
+        dao.insertAll(episodes.map { WatchEventEntity(anilistId = anime.id, episode = it, type = type.name, detail = null, at = now, synced = synced) })
+    }
+
     /** An episode's start, once per sitting: not again when the same episode was started in the last half hour. */
     suspend fun recordStart(anime: Anime, episode: Int) {
         val last = dao.latest(anime.id, episode, WatchEventType.STARTED.name)

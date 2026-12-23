@@ -514,7 +514,8 @@ private fun HeroPager(items: List<Anime>, lang: TitleLanguage, onOpen: (Int) -> 
         LaunchedEffect(pager, items.size) {
             while (true) {
                 delay(HERO_TURN_MS)
-                pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+                // In a job of its own: a dot tapped mid-turn cancels this scroll, which would end the loop for good.
+                launch { pager.animateScrollToPage((pager.currentPage + 1) % items.size) }.join()
             }
         }
     }

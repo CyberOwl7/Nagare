@@ -37,6 +37,32 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun `marks made together end where marking one by one would`() {
+        val starts = listOf(null) + listOf(ListStatus.CURRENT, ListStatus.PLANNING, ListStatus.REPEATING, ListStatus.PAUSED).map { entry(it, 3) } +
+            entry(ListStatus.COMPLETED, 12)
+        for (start in starts) for (total in listOf(12, null)) for (marks in listOf(1..12, 2..3, 5..5, 11..13)) {
+            var oneByOne = start
+            for (ep in marks) oneByOne = ProgressRules.afterEpisodeFinished(oneByOne, 1, ep, total, 9) ?: oneByOne
+            val together = ProgressRules.afterMarks(start, 1, marks.associateWith { true }, total, 9)
+            assertThat(together ?: start).isEqualTo(oneByOne)
+            assertThat(together == null).isEqualTo(oneByOne == start)
+        }
+    }
+
+    @Test
+    fun `unmarking moves the progress back to before the first one it covers`() {
+        val done = entry(ListStatus.COMPLETED, 12).copy(score = 8.0)
+        assertThat(ProgressRules.afterMarks(done, 1, mapOf(12 to false, 10 to false), 12, 9))
+            .isEqualTo(LibraryEntry(1, ListStatus.CURRENT, 9, 8.0, 9))
+        // Past the progress: only the episode's own mark goes.
+        assertThat(ProgressRules.afterMarks(entry(ListStatus.CURRENT, 3), 1, mapOf(5 to false), 12, 9)).isNull()
+        assertThat(ProgressRules.afterMarks(null, 1, mapOf(5 to false), 12, 9)).isNull()
+        // Both ways at once: the watched ones count first.
+        assertThat(ProgressRules.afterMarks(entry(ListStatus.CURRENT, 3), 1, mapOf(6 to true, 2 to false), 12, 9)?.progress).isEqualTo(1)
+        assertThat(ProgressRules.afterMarks(entry(ListStatus.CURRENT, 3), 1, emptyMap(), 12, 9)).isNull()
+    }
+
+    @Test
     fun `next episode respects available count`() {
         assertThat(ProgressRules.nextEpisode(3, 12)).isEqualTo(4)
         assertThat(ProgressRules.nextEpisode(12, 12)).isNull()
