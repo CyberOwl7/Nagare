@@ -33,11 +33,13 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   core:torrent's tests on Linux (2026-12-10), and one of those runs' test JVM died of SIGSEGV; the desktop tests
   use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
 - **Native libraries behind on security fixes (2026-12-23):**
-  - libtorrent4j is built with OpenSSL 3.5.5; 3.5.11 is out. The one serious hole (DTLS, CVE-2026-84782) is out of reach
-    while `Swarm.trackers` drops WebTorrent trackers. To update: `OPENSSL_VERSION` in `scripts/build-libtorrent4j.sh`, then
-    run it on Linux (it needs dl.google.com for the NDK).
-  - The Jellyfin decoder is FFmpeg 6.0 (audio decoders only). Newer ones need a newer Media3, which waits for a stable
-    ass-media 0.6.0.
+  - The committed libtorrent4j has OpenSSL 3.5.5. `scripts/build-libtorrent4j.sh` is set to 3.5.10, the newest 3.5 (the
+    serious DTLS hole, CVE-2026-84782, is fixed since 3.5.9, and out of reach while `Swarm.trackers` drops WebTorrent
+    trackers). Still to do: run it for all four ABIs and commit the libraries.
+  - The Jellyfin decoder is FFmpeg 6.0 (audio decoders only), and its glue code crashes on audio that changes its channels
+    midway. `scripts/build-ffmpeg-decoder.sh` builds a replacement for its native library (FFmpeg 8.1.4, with that
+    fixed) without a newer Media3. Still to do: run it and commit the libraries.
+  - Both need Linux and dl.google.com (NDK); the project's built-in cloud environment blocks it, "Default" allows it.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
 - **Untested on a device (2026-12-14):** the stream recovery paths (re-prepare, reconnect), the downloads' busy wait,
