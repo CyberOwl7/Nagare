@@ -30,22 +30,18 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,10 +72,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.HomeTab
 import io.github.cyberowl7.nagare.core.data.TabBarPosition
-import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.ui.activity.ActivityScreen
@@ -97,10 +93,11 @@ import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
 import io.github.cyberowl7.nagare.ui.discover.BrowseKind
 import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
+import io.github.cyberowl7.nagare.ui.library.LibraryListsBar
 import io.github.cyberowl7.nagare.ui.library.LibraryPage
 import io.github.cyberowl7.nagare.ui.library.LibrarySort
+import io.github.cyberowl7.nagare.ui.library.LibrarySyncButton
 import io.github.cyberowl7.nagare.ui.library.LibraryViewModel
-import io.github.cyberowl7.nagare.ui.library.libraryCounts
 import io.github.cyberowl7.nagare.ui.library.libraryStatuses
 import io.github.cyberowl7.nagare.ui.select.AnimeSelection
 import io.github.cyberowl7.nagare.ui.select.LocalAnimeSelection
@@ -118,6 +115,7 @@ class HomeActions(
     val openSchedule: () -> Unit,
     val addSources: () -> Unit,
     val openAniList: () -> Unit,
+    val openDownloads: () -> Unit,
 )
 
 private enum class ActivityPage { NOW, HISTORY }
@@ -125,8 +123,8 @@ private enum class ActivityPage { NOW, HISTORY }
 /**
  * The start screen (after Ultraviolet's): Discover, Activity and Library as tabs (Activity in the middle), with a
  * floating tab bar of icons (bottom, or top in Settings) that slides away while scrolling down and comes back on scrolling up. One row at the
- * very top holds the tab's name, its pages (Activity: Now and History; Library: its lists) and its actions, so the
- * lists get the rest of the screen. Sideways swipes are split by where they start ([SwipeZones]): the half on the tab
+ * very top holds the tab's name, its pages (Activity: Now and History) and its actions, so the lists get the rest of
+ * the screen; Library's lists are on a line of their own under it. Sideways swipes are split by where they start ([SwipeZones]): the half on the tab
  * bar's side changes tabs, the other the tab's pages; while the bars show, a swipe in their strips always moves pages,
  * even over a row that scrolls sideways ([claimSideSwipes]). Long presses select shows for the action card.
  */
@@ -157,7 +155,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     var librarySort by rememberSaveable { mutableStateOf(LibrarySort.UPDATED) }
     var dismissedContinue by rememberSaveable { mutableStateOf<Int?>(null) }
     val selection = remember { AnimeSelection() }
-    val counts = libraryCounts(libraryVm)
+    // An empty library has no lists to name yet, only somewhere to start.
+    val hasShows = libraryVm.state.collectAsStateWithLifecycle().value.items.isNotEmpty()
 
     fun select(tab: HomeTab) {
         barVisible = true
@@ -216,6 +215,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     )
     val continueVisible = settings.floatingContinue && continueShow != null && continueShow.anime.id != dismissedContinue &&
         current != HomeTab.ACTIVITY && !selection.active
+    // The line of Library's lists, under the header: part of that tab, so it moves sideways with it.
+    var listsSpace by remember { mutableStateOf(LISTS_SPACE) }
     // Bars slide off their edge as a whole: no fading, nothing left half-drawn under the system bars.
     val barShift by animateFloatAsState(if (barVisible) 0f else 1f, Motion.move(), label = "bars")
 
@@ -269,46 +270,67 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 modifier = Modifier.fillMaxSize().nestedScroll(hideOnScroll),
             ) { index ->
                 val tab = tabs[index]
-                HorizontalPager(state = pagesOf(tab), userScrollEnabled = false, modifier = Modifier.fillMaxSize()) { page ->
-                    when (tab) {
-                        HomeTab.ACTIVITY -> when (ActivityPage.entries[page]) {
-                            ActivityPage.NOW -> ActivityScreen(
+                val tabPages = pagesOf(tab)
+                // One node for the page: the pager would lay out two one after the other.
+                Box(Modifier.fillMaxSize()) {
+                    HorizontalPager(state = tabPages, userScrollEnabled = false, modifier = Modifier.fillMaxSize()) { page ->
+                        when (tab) {
+                            HomeTab.ACTIVITY -> when (ActivityPage.entries[page]) {
+                                ActivityPage.NOW -> ActivityScreen(
+                                    onOpen = actions.open,
+                                    onPlay = actions.play,
+                                    onAddSources = actions.addSources,
+                                    onDiscover = { select(HomeTab.DISCOVER) },
+                                    onOpenSettings = actions.openSettings,
+                                    onOpenSchedule = actions.openSchedule,
+                                    onOpenHistory = { selectPage(HomeTab.ACTIVITY, ActivityPage.HISTORY.ordinal) },
+                                    onChooseSource = actions.chooseSource,
+                                    contentPadding = contentPadding,
+                                )
+                                ActivityPage.HISTORY -> HistoryScreen(onOpen = actions.open, contentPadding = contentPadding)
+                            }
+                            HomeTab.DISCOVER -> DiscoverScreen(
                                 onOpen = actions.open,
-                                onPlay = actions.play,
-                                onAddSources = actions.addSources,
-                                onDiscover = { select(HomeTab.DISCOVER) },
-                                onOpenSettings = actions.openSettings,
-                                onOpenSchedule = actions.openSchedule,
-                                onChooseSource = actions.chooseSource,
+                                onBrowse = actions.browse,
+                                searchOpen = searchOpen,
+                                seedQuery = discoverSeed,
+                                onSeedUsed = { discoverSeed = null },
+                                editing = editingFeed,
+                                onEditDone = { editingFeed = false },
                                 contentPadding = contentPadding,
                             )
-                            ActivityPage.HISTORY -> HistoryScreen(onOpen = actions.open, contentPadding = contentPadding)
+                            HomeTab.LIBRARY -> LibraryPage(
+                                page = page,
+                                sort = librarySort,
+                                onOpen = actions.open,
+                                onDiscover = { select(HomeTab.DISCOVER) },
+                                onOpenAniList = actions.openAniList,
+                                contentPadding = if (!hasShows) contentPadding
+                                else PaddingValues(top = topSpace + listsSpace, bottom = contentPadding.calculateBottomPadding()),
+                                onSelectList = { selectPage(HomeTab.LIBRARY, it) },
+                                onSearchDiscover = { q ->
+                                    discoverSeed = q
+                                    searchOpen = true
+                                    select(HomeTab.DISCOVER)
+                                },
+                                vm = libraryVm,
+                            )
                         }
-                        HomeTab.DISCOVER -> DiscoverScreen(
-                            onOpen = actions.open,
-                            onBrowse = actions.browse,
-                            searchOpen = searchOpen,
-                            seedQuery = discoverSeed,
-                            onSeedUsed = { discoverSeed = null },
-                            editing = editingFeed,
-                            onEditDone = { editingFeed = false },
-                            contentPadding = contentPadding,
-                        )
-                        HomeTab.LIBRARY -> LibraryPage(
-                            page = page,
+                    }
+                    if (tab == HomeTab.LIBRARY && hasShows) {
+                        LibraryListsBar(
+                            tabPages.currentPage,
+                            onSelect = { selectPage(HomeTab.LIBRARY, it) },
+                            position = { tabPages.currentPage + tabPages.currentPageOffsetFraction },
                             sort = librarySort,
                             onSort = { librarySort = it },
-                            onOpen = actions.open,
-                            onDiscover = { select(HomeTab.DISCOVER) },
-                            onOpenAniList = actions.openAniList,
-                            contentPadding = contentPadding,
-                            onSelectList = { selectPage(HomeTab.LIBRARY, it) },
-                            onSearchDiscover = { q ->
-                                discoverSeed = q
-                                searchOpen = true
-                                select(HomeTab.DISCOVER)
-                            },
                             vm = libraryVm,
+                            modifier = Modifier
+                                .graphicsLayer { translationY = -barShift * size.height }
+                                .barScrim(top = true)
+                                .padding(top = topSpace)
+                                .onSizeChanged { if (it.height > 0) listsSpace = with(density) { it.height.toDp() } }
+                                .padding(start = 8.dp, end = 12.dp, bottom = 4.dp),
                         )
                     }
                 }
@@ -317,7 +339,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
             val tabItems = tabs.map { PillItem(it.icon, it.title) }
             // Top: the header row (the tab's name, its pages and its actions), and the tab bar when it's on top.
             val pages = pagesOf(current)
-            val pageItems = pageItems(current, counts)
+            val pageItems = pageItems(current)
             Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .onSizeChanged { if (it.height > 0) topSpace = with(density) { it.height.toDp() } }
@@ -329,8 +351,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val nameMax = maxWidth * 0.4f
-                    // Many pages (Library's lists): they get the room, the name goes.
-                    val showName = pageItems.size <= 1 || (pageItems.size <= 2 && maxWidth >= NAME_MIN_WIDTH * density.fontScale)
+                    val showName = pageItems.size <= 1 || maxWidth >= NAME_MIN_WIDTH * density.fontScale
                     Row(
                         Modifier.heightIn(min = HEADER_SPACE - HEADER_PAD * 2),
                         verticalAlignment = Alignment.CenterVertically,
@@ -344,16 +365,12 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             if (pageItems.size > 1) {
-                                // More than three pages: icons only (names read out), scrolling sideways if still too wide.
-                                val many = pageItems.size > 3
                                 PillTabBar(
                                     items = pageItems,
                                     selected = pages.currentPage,
                                     onSelect = { selectPage(current, it) },
                                     position = { pages.currentPage + pages.currentPageOffsetFraction },
                                     compact = true,
-                                    showLabels = !many,
-                                    scrolls = many,
                                 )
                             }
                         }
@@ -361,7 +378,10 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             when (current) {
                                 HomeTab.ACTIVITY -> BarButton(Icons.Outlined.CalendarMonth, "Schedule", actions.openSchedule)
                                 HomeTab.DISCOVER -> BarButton(Icons.Filled.Tune, "Customize feed") { editingFeed = true }
-                                HomeTab.LIBRARY -> Unit // Sorting and syncing are next to the list's name.
+                                HomeTab.LIBRARY -> {
+                                    LibrarySyncButton(libraryVm, actions.openAniList)
+                                    BarButton(Icons.Outlined.Download, "Downloads", actions.openDownloads)
+                                }
                             }
                             if (current == HomeTab.DISCOVER && searchOpen) BarButton(Icons.Filled.Close, "Close search") { searchOpen = false }
                             else if (current == HomeTab.LIBRARY && librarySearchOpen) BarButton(Icons.Filled.Close, "Close search", ::closeLibrarySearch)
@@ -429,24 +449,11 @@ private val HomeTab.icon
         HomeTab.LIBRARY -> Icons.Filled.VideoLibrary
     }
 
-private fun pageItems(tab: HomeTab, counts: Map<ListStatus, Int>): List<PillItem> = when (tab) {
+private fun pageItems(tab: HomeTab): List<PillItem> = when (tab) {
     HomeTab.ACTIVITY -> listOf(PillItem(Icons.Filled.PlayCircle, "Now"), PillItem(Icons.Filled.History, "History"))
     HomeTab.DISCOVER -> listOf(PillItem(Icons.Filled.Explore, "Discover"))
-    HomeTab.LIBRARY -> libraryStatuses.map { status ->
-        val n = counts[status] ?: 0
-        PillItem(status.icon, if (n > 0) "${status.label} $n" else status.label)
-    }
+    HomeTab.LIBRARY -> listOf(PillItem(Icons.Filled.VideoLibrary, "Library")) // Its lists have a line of their own.
 }
-
-private val ListStatus.icon
-    get() = when (this) {
-        ListStatus.CURRENT -> Icons.Filled.PlayCircle
-        ListStatus.PLANNING -> Icons.Filled.WatchLater
-        ListStatus.COMPLETED -> Icons.Filled.CheckCircle
-        ListStatus.PAUSED -> Icons.Filled.PauseCircle
-        ListStatus.DROPPED -> Icons.Filled.Cancel
-        ListStatus.REPEATING -> Icons.Filled.Replay
-    }
 
 /** A floating "continue watching" card: the latest show with episodes left, one tap to play. */
 @Composable
@@ -457,7 +464,7 @@ private fun ContinueBar(show: UnfinishedShow, lang: TitleLanguage, onOpen: () ->
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = barOutline(),
         shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.widthIn(max = 584.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -488,6 +495,7 @@ private val BAR_SPACE = 84.dp
 private val HEADER_PAD = 6.dp
 private val HEADER_SPACE = 60.dp
 private val TOP_TABS_SPACE = 60.dp
+private val LISTS_SPACE = 48.dp
 /** Narrower than this (at normal text size), the header row leaves out the tab's name when it shows pages, so their names fit. */
 private val NAME_MIN_WIDTH = 380.dp
 /** A swipe this fast (per second) moves on a page however far it got. */

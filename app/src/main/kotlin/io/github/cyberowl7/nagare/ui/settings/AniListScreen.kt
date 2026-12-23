@@ -60,6 +60,7 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.changesWaiting
 import io.github.cyberowl7.nagare.ui.components.copyToClipboard
+import io.github.cyberowl7.nagare.ui.components.readableInset
 import io.github.cyberowl7.nagare.ui.components.relativeLabel
 import kotlinx.coroutines.launch
 
@@ -89,7 +90,7 @@ fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewMo
         }
         val scroll = rememberScrollState()
         BarLine(scroll.canScrollBackward)
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = readableInset())) {
             AccountCard(state, vm)
             if (!state.loggedIn) {
                 LoginOptions(state, login, onOpenLogin, vm)
@@ -363,7 +364,7 @@ private fun ClientIdSection(state: AniListUiState, vm: AniListViewModel) {
         CopyRow(AniListAuth.REDIRECT_URI)
         CardNote("Or, to log in by pasting a token, AniList's own page:")
         CopyRow(AniListAuth.PIN_REDIRECT_URI)
-        Step(3, "Save. AniList shows the client's ID, a number. Paste it here and save.")
+        Step(3, "Save. AniList shows the client's ID, a number. Enter it below.")
         val invalid = state.userClientId.isNotBlank() && !AniListAuth.isValidClientId(state.userClientId)
         TextSetting(
             "Client ID",

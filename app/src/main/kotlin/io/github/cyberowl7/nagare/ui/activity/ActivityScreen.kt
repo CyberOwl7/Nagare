@@ -1,11 +1,13 @@
 package io.github.cyberowl7.nagare.ui.activity
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,11 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -63,7 +65,9 @@ import io.github.cyberowl7.nagare.ui.components.InfoCard
 import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
+import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.POSTER_GAP
+import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.RowTime
@@ -75,6 +79,7 @@ import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.episodeRange
 import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.readableInset
 import io.github.cyberowl7.nagare.ui.components.spoiler
 import io.github.cyberowl7.nagare.ui.select.selectableShow
 import io.github.cyberowl7.nagare.ui.select.selectionStripes
@@ -164,6 +169,7 @@ fun ActivityScreen(
     onDiscover: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSchedule: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
     onChooseSource: (Int, Int) -> Unit = { _, _ -> },
     contentPadding: PaddingValues = PaddingValues(bottom = 24.dp),
     vm: ActivityViewModel = hiltViewModel(),
@@ -172,6 +178,8 @@ fun ActivityScreen(
     val feed = state.feed
     val list = rememberLazyListState()
     var showAllUnfinished by rememberSaveable { mutableStateOf(false) }
+    // A tablet has room for two shows side by side.
+    val columns = if (readableInset(TWO_COLUMNS) > 0.dp) 2 else 1
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = contentPadding) {
             if (!state.hasAddons) {
@@ -199,15 +207,38 @@ fun ActivityScreen(
                 val limit = state.continueLimit
                 val capped = limit > 0 && feed.unfinished.size > limit
                 val shown = if (capped && !showAllUnfinished) feed.unfinished.take(limit) else feed.unfinished
-                items(shown, key = { "u${it.anime.id}" }) { show ->
-                    UnfinishedRow(
-                        show,
-                        thumbnail = state.thumbnails[show.anime.id],
-                        lang = state.titleLanguage,
-                        onPlay = { onPlay(show.anime.id, show.nextEpisode) },
-                        onChooseSource = { onChooseSource(show.anime.id, show.nextEpisode) },
-                        onOpen = { onOpen(show.anime.id) },
-                    )
+                // The one watched last stands out; on a tablet it shares its line with the next.
+                item(key = "u${shown[0].anime.id}") {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(POSTER_GAP)) {
+                        shown.take(columns).forEach { show ->
+                            FeaturedShow(
+                                show,
+                                thumbnail = state.thumbnails[show.anime.id],
+                                lang = state.titleLanguage,
+                                onPlay = { onPlay(show.anime.id, show.nextEpisode) },
+                                onChooseSource = { onChooseSource(show.anime.id, show.nextEpisode) },
+                                onOpen = { onOpen(show.anime.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - shown.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                items(shown.drop(columns).chunked(columns), key = { "u${it[0].anime.id}" }) { line ->
+                    Row {
+                        line.forEach { show ->
+                            UnfinishedRow(
+                                show,
+                                thumbnail = state.thumbnails[show.anime.id],
+                                lang = state.titleLanguage,
+                                onPlay = { onPlay(show.anime.id, show.nextEpisode) },
+                                onChooseSource = { onChooseSource(show.anime.id, show.nextEpisode) },
+                                onOpen = { onOpen(show.anime.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
                 if (capped) {
                     item(key = "u-more") {
@@ -228,7 +259,7 @@ fun ActivityScreen(
             }
 
             if (feed.timeline.isNotEmpty()) {
-                item { SectionHeader("History") }
+                item { SectionHeader("History", action = "See all", onAction = onOpenHistory) }
                 feed.timeline.forEach { day ->
                     item(key = "d${day.day}") {
                         ListHeading(LocalFormats.current.day(day.day))
@@ -240,10 +271,77 @@ fun ActivityScreen(
             }
 
             if (state.loaded && feed.unfinished.isEmpty() && feed.upcoming.isEmpty() && feed.timeline.isEmpty()) {
-                item { EmptyActivity(onDiscover) }
+                item {
+                    MessageBox(
+                        "Shows you're watching, new episodes and what you've finished show up here.",
+                        Modifier.padding(top = 40.dp),
+                        "Find something to watch",
+                        onDiscover,
+                        icon = Icons.Outlined.Explore,
+                        title = "Nothing here yet",
+                    )
+                }
             }
         }
         if (state.fastScrollbar) FastScrollbar(list, Modifier.align(Alignment.TopEnd).padding(contentPadding))
+    }
+}
+
+/** The show to go on with, large: tap its picture to play the next episode, or the text to open the show. */
+@Composable
+private fun FeaturedShow(
+    show: UnfinishedShow,
+    thumbnail: String?,
+    lang: TitleLanguage,
+    onPlay: () -> Unit,
+    onChooseSource: () -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+        border = if (colors.surfaceContainer == colors.background) BorderStroke(1.dp, colors.outlineVariant) else null,
+        modifier = modifier,
+    ) {
+        Column(Modifier.selectableShow(show.anime, onOpen)) {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(FEATURED_ASPECT).selectionStripes(show.anime)
+                    .combinedClickable(onClick = onPlay, onLongClick = onChooseSource, onLongClickLabel = "Choose a source"),
+            ) {
+                val art = show.anime.bannerUrl ?: thumbnail
+                Artwork(
+                    art ?: show.anime.coverUrl,
+                    // The banner gives nothing away; the next episode's own thumbnail could.
+                    Modifier.fillMaxSize().spoiler(art != null && art == thumbnail),
+                    show.anime.placeholderColor(colors.surfaceContainerHigh),
+                )
+                PlayMark(show, 52.dp, Modifier.align(Alignment.Center))
+                show.progress?.let { WatchProgress(it.fraction, Modifier.align(Alignment.BottomCenter)) }
+            }
+            val behind: @Composable (Modifier) -> Unit = { place ->
+                if (show.behind > 0) Pill(behindLabel(show.behind), place, container = colors.primaryContainer, content = colors.onPrimaryContainer)
+            }
+            // Large text needs the whole width for the title.
+            val tight = LocalUiDims.current.tight
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(show.anime.title.preferred(lang), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    QuietText(nextEpisodeLine(show), Modifier.padding(top = 2.dp))
+                    if (tight) behind(Modifier.padding(top = 6.dp))
+                }
+                if (!tight) behind(Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+}
+
+/** The play button in the middle of a show's picture. */
+@Composable
+private fun PlayMark(show: UnfinishedShow, size: Dp, modifier: Modifier = Modifier) {
+    Surface(color = Color.Black.copy(alpha = 0.55f), shape = CircleShape, modifier = modifier.size(size)) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}", tint = Color.White, modifier = Modifier.padding(size / 6))
     }
 }
 
@@ -256,9 +354,10 @@ private fun UnfinishedRow(
     onPlay: () -> Unit,
     onChooseSource: () -> Unit,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        Modifier.fillMaxWidth().selectableShow(show.anime, onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().selectableShow(show.anime, onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -272,13 +371,7 @@ private fun UnfinishedRow(
                 Modifier.fillMaxSize().spoiler(thumbnail != null),
                 show.anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
-            Surface(
-                color = Color.Black.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.align(Alignment.Center).size(36.dp),
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode ${show.nextEpisode}", tint = Color.White, modifier = Modifier.padding(6.dp))
-            }
+            PlayMark(show, 36.dp, Modifier.align(Alignment.Center))
             show.progress?.let { WatchProgress(it.fraction, Modifier.align(Alignment.BottomCenter)) }
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -327,20 +420,6 @@ private fun TimelineRow(event: TimelineEvent, lang: TitleLanguage, onClick: () -
     }
 }
 
-@Composable
-private fun EmptyActivity(onDiscover: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Nothing here yet", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Shows you're watching, new episodes and what you've finished show up here.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Button(onClick = onDiscover, modifier = Modifier.padding(top = 20.dp)) { Text("Find something to watch") }
-    }
-}
+/** AniList's banners are wide and low: cut to this, most of one still shows. */
+private const val FEATURED_ASPECT = 2.2f
+private val TWO_COLUMNS = 720.dp

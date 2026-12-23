@@ -49,9 +49,9 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
 - **Artwork and metadata:**
   - Shows, covers, banners, airing schedules and recommendations come from AniList.
   - Episode titles, synopses and thumbnails come from ani.zip.
-  - With your own free TMDB key (Settings → Artwork), show pages also get TMDB's sharper backdrops.
+  - With your own free TMDB key (Settings → Storage), show pages also get TMDB's sharper backdrops.
 - **Light and "follow system" themes**, and optional wallpaper colours (Android 12+), in Settings → Appearance.
-- **Region overrides** (Settings → Region): 12- or 24-hour clock and the date format, independent of the language.
+- **Region overrides** (Settings → Appearance): 12- or 24-hour clock and the date format, independent of the language.
   "Like the phone" follows Android's own 24-hour switch.
 - **Cache limits** (Settings → Storage): presets or any number for kept episodes (or no limit) and for artwork.
 - **New-episode notifications** (Settings → Notifications), for airing shows you're watching or planning:
@@ -74,7 +74,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - **Playback starts as soon as possible:**
     - A show page already fetches the start of the episode its play button would play (and near the end of an
       episode, the next one), so a tap starts it at once. Only the first few MB, only on unmetered networks, and
-      dropped after 10 minutes if unused; it can be turned off (Settings → Torrents).
+      dropped after 10 minutes if unused; it can be turned off (Settings → Network and torrents).
     - A torrent's metadata is kept, so opening it again (another episode of a batch, a rewatch) doesn't wait for
       peers to send it.
     - The pieces the player reads before the first frame come first, in the order it reads them: the file's first
@@ -84,7 +84,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
     - A peer that sits on a request is given up after 8 s and the blocks are asked from others, so a slow peer
       doesn't stall the piece playback waits for.
   - Playback goes through a local HTTP server, which also lets you open a stream in VLC, mpv or any other player.
-  - **Per network** (Settings → Torrents → Networks & speed), Nagare records the speed streams reach and, on
+  - **Per network** (Settings → Network and torrents → Networks & speed), Nagare records the speed streams reach and, on
     request, runs a speed test against Cloudflare's speed-test servers (about 25 MB down and 10 MB up; Cloudflare
     sees your IP address). From that and a torrent's seeders it estimates how each stream will play (a badge in the
     stream list: Smooth, May buffer, Too slow), how many seeders each quality needs, and suggests download and upload

@@ -39,6 +39,7 @@ import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.readableInset
 
 /** Settings → Stream sources: the addons Nagare asks for streams, best first, and adding one by its URL. */
 @Composable
@@ -50,7 +51,7 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
         ScreenBar("Stream sources", onBack) { HintIconButton(Icons.Filled.Refresh, "Refresh manifests", { vm.refresh() }) }
         val scroll = rememberScrollState()
         BarLine(scroll.canScrollBackward)
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = readableInset()).padding(bottom = 24.dp)) {
             SectionCard("Add a source") {
                 CardNote(
                     "Nagare finds streams through Stremio-compatible addons. Paste an addon's manifest URL " +

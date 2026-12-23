@@ -1,9 +1,9 @@
 package io.github.cyberowl7.nagare.ui
 
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -12,13 +12,14 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
 import io.github.cyberowl7.nagare.ui.activity.ScheduleScreen
 import io.github.cyberowl7.nagare.ui.details.DetailsScreen
-import io.github.cyberowl7.nagare.ui.downloads.DownloadsScreen
 import io.github.cyberowl7.nagare.ui.discover.BrowseKind
 import io.github.cyberowl7.nagare.ui.discover.BrowseScreen
+import io.github.cyberowl7.nagare.ui.downloads.DownloadsScreen
 import io.github.cyberowl7.nagare.ui.home.CardFrame
 import io.github.cyberowl7.nagare.ui.home.HomeActions
 import io.github.cyberowl7.nagare.ui.home.HomeScreen
@@ -28,11 +29,17 @@ import io.github.cyberowl7.nagare.ui.settings.AddonsScreen
 import io.github.cyberowl7.nagare.ui.settings.AniListLoginScreen
 import io.github.cyberowl7.nagare.ui.settings.AniListScreen
 import io.github.cyberowl7.nagare.ui.settings.NetworksScreen
+import io.github.cyberowl7.nagare.ui.settings.SettingsLinks
+import io.github.cyberowl7.nagare.ui.settings.SettingsPage
+import io.github.cyberowl7.nagare.ui.settings.SettingsPageScreen
 import io.github.cyberowl7.nagare.ui.settings.SettingsScreen
 import kotlinx.serialization.Serializable
 
 @Serializable object HomeRoute
 @Serializable object SettingsRoute
+
+/** One of Settings' pages ([page] is a [SettingsPage] name), at one of its sections when a search found it. */
+@Serializable data class SettingsPageRoute(val page: String, val section: String? = null)
 @Serializable object ScheduleRoute
 @Serializable data class AddonsRoute(val installUrl: String? = null)
 @Serializable object AniListRoute
@@ -81,6 +88,16 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
             openSchedule = { nav.go(ScheduleRoute) },
             addSources = { nav.go(AddonsRoute()) },
             openAniList = { nav.go(AniListRoute) },
+            openDownloads = { nav.go(DownloadsRoute) },
+        )
+    }
+    val settingsLinks = remember(nav) {
+        SettingsLinks(
+            addons = { nav.go(AddonsRoute()) },
+            schedule = { nav.go(ScheduleRoute) },
+            aniList = { nav.go(AniListRoute) },
+            networks = { nav.go(NetworksRoute) },
+            downloads = { nav.go(DownloadsRoute) },
         )
     }
     // A Surface, not just a background: it also sets the text colour for the screens (as the old Scaffold did).
@@ -104,14 +121,17 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         composable<SettingsRoute> {
             Page({ nav.back() }) {
                 SettingsScreen(
-                    initial = settings,
                     onBack = { nav.back() },
-                    onOpenAddons = { nav.go(AddonsRoute()) },
-                    onOpenSchedule = { nav.go(ScheduleRoute) },
-                    onOpenAniList = { nav.go(AniListRoute) },
-                    onOpenNetworks = { nav.go(NetworksRoute) },
-                    onOpenDownloads = { nav.go(DownloadsRoute) },
+                    onOpen = { page, section -> nav.go(SettingsPageRoute(page.name, section)) },
+                    links = settingsLinks,
+                    initial = settings,
                 )
+            }
+        }
+        composable<SettingsPageRoute> { entry ->
+            val route = entry.toRoute<SettingsPageRoute>()
+            Page({ nav.back() }) {
+                SettingsPageScreen(SettingsPage.valueOf(route.page), route.section, onBack = { nav.back() }, links = settingsLinks, initial = settings)
             }
         }
         composable<DownloadsRoute> { Page({ nav.back() }) { DownloadsScreen(onBack = { nav.back() }, onPlay = play) } }
@@ -126,6 +146,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
                     onBack = { nav.back() },
                     onAddSources = { nav.go(AddonsRoute()) },
                     onOpen = openDetails,
+                    onGenre = { nav.go(BrowseRoute(BrowseKind.GENRE.name, it)) },
                     // Switching seasons replaces the page instead of stacking one page per season.
                     onSwitchSeason = { id ->
                         nav.go(DetailsRoute(id)) { popUpTo<DetailsRoute> { inclusive = true } }

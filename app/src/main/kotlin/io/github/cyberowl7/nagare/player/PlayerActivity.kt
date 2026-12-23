@@ -42,10 +42,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -1542,7 +1546,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun ErrorOverlay(message: String, next: io.github.cyberowl7.nagare.core.model.Stream?, hasOthers: Boolean) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).safeDrawingPadding(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp).widthIn(max = 560.dp)) {
-                Text(message, color = Color.White, textAlign = TextAlign.Center)
+                Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(40.dp), tint = Color.White.copy(alpha = 0.8f))
+                Text("Couldn't play this", Modifier.padding(top = 12.dp), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(message, Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                 if (next != null) {
                     Button(onClick = vm::tryNextBest, modifier = Modifier.padding(top = 16.dp)) {
                         Text("Try ${PlayerViewModel.describe(next)}", maxLines = 1, overflow = TextOverflow.Ellipsis)

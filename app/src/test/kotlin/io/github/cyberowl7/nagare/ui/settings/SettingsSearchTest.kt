@@ -14,12 +14,17 @@ class SettingsSearchTest {
     }
 
     @Test
-    fun `every section is a list item, each once, in the order the search and Go to section scroll by`() {
-        val sections = SETTINGS_LAYOUT.flatMap { g -> g.sections.map { it.key } }
-        assertThat(sections).containsNoDuplicates()
-        // Jumps scroll to an item's index in SETTINGS_ITEM_KEYS, so the page must list exactly those, in that order.
-        val page = File("src/main/kotlin/io/github/cyberowl7/nagare/ui/settings/SettingsScreen.kt").readText()
-        val pageKeys = Regex("""\bitem\(key = "([^"]+)"""").findAll(page).map { it.groupValues[1] }.toList()
-        assertThat(pageKeys).containsExactlyElementsIn(SETTINGS_ITEM_KEYS).inOrder()
+    fun `every page is in Settings' list, each once`() {
+        assertThat(SETTINGS_LAYOUT.flatMap { it.pages }).containsExactlyElementsIn(SettingsPage.entries)
+    }
+
+    @Test
+    fun `every section is an item of its page, each once, in the order the search scrolls by`() {
+        // A found setting's page scrolls to its section's index, so the pages must list exactly these, in this order.
+        val sections = SettingsPage.entries.filterNot { it.hasOwnScreen }.flatMap { p -> p.sections.map { it.key } }
+        val pages = File("src/main/kotlin/io/github/cyberowl7/nagare/ui/settings/SettingsPages.kt").readText()
+        val keys = Regex("""\bitem\(key = "([^"]+)"""").findAll(pages).map { it.groupValues[1] }.toList()
+        assertThat(keys).containsNoDuplicates()
+        assertThat(keys).containsExactlyElementsIn(sections).inOrder()
     }
 }

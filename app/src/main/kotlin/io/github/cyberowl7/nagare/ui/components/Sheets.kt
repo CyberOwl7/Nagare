@@ -6,19 +6,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.DraggableState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,10 +22,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -55,10 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.cyberowl7.nagare.ui.home.Motion
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Moves a card that came in from an edge back towards that edge with the finger: dragging it (or pulling a list in
@@ -239,7 +241,8 @@ fun SlideSheet(visible: Boolean, onDismiss: () -> Unit, content: @Composable Col
             Surface(
                 shape = RoundedCornerShape(topStart = CORNER, topEnd = CORNER),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                // On a tablet a card in the middle, not one as wide as the screen.
+                modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = SHEET_WIDTH).fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars).padding(top = 24.dp)
                     .graphicsLayer { translationY = (1f - shown.value) * size.height + drag.offset }
                     .dismissDrag(drag)
@@ -268,6 +271,7 @@ fun <T : Any> rememberLast(value: T?): T? {
 }
 
 private val CORNER = 28.dp
+private val SHEET_WIDTH = 640.dp
 private const val SCRIM_ALPHA = 0.32f
 /** Moved this far (a share of the card's size), it goes on release. */
 private const val DISMISS_FRACTION = 0.18f
@@ -278,11 +282,20 @@ private val DISMISS_VELOCITY = 1200.dp
  * ([MenuItem]), same behaviour (an item closes it by setting [expanded] false).
  */
 @Composable
-fun MenuSheet(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun MenuSheet(expanded: Boolean, onDismissRequest: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     SlideSheet(expanded, onDismiss = onDismissRequest) {
         // Scrolls when longer than the screen (Settings' sections in landscape); pulled down at its top, it closes.
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) { content() }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+            if (title != null) SheetTitle(title)
+            content()
+        }
     }
+}
+
+/** What a sheet is about, on top of it. */
+@Composable
+fun SheetTitle(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleLarge)
 }
 
 /** One line of a [MenuSheet], with the parameters of Material's DropdownMenuItem. */

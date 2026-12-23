@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +65,7 @@ import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
+import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.RowTime
@@ -235,7 +237,7 @@ private fun ViewPicker(view: HistoryView, onView: (HistoryView) -> Unit, syncing
 private const val NOTHING_RECORDED = "Episodes you start, finish and mark show up here."
 
 private fun LazyListScope.localItems(state: HistoryState, onOpen: (Int) -> Unit) {
-    if (state.local.isEmpty()) item { Note(NOTHING_RECORDED) }
+    if (state.local.isEmpty()) item { MessageBox(NOTHING_RECORDED, Modifier.padding(top = 40.dp), icon = Icons.Filled.History, title = "No history yet") }
     state.local.groupBy { day(it.event.at / 1000) }.forEach { (day, items) ->
         item(key = "ld$day") { DayHeader(day) }
         items(items, key = { "l${it.event.id}" }) { LocalRow(it, state, compact = false, onOpen) }

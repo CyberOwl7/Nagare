@@ -21,19 +21,24 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -66,6 +71,7 @@ import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.LoadError
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PlaceholderRail
 import io.github.cyberowl7.nagare.ui.components.PosterCard
@@ -306,9 +312,10 @@ fun DiscoverScreen(
         }
         val r = state.rows
         val feed = state.feed
+        val hero = remember(r, feed) { if (feed.isVisible(FeedSection.HERO)) heroShows(r.rows[BrowseKind.TRENDING].orEmpty()) else emptyList() }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (r.error != null && r.rows.isEmpty()) {
-                item { MessageBox(r.error, Modifier.padding(top = 48.dp), "Retry", vm::refresh) }
+                item { LoadError(r.error, vm::refresh, Modifier.padding(top = 48.dp)) }
             }
             for (row in feed.visibleRows) {
                 val genre = row.genre
@@ -327,7 +334,6 @@ fun DiscoverScreen(
                     // The hero and "For you" load after the rows below them. Their slots always exist, so the list
                     // stays anchored at the top instead of keeping the first row in view and hiding them above it.
                     FeedSection.HERO -> {
-                        val hero = r.rows[BrowseKind.TRENDING].orEmpty().filter { it.bannerUrl != null }.take(6)
                         item(key = "hero") {
                             when {
                                 hero.isNotEmpty() -> HeroPager(hero, state.titleLanguage, onOpen, swipe = scroll)
@@ -353,17 +359,17 @@ fun DiscoverScreen(
                     FeedSection.GENRES -> if (r.genres.isNotEmpty()) {
                         item(key = "genres-h") { SectionHeader("Genres") }
                         item(key = "genres") {
-                            FlowRow(
-                                Modifier.padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                r.genres.forEach { g -> AssistChip(onClick = { onBrowse(BrowseKind.GENRE, g) }, label = { Text(g) }) }
+                            // Lines a little closer than the usual 48 dp a chip takes: there are many.
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+                                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    r.genres.forEach { g -> AssistChip(onClick = { onBrowse(BrowseKind.GENRE, g) }, label = { Text(g) }) }
+                                }
                             }
                         }
                     }
                     else -> {
                         val kind = section.browseKind
-                        val list = r.rows[kind].orEmpty()
+                        val list = r.rows[kind].orEmpty().let { if (kind == BrowseKind.TRENDING) withoutHero(it, hero) else it }
                         if (r.loading && list.isEmpty()) {
                             item(key = "h$kind") { SectionHeader(kind.title) }
                             item(key = "p$kind") { PlaceholderRail(scroll = scroll) }
@@ -377,6 +383,17 @@ fun DiscoverScreen(
         }
     }
 }
+
+/** The trending shows on the banners: the first ones that have a banner. */
+internal fun heroShows(trending: List<Anime>): List<Anime> = trending.filter { it.bannerUrl != null }.take(6)
+
+/** The trending row without the shows on the banners just above it, unless that leaves too few to be a row. */
+internal fun withoutHero(trending: List<Anime>, hero: List<Anime>): List<Anime> {
+    val onBanners = hero.map { it.id }.toSet()
+    return trending.filter { it.id !in onBanners }.takeIf { it.size >= MIN_ROW } ?: trending
+}
+
+private const val MIN_ROW = 6
 
 private val FeedSection.browseKind: BrowseKind
     get() = when (this) {
@@ -450,8 +467,12 @@ private fun FeedEditor(
 private fun SearchResultsGrid(state: DiscoverState, query: String, onOpen: (Int) -> Unit, padding: PaddingValues) {
     val s = state.search
     when {
-        s.error != null -> MessageBox(s.error)
-        s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox("Nothing found for \"${s.query}\"")
+        s.error != null -> MessageBox(s.error, icon = Icons.Filled.CloudOff, title = "Couldn't search")
+        s.query == query.trim() && s.items.isEmpty() && !s.loading -> MessageBox(
+            "Try part of the title, in English or Japanese.",
+            icon = Icons.Filled.SearchOff,
+            title = "Nothing found for \"${s.query}\"",
+        )
         else -> Box {
             PosterGrid(
                 PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),

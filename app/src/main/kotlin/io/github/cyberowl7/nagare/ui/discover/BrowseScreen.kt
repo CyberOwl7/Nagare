@@ -27,6 +27,7 @@ import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.BrowseRoute
+import io.github.cyberowl7.nagare.ui.components.LoadError
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.PosterGrid
@@ -111,9 +112,9 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
     Column(Modifier.fillMaxSize()) {
         ScreenBar(state.title, onBack)
         when {
-            state.items.isEmpty() && state.error != null -> MessageBox(state.error!!, actionLabel = "Retry", onAction = vm::loadMore)
+            state.items.isEmpty() && state.error != null -> LoadError(state.error!!, vm::loadMore)
             else -> PosterGrid(
-                PaddingValues(16.dp),
+                PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 state = grid,
                 placeholders = if (!state.loading) 0 else if (state.items.isEmpty()) FULL_PAGE else NEXT_PAGE,
             ) {

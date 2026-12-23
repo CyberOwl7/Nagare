@@ -3,18 +3,30 @@ package io.github.cyberowl7.nagare.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,19 +77,57 @@ fun LoadingBox(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
+/**
+ * What a page or list says when there's nothing in it: [message], under an [icon] and a [title] where it's the whole
+ * page, and what to do about it ([actionLabel]).
+ */
 @Composable
-fun MessageBox(message: String, modifier: Modifier = Modifier, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+fun MessageBox(
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    icon: ImageVector? = null,
+    title: String? = null,
+    /** More to do or see, under the button. */
+    more: @Composable ColumnScope.() -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier.fillMaxSize().padding(32.dp),
+        modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (actionLabel != null && onAction != null) {
-            Button(onClick = onAction, modifier = Modifier.padding(top = 16.dp)) { Text(actionLabel) }
+        if (icon != null) {
+            Surface(color = colors.surfaceContainerHigh, contentColor = colors.primary, shape = CircleShape, modifier = Modifier.padding(bottom = 16.dp)) {
+                Icon(icon, null, Modifier.padding(18.dp).size(28.dp))
+            }
         }
+        if (title != null) {
+            Text(title, Modifier.padding(bottom = 4.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        }
+        Text(
+            message,
+            Modifier.widthIn(max = MESSAGE_WIDTH),
+            textAlign = TextAlign.Center,
+            color = colors.onSurfaceVariant,
+            style = if (title != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        )
+        if (actionLabel != null && onAction != null) {
+            Button(onClick = onAction, modifier = Modifier.padding(top = 20.dp)) { Text(actionLabel) }
+        }
+        more()
     }
 }
+
+/** [MessageBox] for something that didn't load: why, and a button to try again. */
+@Composable
+fun LoadError(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    MessageBox(message, modifier, "Retry", onRetry, icon = Icons.Filled.CloudOff, title = "Couldn't load this")
+}
+
+/** Longer lines than this are hard to read (a tablet). */
+private val MESSAGE_WIDTH = 420.dp
 
 /** A small rounded label, e.g. "1080p" or "HEVC". */
 @Composable
@@ -138,6 +188,17 @@ val ListStatus.label: String
         ListStatus.REPEATING -> "Rewatching"
     }
 
+/** The icon that goes with a [ListStatus]'s name in a menu. */
+val ListStatus.icon: ImageVector
+    get() = when (this) {
+        ListStatus.CURRENT -> Icons.Outlined.PlayCircle
+        ListStatus.PLANNING -> Icons.Outlined.WatchLater
+        ListStatus.COMPLETED -> Icons.Outlined.CheckCircle
+        ListStatus.PAUSED -> Icons.Outlined.PauseCircle
+        ListStatus.DROPPED -> Icons.Outlined.Cancel
+        ListStatus.REPEATING -> Icons.Outlined.Replay
+    }
+
 /** How a kind of show is named in the UI. */
 val AnimeFormat.label: String
     get() = when (this) {
@@ -150,9 +211,13 @@ val AnimeFormat.label: String
         AnimeFormat.UNKNOWN -> "Other"
     }
 
-/** "2024 · TV · ★ 86" */
+/** AniList's average as it's shown everywhere: out of 10, as in "★ 8.6"; null while there's none. */
+val Anime.starScore: String?
+    get() = averageScore?.let { "★ ${it / 10}.${it % 10}" }
+
+/** "2024 · TV · ★ 8.6" */
 fun metaLine(anime: Anime): String = listOfNotNull(
     anime.seasonYear?.toString(),
     anime.format.takeIf { it != AnimeFormat.UNKNOWN }?.label,
-    anime.averageScore?.let { "★ $it" },
+    anime.starScore,
 ).joinToString(" · ")

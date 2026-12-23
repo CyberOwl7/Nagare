@@ -20,12 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,13 +33,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.cyberowl7.nagare.ui.components.PlainSlider
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
+import java.util.Locale
 
 /** A line of a [SectionCard]: a setting's name, its value or what it does ([detail]), and what changes it ([trailing]). */
 @Composable
@@ -48,12 +52,14 @@ internal fun SettingRow(
     detail: String?,
     modifier: Modifier = Modifier,
     detailColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) Row(Modifier.padding(end = 16.dp)) { leading() }
         Column(Modifier.weight(1f)) {
             Text(label)
             if (detail != null) QuietText(detail, color = detailColor)
@@ -120,18 +126,21 @@ internal fun <T> MultiChoiceRow(label: String, options: List<T>, selected: Set<T
     }
 }
 
-/** A number: a few usual ones to pick from, or any other under "Custom". [hint] goes with the list. */
+/** A value, mostly a number: a few usual ones to pick from, or any other under
+ * [customLabel]. [hint] goes with the list. */
 @Composable
-internal fun PresetRow(
+internal fun <T> PresetRow(
     label: String,
-    presets: List<Int>,
-    value: Int,
-    format: (Int) -> String,
-    customUnit: String,
-    toCustom: (Int) -> String,
-    fromCustom: (String) -> Int?,
+    presets: List<T>,
+    value: T,
+    format: (T) -> String,
+    customUnit: String?,
+    toCustom: (T) -> String,
+    fromCustom: (String) -> T?,
     hint: String? = null,
-    onSelect: (Int) -> Unit,
+    customLabel: String = "Custom",
+    keyboard: KeyboardType = KeyboardType.Decimal,
+    onSelect: (T) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     SettingRow(label, format(value), Modifier.clickable { open = true })
@@ -153,20 +162,41 @@ internal fun PresetRow(
                 onSelect(p)
             }
         }
-        OptionRow("Custom", custom) { custom = true }
+        OptionRow(customLabel, custom) { custom = true }
         if (custom) {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 singleLine = true,
-                suffix = { Text(customUnit) },
+                suffix = customUnit?.let { { Text(it) } },
                 isError = text.isNotBlank() && parsed == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
         }
     }
 }
+
+/** A language by its name; stored as the code players use ("ja", "pt-BR"). */
+@Composable
+internal fun LanguageRow(label: String, code: String, onSelect: (String) -> Unit) = PresetRow(
+    label,
+    LANGUAGES,
+    code,
+    format = ::languageName,
+    customUnit = null,
+    toCustom = { it },
+    fromCustom = { text -> text.trim().takeIf { LANGUAGE_CODE.matches(it) } },
+    customLabel = "Another, by its code (like \"nl\")",
+    keyboard = KeyboardType.Ascii,
+    onSelect = onSelect,
+)
+
+internal fun languageName(code: String): String =
+    if (code.isBlank()) "No preference" else Locale.forLanguageTag(code).getDisplayName(Locale.ENGLISH).ifBlank { code }
+
+private val LANGUAGES = listOf("", "ja", "en", "ar", "zh", "fr", "de", "id", "it", "ko", "pl", "pt", "ru", "es", "tr", "vi")
+private val LANGUAGE_CODE = Regex("[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*")
 
 /** The dialog behind a choice: its options in a list that scrolls when it's longer than the screen. */
 @Composable
@@ -227,24 +257,40 @@ internal fun SliderRow(
             Text(format(slider.value), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (hint != null) QuietText(hint)
-        Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
+        PlainSlider(slider) { onChange(slider.value) }
     }
 }
 
+/** A setting that's typed: what it is now ([shown]; [empty] without any), and tapping it opens the field. */
 @Composable
-internal fun TextSetting(label: String, value: String, hint: String? = null, onSave: (String) -> Unit) {
-    // Saveable: kept while its section is scrolled out of the lazy list, so unsaved text isn't lost.
-    var text by rememberSaveable(value) { mutableStateOf(value) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
-        label = { Text(label) },
-        supportingText = hint?.let { { Text(it) } },
-        singleLine = true,
-        trailingIcon = {
-            if (text != value) TextButton(onClick = { onSave(text) }) { Text("Save") }
+internal fun TextSetting(
+    label: String,
+    value: String,
+    hint: String? = null,
+    empty: String = "Not set",
+    shown: (String) -> String = { it },
+    onSave: (String) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    SettingRow(label, if (value.isBlank()) empty else shown(value), Modifier.clickable { open = true })
+    if (!open) return
+    var text by rememberSaveable(value) { mutableStateOf(value) } // kept over a rotation
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    SlideAlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(label) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                supportingText = hint?.let { { Text(it) } },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
         },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        confirmButton = { TextButton(onClick = { open = false; onSave(text) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
     )
 }
 
