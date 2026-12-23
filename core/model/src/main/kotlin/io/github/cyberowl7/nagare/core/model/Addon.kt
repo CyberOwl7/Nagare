@@ -24,7 +24,16 @@ data class Addon(
 ) {
     val providesStreams: Boolean get() = streamTypes.isNotEmpty()
 
+    /** Whether Nagare can get episodes from it: it gives streams, for ids [StreamQueryPlanner] asks with. */
+    val providesAnime: Boolean
+        get() = streamTypes.any { it in QUERY_TYPES } &&
+            (streamIdPrefixes.isEmpty() || streamIdPrefixes.any { prefix -> QUERY_IDS.any { it.startsWith(prefix) || prefix.startsWith(it) } })
+
     companion object {
+        /** The types and the starts of the ids in [StreamQueryPlanner]'s queries ("anime" stands for both types). */
+        private val QUERY_TYPES = setOf("series", "movie", "anime")
+        private val QUERY_IDS = listOf("kitsu:", "tt")
+
         /** Normalizes what users paste: stremio:// links, trailing slashes, with or without /manifest.json. */
         fun normalizeTransportUrl(input: String): String {
             var url = input.trim()

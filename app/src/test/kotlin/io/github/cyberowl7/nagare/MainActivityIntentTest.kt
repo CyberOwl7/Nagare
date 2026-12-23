@@ -21,9 +21,11 @@ import com.google.common.truth.Truth.assertThat
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import io.github.cyberowl7.nagare.ui.HomeRoute
+import io.github.cyberowl7.nagare.ui.SourceSetupRoute
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -36,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import javax.inject.Inject
 
 /** What an intent from another app can open: [MainActivity] is exported, so any app can start it with any extras. */
 // DelicateCoilApi is named in full on purpose, as in AppSmokeTest.
@@ -62,6 +65,8 @@ class MainActivityIntentTest {
 
     @get:Rule(order = 2) val compose = createEmptyComposeRule()
 
+    @Inject lateinit var settings: SettingsRepository
+
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private var running: ActivityController<MainActivity>? = null
 
@@ -85,8 +90,29 @@ class MainActivityIntentTest {
     private fun plain() = Intent(Intent.ACTION_MAIN).setClass(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
+    /** As after an earlier launch, whose "add a source" page was closed. */
+    private fun sourceSetupSeen() = runBlocking {
+        hilt.inject()
+        settings.setSourceSetupSeen()
+    }
+
+    @Test
+    fun `a first launch opens the source setup, and not again once it was closed`() {
+        val nav = open(plain())
+        compose.waitUntil(15_000) { nav.currentDestination!!.hasRoute<SourceSetupRoute>() }
+        compose.waitForIdle()
+        compose.runOnUiThread { running!!.get().onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(15_000) { nav.currentDestination!!.hasRoute<HomeRoute>() }
+        compose.waitForIdle()
+        hilt.inject()
+        compose.waitUntil(15_000) { runBlocking { settings.sourceSetupSeen() } }
+        val again = open(plain())
+        assertThat(again.currentDestination!!.hasRoute<HomeRoute>()).isTrue()
+    }
+
     @Test
     fun `another app can't open a screen through the navigation library's own extras`() {
+        sourceSetupSeen()
         val graph = open(plain()).graph
         val details = graph.first { it.hasRoute<DetailsRoute>() }
         // What NavDeepLinkBuilder puts in an intent: the way to a destination, and its arguments. Followed, this would

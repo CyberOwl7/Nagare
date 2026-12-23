@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.performTouchInput
@@ -16,7 +17,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -156,6 +159,15 @@ class AppSmokeTest {
     }
 
     private fun walkThroughScreens() {
+        // A first launch has no source: the page about it comes up, and adding a link there makes it ready.
+        waitForText("Nothing plays without a source")
+        screenshot("00-source-setup")
+        compose.onAllNodes(hasSetTextAction()).onFirst().performScrollTo().performTextInput("https://addon.test/manifest.json")
+        compose.onAllNodes(hasText("Add")).onFirst().performClick()
+        waitForText("Test Addon works and is added", substring = true)
+        screenshot("00-source-setup-added")
+        compose.onAllNodes(hasText("Start watching")).onFirst().performScrollTo().performClick()
+
         // Activity: unfinished shows first, with how far behind; then upcoming and history.
         waitForText("Continue watching")
         waitForText("3 episodes behind")

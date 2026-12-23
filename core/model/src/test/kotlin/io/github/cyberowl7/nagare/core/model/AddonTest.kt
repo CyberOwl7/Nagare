@@ -39,6 +39,17 @@ class AddonTest {
     }
 
     @Test
+    fun `an addon gives anime when it takes a type and an id Nagare asks with`() {
+        assertThat(addon(emptyList()).providesAnime).isTrue()
+        assertThat(addon(listOf("kitsu")).providesAnime).isTrue()
+        assertThat(addon(listOf("other:", "kitsu:")).providesAnime).isTrue()
+        assertThat(addon(listOf("tt"), types = listOf("anime")).providesAnime).isTrue()
+        assertThat(addon(listOf("yt_id:")).providesAnime).isFalse()
+        assertThat(addon(emptyList(), types = listOf("channel", "tv")).providesAnime).isFalse()
+        assertThat(addon(emptyList(), types = emptyList()).providesAnime).isFalse() // subtitles only
+    }
+
+    @Test
     fun `id prefixes match the start of the id, as in the stremio protocol`() {
         assertThat(StreamQueryPlanner.plan(addon(listOf("kitsu:")), mapping, ep, 14, false))
             .containsExactly(StreamQuery("series", "kitsu:42:14"))

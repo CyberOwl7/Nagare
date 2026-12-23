@@ -331,6 +331,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val preload = booleanPreferencesKey("preload_next")
         val autoPickStream = booleanPreferencesKey("auto_pick_stream")
         val slowStreamPrompt = booleanPreferencesKey("slow_stream_prompt")
+        val sourceSetupSeen = booleanPreferencesKey("source_setup_seen")
         val clockFormat = stringPreferencesKey("clock_format")
         val dateStyle = stringPreferencesKey("date_style")
         val uiSize = stringPreferencesKey("ui_size")
@@ -564,6 +565,11 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setPreload(v: Boolean) = store.edit { it[K.preload] = v }
     suspend fun setAutoPickStream(v: Boolean) = store.edit { it[K.autoPickStream] = v }
     suspend fun setSlowStreamPrompt(v: Boolean) = store.edit { it[K.slowStreamPrompt] = v }
+
+    /** Whether the first launch's "add a source" page was closed once: it isn't put up by itself again. */
+    suspend fun sourceSetupSeen(): Boolean = store.data.first()[K.sourceSetupSeen] ?: false
+    suspend fun setSourceSetupSeen() = store.edit { it[K.sourceSetupSeen] = true }
+
     suspend fun setClockFormat(v: ClockFormat) = store.edit { it[K.clockFormat] = v.name }
     suspend fun setDateStyle(v: DateStyle) = store.edit { it[K.dateStyle] = v.name }
     suspend fun setUiSize(v: UiSize) = store.edit { it[K.uiSize] = v.name }

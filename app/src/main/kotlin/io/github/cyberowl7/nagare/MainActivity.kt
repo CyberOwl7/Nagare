@@ -26,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
@@ -43,8 +44,10 @@ import io.github.cyberowl7.nagare.update.UpdateDialog
 import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
+import io.github.cyberowl7.nagare.ui.HomeRoute
 import io.github.cyberowl7.nagare.ui.NagareNavHost
 import io.github.cyberowl7.nagare.ui.RecoveryDialogs
+import io.github.cyberowl7.nagare.ui.SourceSetupRoute
 import io.github.cyberowl7.nagare.ui.components.AppFormats
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalSpoilerBlur
@@ -160,6 +163,17 @@ class MainActivity : ComponentActivity() {
                                 pendingDetails = null
                                 controller.navigate(it)
                             }
+                        }
+                        // A first launch: what Nagare needs before anything plays. Not over what a link or a
+                        // notification opened; then the next launch shows it.
+                        val offerSourceSetup by app.offerSourceSetup.collectAsStateWithLifecycle()
+                        LaunchedEffect(offerSourceSetup) {
+                            if (!offerSourceSetup) return@LaunchedEffect
+                            val entry = controller.currentBackStackEntryFlow.first()
+                            if (pendingAddonUrl == null && pendingDetails == null && entry.destination.hasRoute<HomeRoute>()) {
+                                controller.navigate(SourceSetupRoute)
+                            }
+                            app.sourceSetupOffered()
                         }
                     }
                 }

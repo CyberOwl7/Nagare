@@ -1,7 +1,10 @@
 package io.github.cyberowl7.nagare.ui.settings
 
-import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,11 +19,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -40,6 +40,7 @@ import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.readableInset
+import java.time.LocalDate
 
 /** Settings → Stream sources: the addons Nagare asks for streams, best first, and adding one by its URL. */
 @Composable
@@ -54,24 +55,11 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = readableInset()).padding(bottom = 24.dp)) {
             SectionCard("Add a source") {
                 CardNote(
-                    "Nagare finds streams through Stremio-compatible addons. Paste an addon's manifest URL " +
-                        "(…/manifest.json); configured URLs, e.g. with debrid settings, work as they are.",
+                    "Episodes only play through Stremio-compatible addons, and Nagare comes with none: find one that has " +
+                        "anime, then paste its manifest URL (…/manifest.json). Configured URLs, e.g. with debrid settings, work as they are.",
                 )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("Addon URL") },
-                        singleLine = true,
-                        isError = state.error != null,
-                        supportingText = state.error?.let { { Text(it) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(Modifier.padding(start = 12.dp)) {
-                        if (state.adding) CircularProgressIndicator()
-                        else Button(onClick = { vm.add(url) { url = "" } }, enabled = url.isNotBlank()) { Text("Add") }
-                    }
-                }
+                AddSourceField(url, { url = it }, state, onAdd = { vm.add(url) { url = "" } })
+                state.notice?.let { SourceNoticeText(it) }
             }
             if (state.addons.isNotEmpty()) SectionCard("Your sources") {
                 if (state.addons.size > 1) CardNote("The higher one goes first when streams are equally good.")
@@ -87,6 +75,16 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
                             onRemove = { removing = addon },
                         )
                     }
+                }
+            }
+            SectionCard("Move your sources") {
+                CardNote("Save the list to a file, and import it on another phone or after a reinstall. Links can have your debrid key in them, so keep the file to yourself.")
+                FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.addons.isNotEmpty()) {
+                        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(vm::export) }
+                        OutlinedButton(onClick = { save.launch("nagare-sources-${LocalDate.now()}.json") }, enabled = !state.adding) { Text("Save my sources") }
+                    }
+                    ImportSourcesButton(vm, enabled = !state.adding)
                 }
             }
         }

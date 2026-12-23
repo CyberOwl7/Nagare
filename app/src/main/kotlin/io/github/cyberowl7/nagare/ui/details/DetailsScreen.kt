@@ -816,7 +816,7 @@ private fun StreamsSheet(
             when {
                 sheet.loading -> LoadingBox()
                 sheet.noAddons -> MessageBox(
-                    "Nagare finds streams through Stremio addons. Add one to start watching.",
+                    "Nagare comes without streams, so this can't play yet. Find a compatible Stremio addon and add its link to start watching.",
                     actionLabel = "Add source",
                     onAction = onAddSources,
                     icon = Icons.Filled.Layers,
