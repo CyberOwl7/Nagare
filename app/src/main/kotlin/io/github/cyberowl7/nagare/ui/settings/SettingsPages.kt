@@ -429,7 +429,8 @@ private fun LazyListScope.networkPage(vm: SettingsViewModel, s: AppSettings, onO
                 "Preload the next episode",
                 s.torrent.preload,
                 hint = "Fetches the first few MB of the episode a show page would play, and downloads the whole next " +
-                    "episode from half-way through the current one, so it starts at once and plays from disk. Only on " +
+                    "episode from half-way through the current one, so it starts at once and plays from disk (of a cached " +
+                    "debrid link, the first 32 MB). Only on " +
                     "unmetered networks, and only with 1 GB to spare on the disk.",
             ) { v -> vm.update { setPreload(v) } }
             SwitchRow(

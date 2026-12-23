@@ -18,4 +18,15 @@ class PlaybackRequestTest {
     fun `the next episode's title names the same show`() {
         assertThat(PlaybackRequest.retitle(PlaybackRequest.title("Fate · Zero", 3, isMovie = false), 4, isMovie = false)).isEqualTo("Fate · Zero · Episode 4")
     }
+
+    @Test
+    fun `episodes of a batch are one download, direct links only when they're the same`() {
+        val batch = PlaybackRequest(1, 3, "", infoHash = "a", fileIdx = 2)
+        assertThat(batch.sameDownload(batch.copy(episode = 4, fileIdx = 3))).isTrue()
+        assertThat(batch.sameDownload(batch.copy(infoHash = "b"))).isFalse()
+        val link = PlaybackRequest(1, 3, "", url = "https://a/3")
+        assertThat(link.sameDownload(link.copy())).isTrue()
+        assertThat(link.sameDownload(link.copy(url = "https://a/4"))).isFalse()
+        assertThat(link.sameDownload(batch)).isFalse()
+    }
 }

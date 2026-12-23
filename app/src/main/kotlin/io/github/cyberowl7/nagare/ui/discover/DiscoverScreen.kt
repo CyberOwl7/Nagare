@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.anilist.BrowseFeed
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.DiscoverRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
@@ -247,6 +248,20 @@ class DiscoverViewModel @Inject constructor(
     private fun Map<String, List<Anime>>.withRows(loaded: Map<String, List<Anime>>) =
         this + loaded.filter { (genre, list) -> list.isNotEmpty() || this[genre].isNullOrEmpty() }
 
+    private fun show(feed: BrowseFeed, pinned: List<String>, loading: Boolean) {
+        val kinds = mapOf(
+            BrowseKind.TRENDING to feed.trending,
+            BrowseKind.SEASON to feed.currentSeason,
+            BrowseKind.NEXT_SEASON to feed.nextSeason,
+            BrowseKind.TOP_RATED to feed.topRated,
+            BrowseKind.POPULAR to feed.popular,
+        )
+        val genreRows = pinned.associateWith { feed.genreRows[it]?.items.orEmpty() }
+        rows.update {
+            DiscoverRows(kinds.mapValues { it.value.items }, it.genreRows.withRows(genreRows), it.suggestions, feed.genres, loading)
+        }
+    }
+
     fun refresh() {
         rows.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -261,18 +276,9 @@ class DiscoverViewModel @Inject constructor(
             attempt {
                 // Every row, the pinned genres' rows and the genre list come in one request (AniList allows few a minute).
                 val pinned = settings.current().discoverFeed.rows.mapNotNull { it.genre }
-                val feed = catalog.feed(pinned)
-                val kinds = mapOf(
-                    BrowseKind.TRENDING to feed.trending,
-                    BrowseKind.SEASON to feed.currentSeason,
-                    BrowseKind.NEXT_SEASON to feed.nextSeason,
-                    BrowseKind.TOP_RATED to feed.topRated,
-                    BrowseKind.POPULAR to feed.popular,
-                )
-                val genreRows = pinned.associateWith { feed.genreRows[it]?.items.orEmpty() }
-                rows.update {
-                    DiscoverRows(kinds.mapValues { it.value.items }, it.genreRows.withRows(genreRows), it.suggestions, feed.genres, loading = false)
-                }
+                // The rows of last time meanwhile, instead of placeholders; they stay when AniList can't be reached.
+                if (rows.value.rows.isEmpty()) attempt { catalog.savedFeed(pinned) }.getOrNull()?.let { show(it, pinned, loading = true) }
+                show(catalog.feed(pinned), pinned, loading = false)
             }.onFailure { e -> rows.update { it.copy(loading = false, error = e.message ?: "Couldn't reach AniList") } }
         }
     }

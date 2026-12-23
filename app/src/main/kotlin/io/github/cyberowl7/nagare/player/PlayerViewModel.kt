@@ -23,6 +23,8 @@ import io.github.cyberowl7.nagare.core.model.ProgressRules
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamRanker
+import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.model.StreamTag
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.ShowPlayback
 import io.github.cyberowl7.nagare.core.model.TrackMemory
@@ -230,7 +232,7 @@ class PlayerViewModel @Inject constructor(
                 val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
                 val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
                 // Its torrent was the preload's (another episode of a batch): the stream has it now.
-                if (preloaded?.infoHash == concrete.infoHash) preloaded = null
+                if (preloaded?.sameDownload(concrete) == true) preloaded = null
                 generation++
                 published = Published(generation, concrete)
                 bufferingSince = System.currentTimeMillis()
@@ -309,7 +311,9 @@ class PlayerViewModel @Inject constructor(
             _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
         }
         viewModelScope.launch {
-            val chapters = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { chapterReader.read(media.url, markerHeaders(media)) } }.getOrNull().orEmpty()
+            // Straight to the file where the player was led to it (not with headers: they're the link's, not the file's).
+            val url = StreamRedirects.shared[media.url].takeIf { media.headers.isEmpty() } ?: media.url
+            val chapters = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { chapterReader.read(url, markerHeaders(media)) } }.getOrNull().orEmpty()
             if (chapters.isEmpty()) return@launch
             fromChapters = Chapters.skipSegments(chapters, durationMs)
             publish(Chapters.withEnds(chapters, durationMs))
@@ -459,7 +463,8 @@ class PlayerViewModel @Inject constructor(
 
     /**
      * From half-way through an episode, finds the next one's stream and downloads all of it, so "Next episode" (or
-     * auto-play) starts at once and plays without waiting on peers. Picks exactly what [playNext] will.
+     * auto-play) starts at once and plays without waiting on peers; of a cached debrid link, its start and end. Picks
+     * exactly what [playNext] will.
      */
     private fun preloadNext(r: PlaybackRequest) {
         val a = anime ?: return
@@ -469,10 +474,12 @@ class PlayerViewModel @Inject constructor(
             attempt {
                 val next = r.episode + 1
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
+                // A direct link that isn't marked as cached may lead to a clip saying it's being downloaded, not the episode.
+                if (pick.source is StreamSource.Http && StreamTag.CACHED !in pick.tags) return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 val ahead = PlaybackRequest.from(a.id, next, title, pick)
                 if (!request.sameEpisode(r)) return@attempt // another episode plays now
-                preloaded?.takeIf { it.infoHash != ahead.infoHash }?.let(coordinator::cancelPreload)
+                preloaded?.takeIf { !it.sameDownload(ahead) }?.let(coordinator::cancelPreload)
                 preloaded = ahead
                 coordinator.preload(ahead, whole = true)
             }
@@ -498,7 +505,7 @@ class PlayerViewModel @Inject constructor(
             return
         }
         preloadedAfter = -1 // back on the episode it was for, it's fetched again
-        if (!r.isAuto && p.infoHash == r.infoHash) return
+        if (!r.isAuto && p.sameDownload(r)) return
         coordinator.cancelPreload(p)
         preloaded = null
     }
@@ -506,7 +513,7 @@ class PlayerViewModel @Inject constructor(
     /** Once an auto request is resolved to [r]: the preload for its episode is used if it's the same torrent, else given up. */
     private fun settlePreload(r: PlaybackRequest) {
         val p = preloaded?.takeIf { it.sameEpisode(r) } ?: return
-        if (p.infoHash != r.infoHash) coordinator.cancelPreload(p)
+        if (!p.sameDownload(r)) coordinator.cancelPreload(p)
         preloaded = null
     }
 

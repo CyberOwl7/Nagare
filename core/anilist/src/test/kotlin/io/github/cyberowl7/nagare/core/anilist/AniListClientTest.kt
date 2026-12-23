@@ -21,13 +21,17 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
+import org.junit.rules.TemporaryFolder
 
 class AniListClientTest {
     private val server = MockWebServer()
     private var token: String? = "tok"
     private lateinit var client: AniListClient
+
+    @get:Rule val tmp = TemporaryFolder()
 
     private val media = """{"id":154587,"idMal":52991,"title":{"romaji":"Sousou no Frieren","english":"Frieren","native":"葬送のフリーレン"},
         "coverImage":{"extraLarge":"https://img/xl.jpg","large":"https://img/l.jpg","color":"#aabbcc"},"bannerImage":"https://img/b.jpg",
@@ -447,5 +451,70 @@ class AniListClientTest {
         tagging.anime(1)
         background { tagging.anime(2) }
         assertThat(seen).containsExactly(false, true).inOrder()
+    }
+
+    private fun restarted(now: () -> Long) =
+        AniListClient(OkHttpClient(), { null }, server.url("/"), clock = now, saved = AnswerFiles(tmp.root))
+
+    /** Answers are written without holding up the read: waits for [count] of them. */
+    private fun awaitSaved(count: Int) {
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (tmp.root.list()!!.count { it.endsWith(".gz") } < count && System.nanoTime() < deadline) Thread.sleep(5)
+        assertThat(tmp.root.list()!!.count { it.endsWith(".gz") }).isEqualTo(count)
+    }
+
+    @Test
+    fun `Discover's rows are there again after a restart, without a request while they're recent`() = runTest {
+        var now = 1_000_000L
+        val page = """{"pageInfo":{"hasNextPage":true},"media":[$media]}"""
+        assertThat(restarted { now }.savedFeed(listOf("Action"))).isNull()
+        server.enqueue(MockResponse(body = """{"data":{"p0":$page,"p1":$page,"p2":$emptyPage,"p3":$page,"p4":$page,"p5":$page,"GenreCollection":["Action"]}}"""))
+        val feed = restarted { now }.feed(listOf("Action"))
+        awaitSaved(7)
+
+        now += AniListClient.BROWSE_TTL_MS - 1
+        assertThat(restarted { now }.feed(listOf("Action"))).isEqualTo(feed)
+        assertThat(server.requestCount).isEqualTo(1)
+
+        // Older: still shown, but asked for again. A genre pinned since has no row yet.
+        now += 1
+        val client = restarted { now }
+        val saved = client.savedFeed(listOf("Action", "Drama"))!!
+        assertThat(saved).isEqualTo(feed)
+        server.enqueue(MockResponse(code = 503))
+        repeat(6) { server.enqueue(MockResponse(body = """{"data":{"Page":$emptyPage}}""")) }
+        assertThat(client.feed(listOf("Action")).trending.items).isEmpty()
+
+        now += AniListClient.SAVED_FEED_MAX_MS + AniListClient.BROWSE_TTL_MS
+        assertThat(restarted { now }.savedFeed(emptyList())).isNull()
+    }
+
+    @Test
+    fun `a show page is kept for the next start, and a damaged file is only a missing one`() = runTest {
+        var now = 5L
+        server.enqueue(MockResponse(body = """{"data":{"Media":$media}}"""))
+        val details = restarted { now }.details(154587)
+        awaitSaved(1)
+        now = 99
+        assertThat(restarted { now }.savedDetails(154587)).isEqualTo(5L to details)
+        assertThat(restarted { now }.savedDetails(1)).isNull()
+
+        tmp.root.listFiles()!!.single().writeText("not gzip")
+        assertThat(restarted { now }.savedDetails(154587)).isNull()
+        assertThat(tmp.root.list()).isEmpty()
+    }
+
+    @Test
+    fun `saved answers stay within their limit, the oldest going first`() {
+        val files = AnswerFiles(tmp.root, maxBytes = 400)
+        // Doesn't compress: each file is over 100 bytes.
+        fun answer(i: Int) = Json.parseToJsonElement("""{"v":"${java.util.Random(i.toLong()).let { r -> (1..100).joinToString("") { r.nextInt(16).toString(16) } }}"}""").jsonObject
+        for (i in 1..10) {
+            files.write("k$i", i.toLong(), answer(i))
+            tmp.root.listFiles()!!.filter { it.lastModified() > 1_000_000 }.forEach { it.setLastModified(i * 1_000L) }
+        }
+        assertThat(tmp.root.listFiles()!!.sumOf { it.length() }).isAtMost(400)
+        assertThat(files.read("k1")).isNull()
+        assertThat(files.read("k10")).isEqualTo(10L to answer(10))
     }
 }

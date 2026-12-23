@@ -86,4 +86,18 @@ class StreamRankerTest {
             }
         }
     }
+
+    @Test
+    fun `there's no need to wait for more streams once the preferred one is listed`() {
+        fun t(hash: String, seeders: Int, group: String?) =
+            Stream("a", "A", StreamSource.Torrent(hash), "", "", quality = Quality.P1080, seeders = seeders, bingeGroup = group)
+        val last = t("last", 5, null)
+        val same = t("same", 5, "batch")
+        assertThat(StreamRanker.hasFavourite(listOf(last), last.key, null)).isTrue()
+        assertThat(StreamRanker.hasFavourite(listOf(last, same), last.key, "batch")).isTrue()
+        // The release of the episode before goes first: a slower addon may still have it.
+        assertThat(StreamRanker.hasFavourite(listOf(last), last.key, "batch")).isFalse()
+        assertThat(StreamRanker.hasFavourite(listOf(t("gone", 0, "batch")), null, "batch")).isFalse()
+        assertThat(StreamRanker.hasFavourite(listOf(last), null, null)).isFalse()
+    }
 }

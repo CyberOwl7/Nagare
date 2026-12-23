@@ -60,17 +60,24 @@ class StreamRepository @Inject constructor(
      * page, auto-pick and the player's source list ask for the same episode), unless [fresh] is set.
      *
      * With [quick], the result may leave out addons that are still loading a few seconds after another one
-     * answered ([StreamResults.complete] is false): for starting playback, not for listing every source.
+     * answered ([StreamResults.complete] is false): for starting playback, not for listing every source. It then
+     * doesn't wait at all once one addon's streams are [enough].
      */
-    suspend fun streams(anilistId: Int, episode: Int, fresh: Boolean = false, quick: Boolean = false): StreamResults {
+    suspend fun streams(
+        anilistId: Int,
+        episode: Int,
+        fresh: Boolean = false,
+        quick: Boolean = false,
+        enough: (List<Stream>) -> Boolean = { false },
+    ): StreamResults {
         if (!fresh) cached(anilistId, episode)?.takeIf { quick || it.complete }?.let { return it }
-        if (fresh) return load(anilistId, episode, quick)
+        if (fresh) return load(anilistId, episode, quick, enough)
         val key = Key(anilistId, episode, quick)
         // A full request in progress serves a quick one too.
         val pending = (if (quick) inFlight[key.copy(quick = false)] else null) ?: inFlight.computeIfAbsent(key) {
             scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    load(anilistId, episode, quick)
+                    load(anilistId, episode, quick, enough)
                 } finally {
                     inFlight.remove(key, coroutineContext.job)
                 }
@@ -87,8 +94,10 @@ class StreamRepository @Inject constructor(
      */
     suspend fun autoPick(anilistId: Int, episode: Int, bingeGroup: String? = null): AutoPick {
         // Quick: start with what the fastest addons found instead of waiting for the slowest one.
-        val found = streams(anilistId, episode, quick = true)
-        return AutoPick(found, StreamRanker.pickBest(found.streams, library.lastStreamKey(anilistId, episode), bingeGroup = bingeGroup))
+        // Quicker still when the stream it would pick anyway is among them: nothing a slower addon has can beat it.
+        val last = library.lastStreamKey(anilistId, episode)
+        val found = streams(anilistId, episode, quick = true) { StreamRanker.hasFavourite(it, last, bingeGroup) }
+        return AutoPick(found, StreamRanker.pickBest(found.streams, last, bingeGroup = bingeGroup))
     }
 
     /** What [streams] returned recently for [episode], without asking the addons. */
@@ -107,17 +116,21 @@ class StreamRepository @Inject constructor(
     }
 
     /** Asks the addons, and keeps the answer in [recent]. */
-    private suspend fun load(anilistId: Int, episode: Int, quick: Boolean): StreamResults {
+    private suspend fun load(anilistId: Int, episode: Int, quick: Boolean, enough: (List<Stream>) -> Boolean): StreamResults {
         val asked = basis.get()
         val anime = catalog.cached(anilistId) ?: catalog.refresh(anilistId)
         val enabled = addons.enabledAddons()
         if (enabled.isEmpty()) return StreamResults(emptyList(), emptyList(), 0)
-        val meta = metadata.metadata(anilistId)
+        // Ids don't change, so old metadata finds the streams just as well, as long as it knows the episode (IMDb
+        // addons are asked by its season). It's renewed meanwhile.
+        val meta = metadata.quickly(anilistId) { m ->
+            (m.mapping.kitsuId != null || m.mapping.imdbId != null) && (anime.isMovie || m.episodes.any { it.number == episode })
+        }
         if (meta.mapping.kitsuId == null && meta.mapping.imdbId == null) {
             throw IOException("Couldn't match this anime to the ids stream addons use")
         }
         val ep = meta.episodes.firstOrNull { it.number == episode }
-        val results = aggregator.fetch(enabled, meta.mapping, ep, episode, anime.isMovie, settleMs = if (quick) QUICK_SETTLE_MS else null)
+        val results = aggregator.fetch(enabled, meta.mapping, ep, episode, anime.isMovie, settleMs = if (quick) QUICK_SETTLE_MS else null, enough = enough)
         return results.copy(streams = StreamRanker.rank(results.streams, settings.current().stream))
             .also { if (basis.get() == asked) remember(anilistId, episode, it) }
     }

@@ -3,6 +3,7 @@ package io.github.cyberowl7.nagare.core.sources
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.model.IdMapping
+import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -34,5 +35,24 @@ class StreamAggregatorTest {
             .fetch(listOf(addon), IdMapping(anilistId = 1, kitsuId = 9, imdbId = "tt1"), episode = null, episodeNumber = 1, isMovie = true)
         assertThat(results.failures).isEmpty()
         assertThat(results.streams).isNotEmpty()
+    }
+
+    @Test
+    fun `slower addons aren't waited for once the stream to play is listed`() = runBlocking {
+        fun addon(name: String) = Addon(server.url("/$name").toString(), name, name, "1", null, null, listOf("movie"), listOf("tt"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if ("slow" in request.url.encodedPath) Thread.sleep(3_000)
+                return MockResponse(body = resource("streams.json"))
+            }
+        }
+        val aggregator = StreamAggregator(StremioAddonClient(OkHttpClient()))
+        suspend fun ask(enough: Boolean) = aggregator.fetch(
+            listOf(addon("fast"), addon("slow")), IdMapping(anilistId = 1, imdbId = "tt1"), null, 1, isMovie = true, settleMs = 1_500, enough = { enough },
+        )
+        val quick = measureTimeMillis { assertThat(ask(enough = true).complete).isFalse() }
+        assertThat(quick).isLessThan(1_400)
+        val settled = measureTimeMillis { assertThat(ask(enough = false).complete).isFalse() }
+        assertThat(settled).isAtLeast(1_500)
     }
 }

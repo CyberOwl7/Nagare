@@ -38,6 +38,7 @@ class PlaybackCoordinator @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val engine: TorrentEngine,
     private val settings: SettingsRepository,
+    private val direct: DirectPreload,
 ) {
     private val mutex = Mutex()
     private var current: TorrentStream? = null
@@ -60,6 +61,7 @@ class PlaybackCoordinator @Inject constructor(
         when (val source = request.source) {
             is StreamSource.Http -> {
                 if (wasStreaming) StreamingService.stop(context)
+                direct.handOver(source.url)
                 PreparedStream(source.url, source.headers, isTorrent = false)
             }
             is StreamSource.Torrent -> {
@@ -121,20 +123,29 @@ class PlaybackCoordinator @Inject constructor(
      * Fetches the start of [request]'s torrent ahead of time (the episode a show page would play next), or with
      * [whole] all of its file (the next episode, from half-way through this one), so it starts at once when played.
      * Unmetered networks only (a whole one holds back if the network turns metered meanwhile); the engine checks the
-     * Preload setting itself.
+     * Preload setting itself. Of a direct link only the next episode, and only its ends ([DirectPreload]); not on a show
+     * page, where opening it would start something at the debrid service for a show that was merely looked at.
      */
     suspend fun preload(request: PlaybackRequest, whole: Boolean = false) {
-        val source = request.source as? StreamSource.Torrent ?: return
         val s = settings.current()
         if (!torrentsAllowed(s, ahead = true)) return
+        val source = when (val source = request.source) {
+            is StreamSource.Torrent -> source
+            is StreamSource.Http -> {
+                if (whole && s.torrent.preload) direct.start(source.url, source.headers, allowed = { !isMetered() })
+                return
+            }
+        }
         withContext(Dispatchers.IO) { engine.start(s.torrent) }
         engine.preload(source, request.episode, request.title, whole = whole, allowed = { !isMetered() })
     }
 
     /** Gives up a [preload] of [request] that won't be played; one already playing is left alone. */
     fun cancelPreload(request: PlaybackRequest) {
-        val source = request.source as? StreamSource.Torrent ?: return
-        engine.cancelPreload(source)
+        when (val source = request.source) {
+            is StreamSource.Torrent -> engine.cancelPreload(source)
+            is StreamSource.Http -> direct.giveUp(source.url)
+        }
     }
 
     /**

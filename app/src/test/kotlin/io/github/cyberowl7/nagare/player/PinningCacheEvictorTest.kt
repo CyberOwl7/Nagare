@@ -57,4 +57,18 @@ class PinningCacheEvictorTest {
         add("next", 0, 1, touched = 5)
         assertEquals(listOf("other@0", "episode@0"), removed)
     }
+
+    @Test
+    fun `what's fetched of the next episode stays while the one playing fills the cache`() {
+        evictor.pinned = "episode"
+        evictor.ahead = "next"
+        add("next", 0, 20, touched = 1)
+        add("other", 0, 20, touched = 2)
+        add("episode", 0, 90, touched = 3)
+        add("episode", 90, 90, touched = 4)
+        assertEquals(listOf("other@0"), removed)
+        evictor.ahead = null
+        add("episode", 180, 1, touched = 5)
+        assertEquals(listOf("other@0", "next@0"), removed)
+    }
 }

@@ -33,8 +33,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -104,12 +106,14 @@ enum class Season {
 
 /**
  * AniList GraphQL client. Reads work without a token; list reads and writes need one from [tokenProvider].
+ * [saved] keeps Discover's rows, show pages and recommendations between runs of the app.
  */
 class AniListClient(
     private val http: OkHttpClient,
     private val tokenProvider: suspend () -> String?,
     private val endpoint: HttpUrl = "https://graphql.anilist.co/".toHttpUrl(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val saved: AnswerFiles? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -137,7 +141,9 @@ class AniListClient(
 
     /** AniList's genre names, for browsing. */
     suspend fun genres(): List<String> =
-        read("query { GenreCollection }", JsonObject(emptyMap()), GENRES_TTL_MS, GENRES_KEY).stringList("GenreCollection").filter { it != "Hentai" }
+        parseGenres(read("query { GenreCollection }", JsonObject(emptyMap()), GENRES_TTL_MS, GENRES_KEY, keep = true))
+
+    private fun parseGenres(data: JsonObject) = data.stringList("GenreCollection").filter { it != "Hentai" }
 
     /**
      * Discover's first screen in one request instead of seven: the first page of each row, the rows of [pinnedGenres]
@@ -148,6 +154,7 @@ class AniListClient(
         val genres = pinnedGenres.distinct()
         val kinds = listOf(Browse.Trending, Browse.current(), Browse.next(), Browse.TopRated, Browse.Popular)
         val all = kinds + genres.map { Browse.Genre(it) }
+        (all.map { it.key(1) } + GENRES_KEY).forEach { recall(it) }
         val allKept = all.all { cached(it.key(1), BROWSE_TTL_MS) != null } && cached(GENRES_KEY, GENRES_TTL_MS) != null
         if (combineFeed && !allKept) {
             try {
@@ -158,13 +165,27 @@ class AniListClient(
                         .joinToString(" ") +
                     " GenreCollection } $MEDIA_FRAGMENT"
                 val data = read(q, vars { genres.forEachIndexed { i, g -> put("g$i", g) } }, 0)
-                all.forEachIndexed { i, b -> data.obj("p$i")?.let { remember(b.key(1), buildJsonObject { put("Page", it) }) } }
-                data["GenreCollection"]?.let { remember(GENRES_KEY, buildJsonObject { put("GenreCollection", it) }) }
+                all.forEachIndexed { i, b -> data.obj("p$i")?.let { remember(b.key(1), buildJsonObject { put("Page", it) }, keep = true) } }
+                data["GenreCollection"]?.let { remember(GENRES_KEY, buildJsonObject { put("GenreCollection", it) }, keep = true) }
             } catch (e: IOException) {
                 if (isRejection(e)) combineFeed = false else if (!isTooMuch(e)) throw e
             }
         }
         return assembleFeed(kinds, genres)
+    }
+
+    /**
+     * [feed] as it was last answered, without asking AniList: shown until the new one arrives, or offline. Null when
+     * no row was kept. Rows that weren't are empty.
+     */
+    suspend fun savedFeed(pinnedGenres: List<String>): BrowseFeed? {
+        val genres = pinnedGenres.distinct()
+        val pages = (listOf(Browse.Trending, Browse.current(), Browse.next(), Browse.TopRated, Browse.Popular) + genres.map { Browse.Genre(it) })
+            .map { b -> recall(b.key(1), SAVED_FEED_MAX_MS)?.let(::parsePage) }
+        if (pages.all { it == null }) return null
+        val (trending, season, next, top, popular) = pages.map { it ?: AnimePage(emptyList(), false) }
+        val names = recall(GENRES_KEY, SAVED_FEED_MAX_MS)?.let(::parseGenres).orEmpty()
+        return BrowseFeed(trending, season, next, top, popular, genres.zip(pages.drop(5)).mapNotNull { (g, p) -> p?.let { g to it } }.toMap(), names)
     }
 
     private suspend fun assembleFeed(kinds: List<Browse>, genres: List<String>): BrowseFeed = coroutineScope {
@@ -185,6 +206,7 @@ class AniListClient(
         "query (\$page: Int${if (b is Browse.Genre) ", \$g: String" else ""}) { Page(page: \$page, perPage: 30) { " +
             "pageInfo { hasNextPage } media(${b.args("g")}) { ...media } } } $MEDIA_FRAGMENT",
         vars { put("page", page); if (b is Browse.Genre) put("g", b.genre) },
+        keep = page == 1,
     )
 
     /** A browse row: [args] filter and sort AniList's media; a genre comes in the variable named by its parameter. */
@@ -309,8 +331,22 @@ class AniListClient(
                 "studios(isMain: true) { nodes { name } } } } $MEDIA_FRAGMENT",
             vars { put("id", id) },
             0,
+            detailsKey(id),
+            keep = true,
         )
-        val m = data.obj("Media") ?: throw AniListException("Anime $id not found")
+        return parseDetails(data) ?: throw AniListException("Anime $id not found")
+    }
+
+    /** What [details] last answered for [id], and when (epoch ms), without asking AniList; null when it isn't kept. */
+    suspend fun savedDetails(id: Int): Pair<Long, AnimeDetails>? {
+        val (at, data) = withContext(Dispatchers.IO) { saved?.read(fileKey(detailsKey(id))) } ?: return null
+        return runCatching { parseDetails(data) }.getOrNull()?.let { at to it }
+    }
+
+    private fun detailsKey(id: Int) = "details#$id"
+
+    private fun parseDetails(data: JsonObject): AnimeDetails? {
+        val m = data.obj("Media") ?: return null
         val relations = (m.obj("relations")?.get("edges") as? JsonArray).orEmpty().mapNotNull { edge ->
             val e = edge.jsonObject
             val node = e.obj("node") ?: return@mapNotNull null
@@ -328,8 +364,10 @@ class AniListClient(
             "query (\$ids: [Int]) { Page(perPage: 25) { media(id_in: \$ids, type: ANIME) { id " +
                 "recommendations(perPage: 10, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } } } } " +
                 MEDIA_FRAGMENT,
-            vars { putJsonArray("ids") { ids.distinct().take(25).forEach { add(JsonPrimitive(it)) } } },
+            // Sorted: the same shows in another order (one was watched since) are the same question.
+            vars { putJsonArray("ids") { ids.distinct().take(25).sorted().forEach { add(JsonPrimitive(it)) } } },
             RECOMMENDATIONS_TTL_MS,
+            keep = true,
         )
         return (data.obj("Page")?.get("media") as? JsonArray).orEmpty().associate { item ->
             val o = item.jsonObject
@@ -470,9 +508,11 @@ class AniListClient(
 
     // --- plumbing ---
 
-    /** A page of media; [key] names it in the response cache (null: shared while in flight, never kept). */
-    private suspend fun mediaPage(key: String?, q: String, variables: JsonObject): AnimePage {
-        val data = if (key == null) read(q, variables, 0) else read(q, variables, BROWSE_TTL_MS, key)
+    /** A page of media; [key] names it in the response cache (null: shared while in flight, never kept), [keep] as in [read]. */
+    private suspend fun mediaPage(key: String?, q: String, variables: JsonObject, keep: Boolean = false): AnimePage =
+        parsePage(if (key == null) read(q, variables, 0) else read(q, variables, BROWSE_TTL_MS, key, keep))
+
+    private fun parsePage(data: JsonObject): AnimePage {
         val page = data.obj("Page") ?: return AnimePage(emptyList(), false)
         val items = (page["media"] as? JsonArray).orEmpty().map { parseMedia(it.jsonObject) }
         return AnimePage(items, page.obj("pageInfo")?.bool("hasNextPage") ?: false)
@@ -482,10 +522,17 @@ class AniListClient(
      * A read anyone may make (no login needed, nothing about the user in it). The same read asked for again while
      * it's on its way waits for that answer instead of sending another (except the user's own behind a background one,
      * which the pacer holds back), and an answer younger than [maxAgeMs] is
-     * reused. Abandoned by every caller (a search typed over), the request is cancelled.
+     * reused. Abandoned by every caller (a search typed over), the request is cancelled. With [keep], the answer is
+     * also kept on disk ([saved]) and reused from there after a restart.
      */
-    private suspend fun read(q: String, variables: JsonObject, maxAgeMs: Long, key: String = q + variables): JsonObject {
-        cached(key, maxAgeMs)?.let { return it }
+    private suspend fun read(
+        q: String,
+        variables: JsonObject,
+        maxAgeMs: Long,
+        key: String = q + variables,
+        keep: Boolean = false,
+    ): JsonObject {
+        (if (keep && maxAgeMs > 0) recall(key, maxAgeMs) else cached(key, maxAgeMs))?.let { return it }
         val background = inBackground()
         val context = if (background) BackgroundRequests else EmptyCoroutineContext
         var slot = key
@@ -493,7 +540,9 @@ class AniListClient(
             if (background && key !in inFlight) slot = "background#$key"
             val s = inFlight[slot] ?: Shared(
                 scope.async(context, CoroutineStart.LAZY) {
-                    query(q, variables).also { if (maxAgeMs > 0) remember(key, it) }
+                    query(q, variables).also {
+                        if (maxAgeMs > 0) remember(key, it, keep) else if (keep) save(key, it)
+                    }
                 },
             ).also { s ->
                 val name = slot
@@ -539,13 +588,34 @@ class AniListClient(
     private fun cached(key: String, maxAgeMs: Long): JsonObject? {
         if (maxAgeMs <= 0) return null
         val now = clock()
-        return synchronized(responses) { responses[key]?.takeIf { now - it.first < maxAgeMs }?.second }
+        return synchronized(responses) { responses[key]?.takeIf { now - it.first in 0 until maxAgeMs }?.second }
     }
 
-    private fun remember(key: String, data: JsonObject) {
+    private fun remember(key: String, data: JsonObject, keep: Boolean = false) {
         val now = clock()
         synchronized(responses) { responses[key] = now to data }
+        if (keep) save(key, data)
     }
+
+    /** [cached], after taking [key]'s answer from disk into memory (with its age) when memory has none. */
+    private suspend fun recall(key: String, maxAgeMs: Long = 0): JsonObject? {
+        if (saved != null && synchronized(responses) { key !in responses }) {
+            withContext(Dispatchers.IO) { saved.read(fileKey(key)) }?.let { kept ->
+                synchronized(responses) { responses.putIfAbsent(key, kept) }
+            }
+        }
+        return cached(key, maxAgeMs)
+    }
+
+    /** Writes an answer to disk, without holding up whoever asked for it. */
+    private fun save(key: String, data: JsonObject) {
+        if (saved == null) return
+        val now = clock()
+        scope.launch(Dispatchers.IO) { saved.write(fileKey(key), now, data) }
+    }
+
+    /** Names [key]'s file: an answer kept by a version that asked for other fields isn't read by this one. */
+    private fun fileKey(key: String) = "$key#$MEDIA_FRAGMENT"
 
     /** AniList refused the query itself (too complex, say), not the client or the moment (a 403): asking again won't help. */
     private fun isRejection(e: IOException) =
@@ -655,8 +725,11 @@ class AniListClient(
         /** How long answers are reused: browse rows, the airing schedule, recommendations, genres. */
         internal const val BROWSE_TTL_MS = 10 * 60_000L
         internal const val AIRINGS_TTL_MS = 10 * 60_000L
-        internal const val RECOMMENDATIONS_TTL_MS = 30 * 60_000L
+        internal const val RECOMMENDATIONS_TTL_MS = 24 * 60 * 60_000L
         internal const val GENRES_TTL_MS = 24 * 60 * 60_000L
+
+        /** Rows older than this aren't shown while new ones load: placeholders say less that's wrong. */
+        internal const val SAVED_FEED_MAX_MS = 14 * 24 * 60 * 60_000L
 
         /** Answers kept in memory; a page of 30-50 shows is tens of kilobytes. */
         private const val CACHE_SIZE = 48

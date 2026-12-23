@@ -34,6 +34,7 @@ class StreamAggregator(
     /**
      * Streams for one episode from [addons]. With [settleMs], stops waiting for the remaining addons that long after
      * the first one returned streams: auto-play shouldn't wait 20 s for one slow addon when another already answered.
+     * Not even that long once one addon's streams are [enough] (the one to play is among them).
      * Those addons are then listed in the failures as "Still loading" and the result isn't [StreamResults.complete].
      */
     suspend fun fetch(
@@ -43,6 +44,7 @@ class StreamAggregator(
         episodeNumber: Int,
         isMovie: Boolean,
         settleMs: Long? = null,
+        enough: (List<Stream>) -> Boolean = { false },
     ): StreamResults = coroutineScope {
         val usable = addons.filter { it.enabled && it.providesStreams }
         val done = Channel<Pair<Int, Result<List<Stream>>>>(Channel.UNLIMITED)
@@ -63,6 +65,7 @@ class StreamAggregator(
             val (i, r) = next
             results[i] = r
             received++
+            if (settleMs != null && r.getOrNull()?.let(enough) == true) break
             if (settleMs != null && settleDeadline == Long.MAX_VALUE && r.getOrNull()?.isNotEmpty() == true) {
                 settleDeadline = System.currentTimeMillis() + settleMs
             }

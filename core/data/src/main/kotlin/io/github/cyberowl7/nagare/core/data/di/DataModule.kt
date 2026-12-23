@@ -11,6 +11,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
+import io.github.cyberowl7.nagare.core.anilist.AnswerFiles
 import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.KeystoreSecretCipher
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
@@ -94,7 +95,8 @@ object DataModule {
         AccountStore(store, KeystoreSecretCipher(context, backups.loginKeyCopy))
 
     @Provides @Singleton
-    fun aniList(http: OkHttpClient, accounts: AccountStore): AniListClient = AniListClient(http, { accounts.token() })
+    fun aniList(@ApplicationContext context: Context, http: OkHttpClient, accounts: AccountStore): AniListClient =
+        AniListClient(http, { accounts.token() }, saved = AnswerFiles(File(context.cacheDir, "anilist")))
 
     @Provides @Singleton
     fun addonClient(http: OkHttpClient) = StremioAddonClient(http)
