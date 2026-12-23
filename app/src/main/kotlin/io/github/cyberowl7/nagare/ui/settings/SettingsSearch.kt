@@ -203,7 +203,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val s
         listOf(
             SettingsSection(
                 "About", "Nagare",
-                listOf("Version", "Build", "License", "Check for updates"),
+                listOf("Version", "Build", "Licences", "Check for updates"),
             ),
             SettingsSection(
                 "Debug", "Debug",

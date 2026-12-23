@@ -5,8 +5,8 @@ are in the README; per-branch notes go in [handoff/](handoff/README.md).
 
 ## Status and open items
 
-Nothing has run on a real device yet (no device or emulator; the build machine has no KVM). Robolectric
-(`AppSmokeTest`) and the desktop-JVM tests cover the logic but not these paths.
+The owner uses the releases on a phone, but these paths haven't been checked there on purpose, and the build machine
+has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM tests cover the logic only.
 
 - **Untested on a device:**
   - playback: libass rendering, the FFmpeg audio renderer, PiP (including pause and auto-enter), the foreground

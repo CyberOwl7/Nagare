@@ -577,9 +577,13 @@ private fun LazyListScope.aboutPage(vm: SettingsViewModel, s: AppSettings, disk:
             CardNote(
                 "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
                     "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
-                    "make sure you're allowed to access what you stream where you live.",
+                    "make sure you're allowed to access what you stream where you live.\n" +
+                    "This product uses the TMDB API but is not endorsed or certified by TMDB.",
             )
             UpdateRow(vm)
+            var licences by remember { mutableStateOf(false) }
+            LinkRow("Licences", "Nagare's own, and those of the software in it", onClick = { licences = true })
+            LicencesSheet(licences, onDismiss = { licences = false })
         }
     }
     item(key = "Debug") {
