@@ -602,10 +602,9 @@ class TorrentEngine(
         return TorrentFileSelector.select(files, source.fileIdx, source.fileNameHint, episode)
     }
 
-    private fun magnetFor(source: StreamSource.Torrent, displayName: String?): String {
-        val trackers = if (settings.publicTrackers) Swarm.PUBLIC_TRACKERS.filter { it !in source.trackers } else emptyList()
-        return source.copy(trackers = source.trackers + trackers).magnetUri(displayName) + extraPeers.joinToString("") { "&x.pe=$it" }
-    }
+    private fun magnetFor(source: StreamSource.Torrent, displayName: String?): String =
+        source.copy(trackers = Swarm.trackers(source.trackers, settings.publicTrackers)).magnetUri(displayName) +
+            extraPeers.joinToString("") { "&x.pe=$it" }
 
     /**
      * Adds [source] to the session and returns its handle once the metadata is known. With metadata saved from an

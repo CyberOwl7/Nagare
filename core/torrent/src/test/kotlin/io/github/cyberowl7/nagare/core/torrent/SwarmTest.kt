@@ -44,6 +44,16 @@ class SwarmTest {
     }
 
     @Test
+    fun `only udp and http trackers are announced to`() {
+        val own = listOf("udp://a.example:80/announce", "wss://b.example", "ws://c.example", "HTTPS://d.example/announce", "WSS://e.example", "http://f.example/announce", "")
+        val usable = listOf("udp://a.example:80/announce", "HTTPS://d.example/announce", "http://f.example/announce")
+        assertThat(Swarm.trackers(own, withPublic = false)).containsExactlyElementsIn(usable).inOrder()
+        assertThat(Swarm.trackers(own, withPublic = true)).containsExactlyElementsIn(usable + Swarm.PUBLIC_TRACKERS).inOrder()
+        // One the addon sent as well isn't announced to twice.
+        assertThat(Swarm.trackers(Swarm.PUBLIC_TRACKERS.take(2), withPublic = true)).containsExactlyElementsIn(Swarm.PUBLIC_TRACKERS).inOrder()
+    }
+
+    @Test
     fun `deadlines grow with the position`() {
         assertThat(Swarm.deadlineMs(0)).isEqualTo(0)
         assertThat(Swarm.deadlineMs(3)).isGreaterThan(Swarm.deadlineMs(1))

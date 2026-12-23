@@ -32,6 +32,12 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   `streams with the threaded disk engine, which maps no file into memory` read zeros once in 6 runs of
   core:torrent's tests on Linux (2026-12-10), and one of those runs' test JVM died of SIGSEGV; the desktop tests
   use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
+- **Native libraries behind on security fixes (2026-12-23):**
+  - libtorrent4j is built with OpenSSL 3.5.5; 3.5.11 is out. The one serious hole (DTLS, CVE-2026-84782) is out of reach
+    while `Swarm.trackers` drops WebTorrent trackers. To update: `OPENSSL_VERSION` in `scripts/build-libtorrent4j.sh`, then
+    run it on Linux (it needs dl.google.com for the NDK).
+  - The Jellyfin decoder is FFmpeg 6.0 (audio decoders only). Newer ones need a newer Media3, which waits for a stable
+    ass-media 0.6.0.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
 - **Untested on a device (2026-12-14):** the stream recovery paths (re-prepare, reconnect), the downloads' busy wait,
@@ -241,7 +247,14 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **libtorrent4j:** never keep handles or `InfoHash.getV1()` from alerts; they point into freed alert memory
   (SIGSEGV, garbage). Look the handle up from the session and use `getBest()`.
 - **Media3 is pinned to 1.8.0** for ass-media 0.5.1 and `org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1`
-  (ass-media 0.6.0-beta01 targets Media3 1.11). **`compileSdk` 37.2** because current AndroidX needs it.
+  (ass-media 0.6.0-rc01 targets Media3 1.11). **`compileSdk` 37.2** because current AndroidX needs it.
+- **`libass.so` isn't ass-media's own:** `extractLibass` (`app/build.gradle.kts`) puts 0.17.5, from ass-kt 0.6.0-rc01, in
+  place of 0.17.4 (CVE-2026-61627). The build warns about the two copies and takes the app's; a later Android Gradle
+  Plugin may refuse. Drop it once ass-media itself brings 0.17.5 or newer.
+- **MainActivity is exported, so its intent can be any app's:** `onCreate` strips it after reading it; anything new read
+  from an intent goes through `handleIntent`.
+- **Updating Gradle:** the wrapper checks `distributionSha256Sum`, so change it together with the version
+  (`gradlew wrapper --gradle-version X --gradle-distribution-sha256-sum …`; sums: gradle.org/release-checksums).
 - **`URLEncoder.encode(String, Charset)` is API 33;** use the `"UTF-8"` overload (lint doesn't scan JVM modules).
 - **Tests run on the desktop JVM,** which doesn't reproduce Android's `java.net` differences (`getLoopbackAddress()`,
   `anyLocalAddress()`). AGP strips the `.so` from the libtorrent4j-linux jar, so the torrent module extracts it and

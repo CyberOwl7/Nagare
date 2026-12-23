@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.anilist
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLDecoder
 import java.util.Base64
 
@@ -36,6 +37,12 @@ object AniListAuth {
 
     fun authorizeUrl(clientId: String): String =
         "https://anilist.co/api/v2/oauth/authorize?client_id=${clientId.trim()}&response_type=token"
+
+    /** Whether [url] is a page of AniList's own site over https: the only ones the in-app login shows. */
+    fun isAniListPage(url: String): Boolean {
+        val u = url.toHttpUrlOrNull() ?: return false
+        return u.isHttps && (u.host == "anilist.co" || u.host.endsWith(".anilist.co"))
+    }
 
     /** Client ids are the number AniList shows on the client's page. */
     fun isValidClientId(id: String): Boolean = id.trim().let { it.isNotEmpty() && it.length <= 12 && it.all(Char::isDigit) }

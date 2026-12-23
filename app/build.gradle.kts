@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -95,6 +97,54 @@ android {
         warningsAsErrors = false
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
     }
+}
+
+/** Takes one native library out of an AAR, for every ABI, laid out as a jniLibs folder. */
+abstract class LibraryFromAar @Inject constructor(
+    private val archives: ArchiveOperations,
+    private val fs: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputFiles abstract val aar: ConfigurableFileCollection
+
+    @get:Input abstract val library: Property<String>
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun extract() {
+        fs.sync {
+            from(archives.zipTree(aar.singleFile)) {
+                include("jni/*/${library.get()}")
+                eachFile { path = path.removePrefix("jni/") }
+                includeEmptyDirs = false
+            }
+            into(outputDir)
+        }
+    }
+}
+
+// libass 0.17.5, from ass-kt's next version. The 0.17.4 that ass-media 0.5.1 brings writes past its memory on a crafted
+// subtitle file (CVE-2026-61627), and subtitles come with whatever is played. ass-media's own next version needs a
+// newer Media3 than the FFmpeg decoder has a build for. libass's C interface is the same in both (its headers differ in
+// the version number only), so ass-kt 0.5.1's libasskt.so works with either. The app's own native libraries win over a
+// dependency's. Once ass-media brings libass 0.17.5 or newer, this goes.
+val libassAar: Configuration = configurations.create("libassAar") {
+    isCanBeConsumed = false
+    isTransitive = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+    }
+}
+dependencies { libassAar(libs.ass.kt.libass) }
+
+val extractLibass = tasks.register<LibraryFromAar>("extractLibass") {
+    aar.from(libassAar)
+    library.set("libass.so")
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.jniLibs?.addGeneratedSourceDirectory(extractLibass, LibraryFromAar::outputDir) }
 }
 
 composeCompiler {

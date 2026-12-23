@@ -11,6 +11,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,20 +69,30 @@ class MainActivity : ComponentActivity() {
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
-    private var nav: NavHostController? = null
+    @VisibleForTesting
+    internal var nav: NavHostController? = null
+        private set
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     // Routes from the launch intent, opened once the navigation graph exists.
     private var pendingAddonUrl by mutableStateOf<String?>(null)
     private var pendingDetails by mutableStateOf<DetailsRoute?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Read here, and by nothing else: this activity is exported, so the intent can be any app's, and the navigation
+        // library looks in it for a screen to open. It only trusts Nagare's own (since 2.10); this doesn't rely on that.
+        val launch = intent
+        intent = Intent(launch).apply {
+            data = null
+            clipData = null
+            replaceExtras(null as Bundle?)
+        }
         installSplashScreen()
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         // Only a fresh launch: after process death, or reopened from Recents, Android hands over the original intent
         // again, which would replay a notification's "play", a login redirect or an addon link.
-        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            handleIntent(intent)
+        if (savedInstanceState == null && launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            handleIntent(launch)
         }
         // A new release on GitHub, at most twice a day; shown over whatever screen is up.
         if (savedInstanceState == null) appScope.launch { updates.checkIfDue() }

@@ -92,6 +92,17 @@ class ChaptersTest {
         assertThat(MkvChapters.locate(ebmlId + byteArrayOf(0x88.toByte(), 0x42))).isEqualTo(MkvChapters.Location.None)
     }
 
+    @Test
+    fun `a damaged file's negative positions and times are left out`() {
+        val minus = ByteArray(8) { 0xFF.toByte() }
+        val seekHead = el(0x114D9B74, el(0x4DBB, el(0x53AB, byteArrayOf(0x10, 0x43, 0xA7.toByte(), 0x70)), el(0x53AC, byteArrayOf(0x80.toByte()) + ByteArray(7))))
+        val file = el(0x1A45DFA3, el(0x4282, "matroska".toByteArray())) + el(0x18538067, seekHead + el(0x1F43B675, ByteArray(400)))
+        assertThat(MkvChapters.locate(file)).isEqualTo(MkvChapters.Location.None)
+
+        val chapters = el(0x1043A770, el(0x45B9, el(0xB6, el(0x91, minus)), el(0xB6, el(0x91, u(0)) + el(0x92, minus)), atom(60_000, "Part A")))
+        assertThat(MkvChapters.parse(chapters)).containsExactly(Chapter(0, null, ""), Chapter(60_000, null, "Part A")).inOrder()
+    }
+
     // --- a tiny EBML writer ---
 
     private fun mkv(chaptersFirst: Boolean): ByteArray {

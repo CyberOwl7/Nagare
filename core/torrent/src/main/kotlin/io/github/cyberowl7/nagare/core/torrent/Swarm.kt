@@ -23,6 +23,17 @@ object Swarm {
         "udp://tracker.moeking.me:6969/announce",
     )
 
+    /**
+     * The trackers to announce to: the addon's [own], and [PUBLIC_TRACKERS] if [withPublic]. Only udp:// and http(s)://
+     * ones: with a WebTorrent tracker (ws://, wss://) libtorrent also talks to browsers over WebRTC, whose encryption
+     * (DTLS, in the OpenSSL it's built with) has holes a peer could use (CVE-2026-84782). Video torrents hardly have
+     * such peers, and without such a tracker none of that code runs.
+     */
+    fun trackers(own: List<String>, withPublic: Boolean): List<String> =
+        (own.filter { url -> TRACKER_SCHEMES.any { url.startsWith(it, ignoreCase = true) } } + if (withPublic) PUBLIC_TRACKERS else emptyList()).distinct()
+
+    private val TRACKER_SCHEMES = listOf("udp://", "http://", "https://")
+
     /** DHT routers to bootstrap from; several, so one being down doesn't delay the first peers. */
     const val DHT_BOOTSTRAP_NODES =
         "dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881," +

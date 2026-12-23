@@ -34,12 +34,15 @@ class AccountRepository @Inject constructor(
     suspend fun clientId(): String? =
         settings.current().aniListClientId.ifBlank { buildClientId }.takeIf { it.isNotBlank() }
 
-    /** AniList's login page; asking for it starts a login, so the redirect back to the app is accepted. */
-    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)?.also { store.markLoginStarted() }
+    /** AniList's login page, for the in-app login page, which catches the redirect itself ([completeLogin]). */
+    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)
+
+    /** AniList's login page for a browser; asking for it starts a login, so the redirect back to the app is accepted. */
+    suspend fun browserLoginUrl(): String? = loginUrl()?.also { store.markLoginStarted() }
 
     /**
      * Completes a redirect that reached the app from outside (the browser). Any app or page can open a
-     * nagare:// link, so it's only taken when a login was started here recently: otherwise a crafted link could log
+     * nagare:// link, so it's only taken when a browser login was started here recently: otherwise a crafted link could log
      * the app into someone else's account and send them this library.
      */
     suspend fun completeExternalLogin(redirectUri: String): Account {

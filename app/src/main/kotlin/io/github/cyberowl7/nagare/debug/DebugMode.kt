@@ -8,6 +8,7 @@ import io.github.cyberowl7.nagare.CrashLog
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.model.DebugLog
+import io.github.cyberowl7.nagare.core.model.Secrets
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,7 +33,8 @@ import javax.inject.Singleton
 /**
  * Settings → Debug. While on, [DebugLog] lines go to a file that survives a crash (each is written out within a moment,
  * and a process killed by a signal keeps what it wrote), the torrent's numbers are logged every 2 s, and [export]
- * bundles that with Android's record of recent exits and the app's logcat, to share.
+ * bundles that with Android's record of recent exits and the app's logcat, to share: without the keys that addresses
+ * and errors can have in them ([Secrets]).
  */
 @Singleton
 class DebugMode @Inject constructor(
@@ -99,13 +101,14 @@ class DebugMode @Inject constructor(
         file?.flush()
         out.bufferedWriter().use { w ->
             w.appendLine("== Nagare debug report ==").appendLine(describeBuild()).appendLine()
-            w.appendLine("== Recent exits (Android's record, newest first) ==").appendLine(CrashLog.exitHistory(context)).appendLine()
+            w.appendLine("== Recent exits (Android's record, newest first) ==").appendLine(Secrets.redact(CrashLog.exitHistory(context))).appendLine()
             CrashLog.pending(context)?.let { w.appendLine("== Last crash report ==").appendLine(it).appendLine() }
             w.appendLine("== Debug log ==")
             listOf(FileSink.OLD, FileSink.CURRENT).map { File(dir, it) }.filter(File::isFile).forEach { f ->
-                f.bufferedReader().use { r -> r.copyTo(w) }
+                f.forEachLine { w.appendLine(Secrets.redact(it)) }
             }
-            w.appendLine().appendLine("== logcat (this app's lines) ==").appendLine(logcat())
+            w.appendLine().appendLine("== logcat (this app's lines) ==")
+            logcat().lineSequence().forEach { w.appendLine(Secrets.redact(it)) }
         }
         return out
     }
