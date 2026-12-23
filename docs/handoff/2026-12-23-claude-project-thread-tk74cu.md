@@ -3,10 +3,6 @@
 Security check of the whole app (owner asked for "a deep check for security issues and fix any").
 
 Fixed:
-- **MainActivity's intent:** the navigation library follows deep-link extras (`android-support-nav:controller:…`) in the
-  activity's intent by itself, so any app could open any route, `DetailsRoute(playEpisode = …)` included, without
-  `ShowIntents`' token. `onCreate` now reads the launch intent itself and leaves one without extras and data.
-  `MainActivityIntentTest` covers it.
 - **libass 0.17.4 → 0.17.5** (CVE-2026-61627, a write past the glyph array from a crafted ASS file; CVE-2026-61626 isn't
   reachable, ass-kt 0.5.1 never prunes events). `extractLibass` in `app/build.gradle.kts` takes `libass.so` out of ass-kt
   0.6.0-rc01; the Kotlin side and `libasskt.so` stay at 0.5.1. Checked: `ass.h` and `ass_types.h` differ in the version
@@ -23,6 +19,13 @@ Fixed:
 - `run.ps1` checks the key password with `keytool -certreq`; it used to write the release key to a temporary file with a
   fixed password. Same exit codes as before for right and wrong passwords (JKS and PKCS12, tried with keytool on Linux).
 - The Gradle wrapper checks the distribution's checksum. `gradle-wrapper.jar` is the genuine one of Gradle 8.14.
+
+Precaution, not a hole: the navigation library looks for deep-link extras (`android-support-nav:controller:…`) in
+MainActivity's intent, which can be any app's. Navigation 2.10.2 only trusts Nagare's own (`shouldTrustIntent`), so
+`MainActivityIntentTest` passed before the change too; `onCreate` now also strips the intent, so nothing rests on that.
+
+`:app:mergeDebugNativeLibs` warns that `libass.so` is there twice. It takes the app's (checked by its SHA-256 in the APK);
+a later Android Gradle Plugin may make that an error.
 
 Left open (HANDOFF.md, "Status and open items"): OpenSSL in libtorrent4j, FFmpeg 6.0 in the Jellyfin decoder.
 

@@ -89,8 +89,9 @@ class MainActivityIntentTest {
     fun `another app can't open a screen through the navigation library's own extras`() {
         val graph = open(plain()).graph
         val details = graph.first { it.hasRoute<DetailsRoute>() }
-        // What NavDeepLinkBuilder puts in an intent: the way to a destination, and its arguments. Navigation follows
-        // them by itself, and this would start playing an episode without the token that takes (ShowIntents).
+        // What NavDeepLinkBuilder puts in an intent: the way to a destination, and its arguments. Followed, this would
+        // start playing an episode without the token that takes (ShowIntents). Navigation 2.10 refuses it by itself
+        // unless Nagare sent it; MainActivity doesn't leave it there to find.
         val episode = Bundle().apply {
             putInt("id", 1)
             putInt("playEpisode", 3)
@@ -102,6 +103,7 @@ class MainActivityIntentTest {
         )
         assertThat(nav.shows()).isNull()
         assertThat(nav.currentDestination!!.hasRoute<HomeRoute>()).isTrue()
+        assertThat(running!!.get().intent.extras).isNull()
     }
 
     @Test

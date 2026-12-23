@@ -5,7 +5,6 @@
 - Settings says to keep a backup file to yourself, as addon addresses in it can have your debrid key in them.
 
 ### Fixed
-- Security: another app on the phone could make Nagare open any of its screens and start an episode.
 - Security: another app on the phone could see what's playing and control the player.
 - Security: a crafted subtitle file could write past the subtitle renderer's memory (libass updated to 0.17.5, for CVE-2026-61627).
 - Security: a login link from outside Nagare is only accepted after a login was started with "Use the browser" or "Get a token".

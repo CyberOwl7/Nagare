@@ -78,8 +78,8 @@ class MainActivity : ComponentActivity() {
     private var pendingDetails by mutableStateOf<DetailsRoute?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Read here, and by nothing else: this activity is exported, and the navigation library opens whatever screen the
-        // intent's extras name to it, "play this episode" included, so any app could have (see ShowIntents).
+        // Read here, and by nothing else: this activity is exported, so the intent can be any app's, and the navigation
+        // library looks in it for a screen to open. It only trusts Nagare's own (since 2.10); this doesn't rely on that.
         val launch = intent
         intent = Intent(launch).apply {
             data = null

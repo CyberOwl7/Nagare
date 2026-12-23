@@ -249,9 +249,10 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
 - **Media3 is pinned to 1.8.0** for ass-media 0.5.1 and `org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1`
   (ass-media 0.6.0-rc01 targets Media3 1.11). **`compileSdk` 37.2** because current AndroidX needs it.
 - **`libass.so` isn't ass-media's own:** `extractLibass` (`app/build.gradle.kts`) puts 0.17.5, from ass-kt 0.6.0-rc01, in
-  place of 0.17.4 (CVE-2026-61627). Drop it once ass-media itself brings 0.17.5 or newer.
-- **MainActivity is exported, so its intent is a stranger's:** the navigation library follows deep-link extras in
-  `activity.intent` by itself. `onCreate` strips them; anything new read from an intent goes through `handleIntent`.
+  place of 0.17.4 (CVE-2026-61627). The build warns about the two copies and takes the app's; a later Android Gradle
+  Plugin may refuse. Drop it once ass-media itself brings 0.17.5 or newer.
+- **MainActivity is exported, so its intent can be any app's:** `onCreate` strips it after reading it; anything new read
+  from an intent goes through `handleIntent`.
 - **Updating Gradle:** the wrapper checks `distributionSha256Sum`, so change it together with the version
   (`gradlew wrapper --gradle-version X --gradle-distribution-sha256-sum …`; sums: gradle.org/release-checksums).
 - **`URLEncoder.encode(String, Charset)` is API 33;** use the `"UTF-8"` overload (lint doesn't scan JVM modules).

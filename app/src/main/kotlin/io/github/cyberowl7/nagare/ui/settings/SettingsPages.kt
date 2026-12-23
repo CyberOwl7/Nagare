@@ -588,7 +588,8 @@ private fun LazyListScope.aboutPage(vm: SettingsViewModel, s: AppSettings, disk:
                 "Debug mode",
                 s.debugMode,
                 hint = "Records what the player and torrent engine do, including the names of what you play, so a problem can be " +
-                    "shared and fixed. Addresses are cut to the site's name before sharing, as they can have keys in them. Uses more battery and storage: turn it off when done.",
+                    "shared and fixed. Addresses are cut to the site's name before sharing, as they can have keys in them. " +
+                    "Uses more battery and storage: turn it off when done.",
             ) { v -> vm.update { setDebugMode(v) } }
             if (s.debugMode) {
                 val shareScope = rememberCoroutineScope()
