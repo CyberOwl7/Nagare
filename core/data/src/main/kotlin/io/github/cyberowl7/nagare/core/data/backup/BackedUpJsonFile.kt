@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
+import android.util.Log
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 
@@ -38,11 +39,13 @@ class BackedUpJsonFile<T>(
         return null
     }
 
-    /** Throws when it can't be written (a full disk); what's there stays. */
+    /** When it can't be written (a full disk), what's there stays. */
     @Synchronized
     fun write(value: T) {
-        file.writeWhole(json.encodeToString(serializer, value).toByteArray())
-        runCatching { backups.keep() }
+        runCatching {
+            file.writeWhole(json.encodeToString(serializer, value).toByteArray())
+            backups.keep()
+        }.onFailure { Log.w("NagareBackup", "Couldn't write ${file.name}", it) }
     }
 
     private fun decode(from: java.io.File): T? = runCatching { json.decodeFromString(serializer, from.readText()) }.getOrNull()

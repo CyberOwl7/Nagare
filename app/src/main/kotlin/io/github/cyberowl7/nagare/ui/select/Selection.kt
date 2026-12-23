@@ -230,7 +230,7 @@ fun ShowActionSheet(show: Anime?, title: String, visible: Boolean, onDone: () ->
 
 /** Whether list changes go to AniList too. */
 @Composable
-private fun SyncSwitch(sync: Boolean, onSync: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+internal fun SyncSwitch(sync: Boolean, onSync: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     Row(
         Modifier.fillMaxWidth().toggleable(sync, role = Role.Switch, onValueChange = onSync).then(modifier).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -253,7 +253,6 @@ fun ShowActionCard(
     shows: List<Anime>,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = if (shows.size == 1) "1 show selected" else "${shows.size} shows selected",
     vm: ShowActionsViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -267,7 +266,11 @@ fun ShowActionCard(
     ) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(
+                    if (shows.size == 1) "1 show selected" else "${shows.size} shows selected",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
                 HintIconButton(Icons.Filled.Close, "Clear selection", onDone)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) {

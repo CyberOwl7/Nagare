@@ -84,9 +84,17 @@ class KeystoreSecretCipher(private val context: Context, private val copy: File)
         return aead
     }
 
+    /** The old keyset goes only once there's a new one: with the Keystore failing for now, neither can be read. */
     @Synchronized
     private fun startOver(): Aead {
+        val old = prefs.getString(KEYSET, null)
         prefs.edit().remove(KEYSET).commit()
+        try {
+            opened = readKeyset()
+        } catch (e: Exception) {
+            old?.let(::put)
+            throw e
+        }
         copy.delete()
         return aead()
     }

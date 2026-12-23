@@ -67,8 +67,8 @@ data class AppFormats(
     fun apiDate(value: String): String =
         runCatching { shortDate(LocalDate.parse(value.take(10))) }.getOrDefault(value.take(10))
 
-    /** When an episode airs: "in 40 min", "in 5 h", "Tomorrow 18:00", "Fri 18:00", or a date further out ("tomorrow" [inText]). */
-    fun airing(epochSec: Long, nowMs: Long = System.currentTimeMillis(), inText: Boolean = false): String {
+    /** When an episode airs: "in 40 min", "in 5 h", "tomorrow 18:00", "Fri 18:00", or a date further out; a label of its own starts it with a capital. */
+    fun airing(epochSec: Long, nowMs: Long = System.currentTimeMillis()): String {
         val minutes = (epochSec * 1000 - nowMs) / 60_000
         if (minutes < 1) return "now"
         if (minutes < 60) return "in $minutes min"
@@ -78,8 +78,8 @@ data class AppFormats(
         val clock = time(at.toLocalTime())
         val days = at.toLocalDate().toEpochDay() - today.toEpochDay()
         return when {
-            days == 0L -> (if (inText) "today" else "Today") + " " + clock
-            days == 1L -> (if (inText) "tomorrow" else "Tomorrow") + " " + clock
+            days == 0L -> "today $clock"
+            days == 1L -> "tomorrow $clock"
             days < 7 -> at.dayOfWeek.getDisplayName(TextStyle.SHORT, locale) + " " + clock
             else -> shortDate(at.toLocalDate(), today)
         }
@@ -110,8 +110,11 @@ data class AppFormats(
     companion object {
         private const val HALF_YEAR_DAYS = 182
 
-        /** A year in a date pattern, with the "de" before it (Spanish, Portuguese) and the punctuation around it. */
-        private val yearInPattern = Regex("""\W*(?:'[^']*'\W*)?[yu]+\W*""")
+        /**
+         * A year in a date pattern, with what's around it: the punctuation, words in quotes ("de" in Spanish) and signs
+         * such as 年. Spelled out, as \W leaves those signs in on Android and takes them on a computer (the tests).
+         */
+        private val yearInPattern = Regex("""[^A-Za-z']*(?:'[^']*'[^A-Za-z']*)?[yu]+[^A-Za-z']*(?:'[^']*'[^A-Za-z']*)*""")
 
         /** [pattern] without its year, or null when what's left isn't a pattern (a language that puts words around it). */
         private fun withoutYear(pattern: String, locale: Locale): DateTimeFormatter? = runCatching {
@@ -150,7 +153,12 @@ fun relativeLabel(atSec: Long, nowSec: Long = System.currentTimeMillis() / 1000)
     return if (diff > 0) "In $amount" else "$amount ago"
 }
 
-fun behindLabel(episodes: Int): String = if (episodes == 1) "1 episode behind" else "$episodes episodes behind"
+fun episodeCount(n: Int): String = if (n == 1) "1 episode" else "$n episodes"
+
+/** List changes AniList doesn't have yet: "1 change waiting". */
+fun changesWaiting(n: Int): String = if (n == 1) "1 change waiting" else "$n changes waiting"
+
+fun behindLabel(episodes: Int): String = "${episodeCount(episodes)} behind"
 
 /** "Episode 4 · 12 min left": where an unfinished show picks up. */
 fun nextEpisodeLine(show: UnfinishedShow): String =
@@ -170,9 +178,3 @@ fun timeLeftLabel(progress: EpisodeProgress?): String? {
 }
 
 fun episodeRange(from: Int, to: Int): String = if (from == to) "Episode $from" else "Episodes $from–$to"
-
-/** What's played or downloaded, in two: "Show · Episode 3" is the show, and which episode (null for a movie). */
-internal fun splitTitle(title: String): Pair<String, String?> {
-    val at = title.lastIndexOf(" · Episode ")
-    return if (at < 0) title to null else title.take(at) to title.substring(at + 3)
-}

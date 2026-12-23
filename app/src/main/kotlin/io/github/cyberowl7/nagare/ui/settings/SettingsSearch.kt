@@ -58,7 +58,7 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
     SettingsGroup(
         "Watching",
         listOf(
-            SettingsSection("Stream sources", "Stream sources", listOf("Addons", "Stremio")),
+            SettingsSection("Stream sources", "Stream sources", listOf("Stremio addons")),
             SettingsSection(
                 "Streams", "Streams",
                 listOf("Preferred maximum quality", "Prefer dual audio releases", "Avoid HEVC (for older devices)", "Preferred release groups"),

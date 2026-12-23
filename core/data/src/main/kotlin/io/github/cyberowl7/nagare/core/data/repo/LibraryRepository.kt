@@ -240,7 +240,7 @@ class LibraryRepository @Inject constructor(
 
     /**
      * Keeps this show's change off AniList, and AniList's entry from replacing it. A later change that syncs carries
-     * the entry as it is then.
+     * the entry as it is then, and so does one that was still waiting to be sent: there's one row a show.
      */
     private suspend fun keepLocal(anilistId: Int) =
         syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.LOCAL, System.currentTimeMillis()))

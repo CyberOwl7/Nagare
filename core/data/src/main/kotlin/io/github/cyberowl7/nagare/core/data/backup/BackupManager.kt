@@ -121,8 +121,7 @@ class BackupManager @Inject constructor(
         /** Everything a restore replaces: the database with its log, and the stores (whether the backup has them or not). */
         private fun replacedFiles(context: Context): List<File> {
             val dbFile = context.getDatabasePath(DB_NAME)
-            return listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm"), File(dbFile.path + "-journal")) +
-                STORES.map { storeFile(context, it) }
+            return listOf(dbFile) + DatabaseFiles.sideFiles(dbFile) + STORES.map { storeFile(context, it) }
         }
 
         /**
@@ -143,18 +142,18 @@ class BackupManager @Inject constructor(
                 if (!replaced.isDirectory && waiting().isNotEmpty()) {
                     aside.mkdirs()
                     for (f in replacedFiles(context)) {
-                        if (f.exists()) f.moveTo(File(aside, f.name))
+                        if (f.exists()) f.moveOver(File(aside, f.name))
                     }
-                    aside.moveTo(replaced)
+                    aside.moveOver(replaced)
                 }
                 for ((f, target) in waiting()) {
                     target.parentFile?.mkdirs()
-                    f.moveTo(target)
+                    f.moveOver(target)
                 }
                 // Everything is in place. What it replaced becomes the undo, unless a run before this one did that.
                 if (replaced.isDirectory) {
                     previous.deleteRecursively()
-                    replaced.moveTo(previous)
+                    replaced.moveOver(previous)
                 }
                 staged.deleteRecursively()
                 // The automatic copies are of the data it replaced; new ones are made once Nagare is up.
@@ -177,10 +176,6 @@ class BackupManager @Inject constructor(
                 staged.deleteRecursively()
                 false
             }
-        }
-
-        private fun File.moveTo(target: File) {
-            if (!renameTo(target)) throw java.io.IOException("Couldn't move $name to ${target.name}")
         }
     }
 }

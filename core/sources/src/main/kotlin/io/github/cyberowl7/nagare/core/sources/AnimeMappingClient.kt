@@ -40,7 +40,7 @@ class AnimeMappingClient(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /**
-     * Throws when neither source could be reached, so that callers keep the ids they have instead of caching none
+     * Throws when neither source had an answer and one couldn't be reached, so that callers keep the ids they have instead of caching none
      * (offline, the result would otherwise be an empty mapping that looks like a real answer).
      */
     suspend fun fetch(anilistId: Int, malId: Int?): AnimeMetadata {
@@ -68,7 +68,7 @@ class AnimeMappingClient(
             }
         }
         if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
-        if (mapping.kitsuId == null && mapping.imdbId == null) kitsuError?.let { throw it }
+        if (aniZip == null) kitsuError?.let { throw it }
         return AnimeMetadata(
             mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null && kitsuError == null,
             logoUrl = aniZip?.logoUrl, fanartUrl = aniZip?.fanartUrl,

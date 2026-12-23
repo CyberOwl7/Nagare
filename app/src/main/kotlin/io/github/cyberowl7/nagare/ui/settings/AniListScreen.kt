@@ -1,7 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
 import android.content.Context
-import android.text.format.DateUtils
 import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
@@ -28,7 +27,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,7 +58,9 @@ import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.changesWaiting
 import io.github.cyberowl7.nagare.ui.components.copyToClipboard
+import io.github.cyberowl7.nagare.ui.components.relativeLabel
 import kotlinx.coroutines.launch
 
 /** The full guide, for what doesn't fit on the screen. */
@@ -70,7 +70,6 @@ const val ANILIST_GUIDE_URL = "https://github.com/CyberOwl7/Nagare/blob/main/doc
  * AniList: the account and its sync, the ways to log in (in-app page, browser, pasted token), setting up a client
  * id, and importing a public list without logging in.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AniListScreen(onBack: () -> Unit, onOpenLogin: () -> Unit, vm: AniListViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -141,12 +140,12 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
                 }
             }
             state.status.lastError?.takeIf { state.status.lastErrorAt > state.status.lastSuccessAt }?.let {
-                Text("Last attempt failed: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                QuietText("Last attempt failed: $it", color = MaterialTheme.colorScheme.error)
             }
             if (account?.needsReauth == true) {
                 Text(
                     "AniList rejected the saved login (tokens last a year, and can be revoked on the website). " +
-                        "Log in again below; ${state.pendingSync} changes are waiting and will be sent then.",
+                        "Log in again below: that sends your list changes too (${changesWaiting(state.pendingSync)}).",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -205,14 +204,12 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
 private fun statusLine(state: AniListUiState): String {
     val parts = mutableListOf<String>()
     when {
-        state.loggedIn -> parts += if (state.pendingSync > 0) "${state.pendingSync} changes waiting to sync" else "Everything sent"
+        state.loggedIn -> parts += if (state.pendingSync > 0) "${changesWaiting(state.pendingSync)} to sync" else "Everything sent"
         state.status.followedUser != null -> parts += "Importing ${state.status.followedUser}'s list"
         state.account == null -> parts += "Progress is kept on this device"
     }
     if (state.status.lastSuccessAt > 0) {
-        parts += "last synced " + DateUtils.getRelativeTimeSpanString(
-            state.status.lastSuccessAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
-        ).toString().lowercase()
+        parts += "last synced " + relativeLabel(state.status.lastSuccessAt / 1000).lowercase()
     }
     return parts.joinToString(" · ")
 }

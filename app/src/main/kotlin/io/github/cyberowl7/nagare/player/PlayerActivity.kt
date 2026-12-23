@@ -1331,7 +1331,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             // Until the first picture: the show's art and logo instead of black (also between episodes).
             val art by vm.art.collectAsStateWithLifecycle()
             val loading = (state.resolving || !c.firstFrame) && state.error == null
-            if (loading) LoadingSplash(art, state.title.substringBeforeLast(" · "), status = if (c.inPip) null else loadingStatus(state, stats))
+            if (loading) LoadingSplash(art, PlaybackRequest.split(state.title).first, status = if (c.inPip) null else loadingStatus(state, stats))
             if (c.inPip) return@Box
             // Locked: only the unlock button reacts (the video plays on underneath).
             if (c.locked) {

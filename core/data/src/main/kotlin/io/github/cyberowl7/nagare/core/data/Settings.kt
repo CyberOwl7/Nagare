@@ -520,7 +520,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         ShowFlags(hidden = ids(K.hiddenShows), ignored = ids(K.ignoredShows), remind = ids(K.remindShows), muted = ids(K.mutedAlerts))
     }.distinctUntilChanged()
 
-    /** Sets [flag] on or off for [ids]. Reminding unmutes a show's alerts; muting ends a reminder. */
+    /** Sets [flag] on or off for [ids]. Reminding unmutes a show's alerts; ending a reminder mutes them. */
     suspend fun setShowFlag(flag: ShowFlag, ids: Collection<Int>, on: Boolean) = store.edit { p ->
         val key = when (flag) {
             ShowFlag.HIDDEN -> K.hiddenShows
@@ -529,8 +529,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         }
         val add = ids.map { it.toString() }.toSet()
         p[key] = if (on) p[key].orEmpty() + add else p[key].orEmpty() - add
-        if (flag == ShowFlag.REMIND && on) p[K.mutedAlerts] = p[K.mutedAlerts].orEmpty() - add
-        if (flag == ShowFlag.REMIND && !on) p[K.mutedAlerts] = p[K.mutedAlerts].orEmpty() + add
+        if (flag == ShowFlag.REMIND) p[K.mutedAlerts] = if (on) p[K.mutedAlerts].orEmpty() - add else p[K.mutedAlerts].orEmpty() + add
     }
 
     suspend fun current(): AppSettings = settings.first()
@@ -658,13 +657,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         it[K.notifStop] = v.stopButton
         it[K.notifArtwork] = v.artwork
     }
-    /** Turns a show's alerts off or on. Muting ends a reminder, which would otherwise win over it. */
-    suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) = store.edit {
-        val id = anilistId.toString()
-        val current = it[K.mutedAlerts].orEmpty()
-        it[K.mutedAlerts] = if (muted) current + id else current - id
-        if (muted) it[K.remindShows] = it[K.remindShows].orEmpty() - id
-    }
+    /** Turns a show's alerts off (which is also how a reminder ends) or on. */
+    suspend fun setAlertsMuted(anilistId: Int, muted: Boolean) =
+        if (muted) setShowFlag(ShowFlag.REMIND, listOf(anilistId), on = false)
+        else store.edit { it[K.mutedAlerts] = it[K.mutedAlerts].orEmpty() - anilistId.toString() }
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default

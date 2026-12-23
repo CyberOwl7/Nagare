@@ -26,7 +26,7 @@ class BackedUpPreferences private constructor(
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
         store.updateData(transform).also { copy() }
 
-    /** Makes the first copy of a file from before there were copies; reading it first shows that it's good. */
+    /** Copies the file as it is, unless the newest copy is the same; reading it first shows that it's good. */
     suspend fun keep() {
         store.data.first()
         copy()

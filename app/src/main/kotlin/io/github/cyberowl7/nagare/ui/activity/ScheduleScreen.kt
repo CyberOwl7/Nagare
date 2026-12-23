@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -299,7 +298,6 @@ internal fun scheduleRows(state: ScheduleState, zone: ZoneId = ZoneId.systemDefa
  * What airs when, over the next two weeks, for shows in the library, or every show's over the coming week ("All
  * shows", in the bar); scrolled back, what aired over the past days (Settings → Schedule). It opens on today.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -501,6 +499,18 @@ private fun rememberTimeWidth(): Dp {
     }
 }
 
+/** No hold-for-name hint: one per airing in a long list costs more than it tells. */
+@Composable
+private fun AlertsButton(muted: Boolean, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
+            contentDescription = if (muted) "Alerts off" else "Alerts on",
+            tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun AiringRow(
     a: Airing,
@@ -519,7 +529,6 @@ private fun AiringRow(
         a.anime,
         a.anime.title.preferred(lang),
         Modifier.clickable(onClick = onOpen),
-        endsInButton = !past && onList != false,
         leading = {
             Text(
                 LocalFormats.current.time(a.atEpochSec * 1000),
@@ -530,16 +539,8 @@ private fun AiringRow(
                 modifier = Modifier.padding(end = 12.dp).width(timeWidth),
             )
         },
-        trailing = {
-            // Alerts are about what's still to come. No hold-for-name hint: one per airing in a long list costs more than it tells.
-            if (!past && onList != false) IconButton(onClick = onToggleMuted) {
-                Icon(
-                    if (muted) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive,
-                    contentDescription = if (muted) "Alerts off" else "Alerts on",
-                    tint = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
+        // Alerts are about what's still to come.
+        button = if (past || onList == false) null else ({ AlertsButton(muted, onToggleMuted) }),
     ) {
         QuietText(
             listOfNotNull(

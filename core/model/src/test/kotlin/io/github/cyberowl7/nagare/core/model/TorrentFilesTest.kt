@@ -62,6 +62,18 @@ class TorrentFilesTest {
     }
 
     @Test
+    fun `a movie or OVA with the episode's number isn't picked over the episode`() {
+        val files = listOf(
+            TorrentFile(0, "Show/Show S01E02.mkv", 1400),
+            TorrentFile(1, "Show/Show Movie 2.mkv", 6000),
+            TorrentFile(2, "Show/OVA/02.mkv", 3000),
+        )
+        assertThat(TorrentFileSelector.select(files, null, null, 2)?.index).isEqualTo(0)
+        // On their own, they're what was asked for.
+        assertThat(TorrentFileSelector.select(listOf(TorrentFile(0, "Show OVA 1.mkv", 900), TorrentFile(1, "Show OVA 2.mkv", 800)), null, null, 2)?.index).isEqualTo(1)
+    }
+
+    @Test
     fun `no episode number in movie names`() {
         assertThat(EpisodeNumberParser.parse("Movie 2019.mkv")).isNull()
         assertThat(EpisodeNumberParser.parse("Movie (2019) [1080p BD x265 10bit].mkv")).isNull()

@@ -54,6 +54,6 @@ class DownloadIndex @Inject constructor(backups: AutoBackups) {
         val after = edit(before)
         if (after == before) return
         _entries.update { after }
-        runCatching { file.write(after) }
+        file.write(after)
     }
 }

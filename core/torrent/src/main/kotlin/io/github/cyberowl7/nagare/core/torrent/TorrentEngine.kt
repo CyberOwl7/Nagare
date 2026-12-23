@@ -473,7 +473,7 @@ class TorrentEngine(
             } catch (e: Exception) {
                 // A preload's add that this joined goes too; nobody else may wait on it.
                 metadataWaiters.remove(hash)?.cancel()
-                withContext(NonCancellable) { removeTorrent(hash, keepFiles = keepOnFailure) }
+                leaveSession(hash, opening, keepFiles = keepOnFailure)
                 // Only a timeout means nobody could send the metadata; report anything else as what it is.
                 when (e) {
                     is TimeoutCancellationException -> {
@@ -493,7 +493,7 @@ class TorrentEngine(
                 stream(handle, dir, hash, source, episode, openedAt, resumeAt, keptBefore)
             } catch (e: Exception) {
                 // Metadata arrived, but there's nothing to play in it: don't leave the whole torrent downloading.
-                withContext(NonCancellable) { removeTorrent(hash, keepFiles = keepOnFailure) }
+                leaveSession(hash, opening, keepFiles = keepOnFailure)
                 if (e is CancellationException) {
                     _stats.value = null
                     throw e

@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,7 +49,6 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
  * it, whatever redirect URL the client has (`nagare://anilist-auth`, AniList's token page, or anything else), so the
  * login works without the browser handing the redirect back to the right app.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel()) {
     val login by vm.login.collectAsStateWithLifecycle()

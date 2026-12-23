@@ -228,6 +228,8 @@ class PlayerViewModel @Inject constructor(
                 val duration = saved?.durationMs?.takeIf { it > 0 } ?: durationMs
                 val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
                 val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
+                // Its torrent was the preload's (another episode of a batch): the stream has it now.
+                if (preloaded?.infoHash == concrete.infoHash) preloaded = null
                 generation++
                 published = Published(generation, concrete)
                 bufferingSince = System.currentTimeMillis()
@@ -278,7 +280,7 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             attempt { streams.streams(r.anilistId, r.episode) }.getOrNull()?.let { found ->
-                if (request.anilistId == r.anilistId && request.episode == r.episode) {
+                if (request.sameEpisode(r)) {
                     candidatesComplete = found.complete
                     _state.update { it.copy(candidates = found.streams) }
                 }
@@ -468,7 +470,7 @@ class PlayerViewModel @Inject constructor(
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 val ahead = PlaybackRequest.from(a.id, next, title, pick)
-                if (request.anilistId != r.anilistId || request.episode != r.episode) return@attempt // another episode plays now
+                if (!request.sameEpisode(r)) return@attempt // another episode plays now
                 preloaded?.takeIf { it.infoHash != ahead.infoHash }?.let(coordinator::cancelPreload)
                 preloaded = ahead
                 coordinator.preload(ahead, whole = true)
@@ -480,28 +482,29 @@ class PlayerViewModel @Inject constructor(
      * Gives up the next episode's download unless [r] is what it was for: another episode (or another source of it)
      * plays instead. An auto request for its episode waits for [settlePreload]: until it's resolved, which stream it
      * plays isn't known. The same episode again (a retry, another source) keeps it. A complete one stays on disk; the
-     * engine only drops an incomplete one's data. One of the same torrent (another episode of the batch) isn't given up:
-     * opening the torrent takes it over, with its metadata and peers.
+     * engine only drops an incomplete one's data. One of the same torrent (another episode of the batch) isn't given up
+     * yet: opening the torrent takes it over, with its metadata and peers ([start]).
      */
     private fun dropPreloadUnless(r: PlaybackRequest) {
         val p = preloaded ?: return
-        if (r.anilistId == request.anilistId && r.episode == request.episode) {
+        if (r.sameEpisode(request)) {
             // Still settles a preload left for this episode by an auto request that never resolved.
             if (!r.isAuto) settlePreload(r)
             return
         }
-        if (p.anilistId == r.anilistId && p.episode == r.episode) {
+        if (p.sameEpisode(r)) {
             if (!r.isAuto) settlePreload(r)
             return
         }
-        if (r.isAuto || p.infoHash != r.infoHash) coordinator.cancelPreload(p)
-        preloaded = null
         preloadedAfter = -1 // back on the episode it was for, it's fetched again
+        if (!r.isAuto && p.infoHash == r.infoHash) return
+        coordinator.cancelPreload(p)
+        preloaded = null
     }
 
     /** Once an auto request is resolved to [r]: the preload for its episode is used if it's the same torrent, else given up. */
     private fun settlePreload(r: PlaybackRequest) {
-        val p = preloaded?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode } ?: return
+        val p = preloaded?.takeIf { it.sameEpisode(r) } ?: return
         if (p.infoHash != r.infoHash) coordinator.cancelPreload(p)
         preloaded = null
     }

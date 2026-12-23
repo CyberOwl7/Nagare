@@ -6,6 +6,7 @@ package io.github.cyberowl7.nagare.core.model
  * - Local edits that haven't been pushed yet win: they're the newest and get pushed.
  * - Entries that were never synced (made before logging in) are combined with the tracker's by keeping the one
  *   with more progress, even with a local edit pending, so logging in never loses what was watched on either side.
+ *   With the same progress, the one changed last is kept: a score or status set while waiting to sync, say.
  * - An entry removed locally, with the removal not pushed yet, stays removed.
  * - Otherwise the tracker wins, because it carries changes from other devices or the website, including
  *   removals.
@@ -39,6 +40,7 @@ object SyncMerge {
             return when {
                 sameContent(local, remote) -> Result.Unchanged
                 local.progress > remote.progress -> Result.KeepLocalAndPush(local)
+                local.progress == remote.progress && local.updatedAt > remote.updatedAt -> Result.KeepLocalAndPush(local)
                 else -> Result.UseRemote(remote)
             }
         }

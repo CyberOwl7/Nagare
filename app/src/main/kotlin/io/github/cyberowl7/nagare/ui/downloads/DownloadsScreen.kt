@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import io.github.cyberowl7.nagare.downloads.DownloadIndex
 import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.notify.DownloadWorker
+import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -50,13 +50,14 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.ShowRow
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
-import io.github.cyberowl7.nagare.ui.components.splitTitle
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -124,7 +125,7 @@ class DownloadsViewModel @Inject constructor(
 ) : ViewModel() {
     private val work = WorkManager.getInstance(context)
 
-    val state: StateFlow<DownloadsState> = combine(
+    private val listed: Flow<DownloadsState> = combine(
         work.getWorkInfosByTagFlow(DownloadWorker.TAG_ALL),
         work.getWorkInfosByTagFlow(DownloadWorker.TAG_MANUAL),
         index.entries,
@@ -140,8 +141,19 @@ class DownloadsViewModel @Inject constructor(
             val present = kept.map { it.entry.infoHash }.toSet()
             index.prune { it in present }
         }
-        val shows = (queued.mapNotNull { it.anilistId } + kept.map { it.entry.anilistId }).distinct().mapNotNull { catalog.cached(it) }.associateBy { it.id }
-        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt }, keptBytes = keptBytes, shows = shows)
+        DownloadsState(loaded = true, queued = queued, kept = kept.sortedByDescending { it.entry.downloadedAt }, keptBytes = keptBytes)
+    }
+
+    /** With the shows looked up only when others are listed, not at each step of a download. */
+    val state: StateFlow<DownloadsState> = flow {
+        var shows = emptyMap<Int, Anime>()
+        var ids = emptySet<Int>()
+        listed.collect { s ->
+            val now = (s.queued.mapNotNull { it.anilistId } + s.kept.map { it.entry.anilistId }).toSet()
+            if (now != ids) shows = now.mapNotNull { catalog.cached(it) }.associateBy { it.id }
+            ids = now
+            emit(s.copy(shows = shows))
+        }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsState())
 
     private fun queuedOf(info: WorkInfo, manual: Boolean): QueuedDownload {
@@ -179,7 +191,6 @@ class DownloadsViewModel @Inject constructor(
  * Downloads: what's queued or downloading (background downloads of new episodes, and episodes asked for on a show
  * page), and the episodes on disk, to play or delete.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -> Unit, vm: DownloadsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -235,14 +246,14 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
 
 @Composable
 private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
-    val (title, episode) = splitTitle(q.title)
+    val (title, episode) = PlaybackRequest.split(q.title)
     val state = when {
         q.running && q.progress != null -> "${(q.progress * 100).toInt()}%"
         q.running -> "Starting…"
         q.manual -> "Waiting for a connection"
         else -> "Waiting for Wi-Fi"
     }
-    ShowRow(show, title, endsInButton = true, trailing = { HintIconButton(Icons.Filled.Close, "Cancel download", onCancel) }) {
+    ShowRow(show, title, button = { HintIconButton(Icons.Filled.Close, "Cancel download", onCancel) }) {
         QuietText(listOfNotNull(episode, state).joinToString(" · "))
         if (q.running) {
             val line = Modifier.fillMaxWidth().padding(top = 6.dp)
@@ -253,13 +264,12 @@ private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
 
 @Composable
 private fun KeptRow(k: KeptDownload, show: Anime?, onPlay: () -> Unit, onDelete: () -> Unit) {
-    val (title, episode) = splitTitle(k.entry.title)
+    val (title, episode) = PlaybackRequest.split(k.entry.title)
     ShowRow(
         show,
         title,
         Modifier.clickable(onClickLabel = "Play", onClick = onPlay),
-        endsInButton = true,
-        trailing = { HintIconButton(Icons.Outlined.Delete, "Delete download", onDelete, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        button = { HintIconButton(Icons.Outlined.Delete, "Delete download", onDelete, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
     ) {
         QuietText(listOfNotNull(episode, formatBytes(k.bytes)).joinToString(" · "))
     }

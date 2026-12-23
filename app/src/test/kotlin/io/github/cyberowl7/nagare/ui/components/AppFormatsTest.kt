@@ -39,7 +39,8 @@ class AppFormatsTest {
     fun `airing labels use the chosen clock`() {
         val f = AppFormats(use24h = true, locale = Locale.US, zone = zone)
         val tomorrowEvening = LocalDate.of(2026, 11, 26).atTime(18, 0).toEpochSecond(zone)
-        assertThat(f.airing(tomorrowEvening, now)).isEqualTo("Tomorrow 18:00")
+        assertThat(f.airing(tomorrowEvening, now)).isEqualTo("tomorrow 18:00")
+        assertThat(f.airing(LocalDate.of(2026, 11, 25).atTime(20, 0).toEpochSecond(zone), now)).isEqualTo("today 20:00")
         assertThat(f.airing(now / 1000 + 40 * 60, now)).isEqualTo("in 40 min")
         val nextWeekday = LocalDate.of(2026, 11, 28).atTime(23, 15).toEpochSecond(zone)
         assertThat(f.airing(nextWeekday, now)).isEqualTo("Sat 23:15")
@@ -79,6 +80,11 @@ class AppFormatsTest {
         for (locale in listOf(Locale.US, Locale.UK, Locale.GERMANY, Locale.FRANCE, Locale.JAPAN, Locale.forLanguageTag("es"), Locale.forLanguageTag("pt-BR"))) {
             assertThat(AppFormats(true, DateStyle.SYSTEM, locale, zone).shortDate(today, today)).doesNotContain("26")
         }
+        fun label(tag: String) = AppFormats(true, DateStyle.SYSTEM, Locale.forLanguageTag(tag), zone).shortDate(today, today)
+        assertThat(label("zh-CN")).isEqualTo("12月22日")
+        assertThat(label("bg")).isEqualTo("22.12")
+        assertThat(label("lv")).startsWith("22. dec")
+        assertThat(label("eu")).startsWith("abe")
     }
 
     @Test
@@ -95,21 +101,5 @@ class AppFormatsTest {
         assertThat(inText(today)).isEqualTo("today")
         assertThat(inText(today.minusDays(3))).isEqualTo("on Saturday")
         assertThat(inText(today.minusDays(20))).isEqualTo("on Dec 2")
-    }
-
-    @Test
-    fun `airing times within a sentence are lower case`() {
-        val f = AppFormats(use24h = true, locale = Locale.US, zone = zone)
-        fun airing(day: Int, hour: Int) = f.airing(LocalDate.of(2026, 11, day).atTime(hour, 0).toEpochSecond(zone), now, inText = true)
-        assertThat(airing(25, 20)).isEqualTo("today 20:00")
-        assertThat(airing(26, 18)).isEqualTo("tomorrow 18:00")
-        assertThat(airing(28, 18)).isEqualTo("Sat 18:00")
-    }
-
-    @Test
-    fun `a title splits into the show and its episode`() {
-        assertThat(splitTitle("Show · Episode 3")).isEqualTo("Show" to "Episode 3")
-        assertThat(splitTitle("A · Episode of Life · Episode 12")).isEqualTo("A · Episode of Life" to "Episode 12")
-        assertThat(splitTitle("Glass Harbor")).isEqualTo("Glass Harbor" to null)
     }
 }

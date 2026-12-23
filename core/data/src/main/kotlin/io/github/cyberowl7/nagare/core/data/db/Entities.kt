@@ -176,6 +176,9 @@ data class PendingSyncEntity(
          * version kept, or gone when removed) until an edit that syncs replaces this row or both sides match again.
          */
         const val LOCAL = "LOCAL"
+
+        /** SQL for the operations that are pushed: the others only mark a show. */
+        const val TO_PUSH = "operation IN ('$SAVE', '$DELETE')"
     }
 }
 

@@ -1,19 +1,14 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
-import io.github.cyberowl7.nagare.core.data.di.AccountPrefs
-import io.github.cyberowl7.nagare.core.data.di.NetworkPrefs
-import io.github.cyberowl7.nagare.core.data.di.SettingsStore
 import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,13 +32,19 @@ class AutoBackups @Inject constructor(@param:ApplicationContext private val cont
     /** Where the key of the AniList login's encryption is kept a second time (itself encrypted, like the first). */
     val loginKeyCopy: File get() = File(dir, "login-key")
 
+    /** The [preferences] in use. */
+    private val stores = CopyOnWriteArrayList<BackedUpPreferences>()
+
     /** The store [name]; [what] it holds in words. A [secret] one has no older copy, which could outlive a logout. */
     fun preferences(name: String, what: String, secret: Boolean = false): BackedUpPreferences =
         BackedUpPreferences.create(
-            FileBackups(context.preferencesDataStoreFile(name), dir, keepOlder = !secret),
+            FileBackups(BackupManager.storeFile(context, name), dir, keepOlder = !secret),
             // Logging out can leave the login's file empty.
             emptyIsDamage = !secret,
-        ) { log.add(Recovery(what, it)) }
+        ) { log.add(Recovery(what, it)) }.also { stores += it }
+
+    /** Makes the copies that a change didn't, or couldn't: of a file from before there were any, say. */
+    suspend fun keepPreferences() = stores.forEach { attempt { it.keep() } }
 
     /** The JSON file [name] in the app's files; [what] it holds in words. */
     fun <T> json(name: String, what: String, serializer: KSerializer<T>): BackedUpJsonFile<T> =
@@ -66,12 +67,9 @@ class AutoBackups @Inject constructor(@param:ApplicationContext private val cont
 class AutoBackupRunner @Inject constructor(
     private val backups: AutoBackups,
     private val db: NagareDatabase,
-    @param:SettingsStore private val settings: DataStore<Preferences>,
-    @param:AccountPrefs private val account: DataStore<Preferences>,
-    @param:NetworkPrefs private val networks: DataStore<Preferences>,
 ) {
     suspend fun run() = withContext(Dispatchers.IO) {
-        for (store in listOf(settings, account, networks)) attempt { (store as? BackedUpPreferences)?.keep() }
+        backups.keepPreferences()
         attempt { backups.database.keep(db) }
         Unit
     }

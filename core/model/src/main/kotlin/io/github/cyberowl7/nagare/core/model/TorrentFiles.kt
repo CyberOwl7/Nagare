@@ -21,6 +21,9 @@ object TorrentFileSelector {
     private val extrasRegex =
         Regex("""\b(nc(op|ed)\d*|creditless|preview|trailer|sample|menu|pv\d*|cm\d*|extras?|bonus|specials?)\b""", RegexOption.IGNORE_CASE)
 
+    /** Numbered by themselves beside a season's episodes; in a torrent of nothing else, they are the episodes. */
+    private val besideSeasonRegex = Regex("""(?<![a-z])(movies?|films?|ovas?|oads?)(?![a-z])""", RegexOption.IGNORE_CASE)
+
     fun select(files: List<TorrentFile>, fileIdx: Int?, fileNameHint: String?, episode: Int?): TorrentFile? {
         val videos = files.filter { it.isVideo }
         if (fileIdx != null) files.firstOrNull { it.index == fileIdx }?.let { return it }
@@ -29,9 +32,9 @@ object TorrentFileSelector {
         }
         if (episode != null) {
             // Not the torrent's own folder: "Show (Season 1 + OVA + Specials)" would make every file an extra.
-            val candidates = videos.filterNot { extrasRegex.containsMatchIn(it.path.substringAfter('/', it.path)) }
-                .filter { EpisodeNumberParser.parse(it.name) == episode }
-            candidates.maxByOrNull { it.size }?.let { return it }
+            fun Regex.names(f: TorrentFile) = containsMatchIn(f.path.substringAfter('/', f.path))
+            val candidates = videos.filter { !extrasRegex.names(it) && EpisodeNumberParser.parse(it.name) == episode }
+            candidates.filterNot { besideSeasonRegex.names(it) }.ifEmpty { candidates }.maxByOrNull { it.size }?.let { return it }
         }
         return videos.maxByOrNull { it.size } ?: files.maxByOrNull { it.size }
     }

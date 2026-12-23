@@ -126,7 +126,6 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
-import io.github.cyberowl7.nagare.ui.components.splitTitle
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -421,7 +420,7 @@ fun TopBar(
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = menu.filter { it.pinned }.take(fit - 1)
         // On a narrow screen the episode goes on the second line, so a long name doesn't push it out.
-        val (show, episode) = if (maxWidth < NARROW_BAR) splitTitle(title) else title to null
+        val (show, episode) = if (maxWidth < NARROW_BAR) PlaybackRequest.split(title) else title to null
         val line = listOfNotNull(episode, subtitle?.takeIf { it.isNotEmpty() }).joinToString(" · ")
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)

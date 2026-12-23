@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,16 +37,23 @@ class StreamRepository @Inject constructor(
 
     private val recent = ConcurrentHashMap<Pair<Int, Int>, Pair<Long, StreamResults>>()
 
+    /** Requests in progress, shared: the show page's preload, a tap and the player ask for the same episode. */
+    private val inFlight = ConcurrentHashMap<Key, Deferred<StreamResults>>()
+
+    /** Counts the changes to the addons and the ranking: an answer to a question from before one isn't kept. */
+    private val basis = AtomicInteger()
+
     init {
         // What's kept was asked of the addons there were then, and ranked by the settings of then.
         scope.launch {
             combine(settings.settings.map { it.stream }, addons.addons.map { list -> list.filter { it.enabled } }, ::Pair)
-                .distinctUntilChanged().drop(1).collect { recent.clear() }
+                .distinctUntilChanged().drop(1).collect {
+                    basis.incrementAndGet()
+                    recent.clear()
+                    inFlight.clear()
+                }
         }
     }
-
-    /** Requests in progress, shared: the show page's preload, a tap and the player ask for the same episode. */
-    private val inFlight = ConcurrentHashMap<Key, Deferred<StreamResults>>()
 
     /**
      * Streams for [episode] from all enabled addons, best first. Results are reused for a few minutes (the show
@@ -55,15 +64,15 @@ class StreamRepository @Inject constructor(
      */
     suspend fun streams(anilistId: Int, episode: Int, fresh: Boolean = false, quick: Boolean = false): StreamResults {
         if (!fresh) cached(anilistId, episode)?.takeIf { quick || it.complete }?.let { return it }
-        if (fresh) return load(anilistId, episode, quick).also { remember(anilistId, episode, it) }
+        if (fresh) return load(anilistId, episode, quick)
         val key = Key(anilistId, episode, quick)
         // A full request in progress serves a quick one too.
         val pending = (if (quick) inFlight[key.copy(quick = false)] else null) ?: inFlight.computeIfAbsent(key) {
             scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    load(anilistId, episode, quick).also { remember(anilistId, episode, it) }
+                    load(anilistId, episode, quick)
                 } finally {
-                    inFlight.remove(key)
+                    inFlight.remove(key, coroutineContext.job)
                 }
             }
         }
@@ -94,7 +103,9 @@ class StreamRepository @Inject constructor(
         recent[anilistId to episode] = System.currentTimeMillis() to results
     }
 
+    /** Asks the addons, and keeps the answer in [recent]. */
     private suspend fun load(anilistId: Int, episode: Int, quick: Boolean): StreamResults {
+        val asked = basis.get()
         val anime = catalog.cached(anilistId) ?: catalog.refresh(anilistId)
         val enabled = addons.enabledAddons()
         if (enabled.isEmpty()) return StreamResults(emptyList(), emptyList(), 0)
@@ -105,6 +116,7 @@ class StreamRepository @Inject constructor(
         val ep = meta.episodes.firstOrNull { it.number == episode }
         val results = aggregator.fetch(enabled, meta.mapping, ep, episode, anime.isMovie, settleMs = if (quick) QUICK_SETTLE_MS else null)
         return results.copy(streams = StreamRanker.rank(results.streams, settings.current().stream))
+            .also { if (basis.get() == asked) remember(anilistId, episode, it) }
     }
 
     /**

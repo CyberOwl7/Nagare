@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -81,6 +80,7 @@ import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.changesWaiting
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
@@ -91,7 +91,6 @@ import java.time.LocalDateTime
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -277,8 +276,8 @@ fun SettingsScreen(
                     },
                     when {
                         account == null -> "Log in, or import a public list by user name"
-                        account.needsReauth -> "AniList rejected the saved login (${state.pendingSync} changes waiting)"
-                        state.pendingSync > 0 -> "${state.pendingSync} changes waiting to sync"
+                        account.needsReauth -> "AniList rejected the saved login (${changesWaiting(state.pendingSync)})"
+                        state.pendingSync > 0 -> "${changesWaiting(state.pendingSync)} to sync"
                         else -> "Sync, download your list, import another"
                     },
                     onOpenAniList,
