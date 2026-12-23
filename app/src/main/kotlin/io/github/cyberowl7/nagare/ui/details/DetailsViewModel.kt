@@ -14,6 +14,7 @@ import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
+import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeDetails
 import io.github.cyberowl7.nagare.core.model.Episode
@@ -93,6 +94,18 @@ data class DetailsState(
             val watched = ProgressRules.watchedUpTo(entry, progress.values)
             ProgressRules.inProgress(entry, progress.values, watched, completionThreshold)?.let { return it.episode }
             return ProgressRules.nextEpisode(watched, a.availableEpisodes) ?: if (watched > 0) 1 else null
+        }
+
+    /**
+     * The episode a long show's list opens at: [nextEpisode], or the newest one when every episode out so far is watched
+     * and more are coming (the play button then offers a rewatch from the start).
+     */
+    val openAtEpisode: Int?
+        get() {
+            val a = anime ?: return null
+            val newest = a.availableEpisodes
+            val ended = a.status == AiringStatus.FINISHED || a.status == AiringStatus.CANCELLED
+            return if (newest != null && !ended && ProgressRules.watchedUpTo(entry, progress.values) >= newest) newest else nextEpisode
         }
 
     /** Whether [episode] shows as watched: marked so, or within the list's progress. */

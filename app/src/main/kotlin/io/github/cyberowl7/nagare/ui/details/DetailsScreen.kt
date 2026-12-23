@@ -221,10 +221,12 @@ private fun DetailsContent(
     }
     val lang = state.titleLanguage
     val chain = state.seasons
-    // A long show's episodes come fifty at a time, from the ones the next episode is among.
+    // A long show's episodes come fifty at a time, from the ones the user is up to.
     val ranges = remember(episodes) { episodeRanges(episodes) }
     var pickedRange by rememberSaveable(anime.id) { mutableStateOf<Int?>(null) }
-    val range = (pickedRange ?: ranges.indexOfFirst { r -> r.any { it.number == state.nextEpisode } }).coerceIn(0, ranges.lastIndex.coerceAtLeast(0))
+    // Remembered: working it out goes through the progress of every episode.
+    val upTo = remember(ranges, state.anime, state.entry, state.progress, state.completionThreshold) { rangeAt(ranges, state.openAtEpisode) }
+    val range = (pickedRange ?: upTo).coerceIn(0, ranges.lastIndex.coerceAtLeast(0))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (staged.isEmpty()) 32.dp else 160.dp)) {
         item { Hero(anime, state) }
         item { Actions(state, anime, vm, onMore) }
@@ -395,6 +397,10 @@ internal fun episodeRanges(episodes: List<Episode>): List<List<Episode>> = when 
     episodes.size <= RANGES_FROM -> listOf(episodes)
     else -> episodes.chunked(RANGE)
 }
+
+/** Which of [ranges] has [episode]; the last one for an episode past them all, the first when there's none. */
+internal fun rangeAt(ranges: List<List<Episode>>, episode: Int?): Int =
+    if (episode == null) 0 else ranges.indexOfLast { it.first().number <= episode }.coerceAtLeast(0)
 
 private const val RANGE = 50
 private const val RANGES_FROM = 60

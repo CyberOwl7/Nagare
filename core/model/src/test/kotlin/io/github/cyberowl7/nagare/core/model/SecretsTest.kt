@@ -57,6 +57,19 @@ class SecretsTest {
     }
 
     @Test
+    fun `every cookie goes, not only the first`() {
+        assertThat(Secrets.redact("Cookie: a=1; session=SECRET")).isEqualTo("Cookie: …")
+        assertThat(Secrets.redact("set-cookie: a=1; Path=/; session=SECRET\nnext line")).isEqualTo("set-cookie: …\nnext line")
+        assertThat(Secrets.redact("""{"Cookie":"a=1; b=SECRET","x":1}""")).isEqualTo("""{"Cookie":"…","x":1}""")
+    }
+
+    @Test
+    fun `a UDP tracker's address is cut like any other`() {
+        assertThat(Secrets.redact("announce udp://tracker.example:80/SECRET/announce failed")).isEqualTo("announce udp://tracker.example:80/… failed")
+        assertThat(Secrets.redact("tr=udp%3A%2F%2Ftracker.example%3A80%2FSECRET&dn=Show")).isEqualTo("tr=udp%3A%2F%2F…&dn=Show")
+    }
+
+    @Test
     fun `an ordinary log line stays as it is`() {
         for (line in listOf(
             "2026-12-23 10:00:00.123 [nagare-torrent] torrent: open 0123456789abcdef: file 3 \"Show - 01.mkv\", 1799844604 bytes at offset 0",
