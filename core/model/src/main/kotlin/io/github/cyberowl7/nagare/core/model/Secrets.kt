@@ -8,16 +8,19 @@ package io.github.cyberowl7.nagare.core.model
  */
 object Secrets {
     /** To its end by whitespace or a quote: brackets and commas can be part of the address, so they go with it. */
-    private val ADDRESS = Regex("""\b(https?|wss?|stremio|nagare)://[^\s"]+""", RegexOption.IGNORE_CASE)
+    private val ADDRESS = Regex("""\b(https?|wss?|udp|stremio|nagare)://[^\s"]+""", RegexOption.IGNORE_CASE)
 
     /** An address inside another one (a magnet's `tr=`, a proxy's `?url=`). */
-    private val ENCODED_ADDRESS = Regex("""\b(https?|wss?)%3A%2F%2F[^\s"&]+""", RegexOption.IGNORE_CASE)
+    private val ENCODED_ADDRESS = Regex("""\b(https?|wss?|udp)%3A%2F%2F[^\s"&]+""", RegexOption.IGNORE_CASE)
 
     /** `access_token=…`, `"apiKey": "…"`, `Authorization: Bearer …`. */
     private val NAMED = Regex(
-        """((?:access_?|auth_?|refresh_?)?token|api_?key|pass(?:word|key)|authorization|cookie)("?\s*[=:]\s*"?)(?:(?:Bearer|Basic)\s+)?[^\s"&,;)}\]]+""",
+        """((?:access_?|auth_?|refresh_?)?token|api_?key|pass(?:word|key)|authorization)("?\s*[=:]\s*"?)(?:(?:Bearer|Basic)\s+)?[^\s"&,;)}\]]+""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** `Cookie: a=…; b=…`: all of them, so to the end of the line or the quote. */
+    private val COOKIES = Regex("""(cookie"?\s*[=:]\s*"?)[^\r\n"]+""", RegexOption.IGNORE_CASE)
     private val BEARER = Regex("""\bBearer\s+[A-Za-z0-9._~+/=-]{8,}""", RegexOption.IGNORE_CASE)
 
     /** AniList's tokens, wherever they turn up. */
@@ -32,6 +35,7 @@ object Secrets {
         if ("://" in out) out = ADDRESS.replace(out) { redactUrl(it.value) }
         if (out.contains("%3A%2F%2F", ignoreCase = true)) out = ENCODED_ADDRESS.replace(out) { it.groupValues[1] + "%3A%2F%2F" + CUT }
         if ('=' in out || ':' in out) out = NAMED.replace(out) { it.groupValues[1] + it.groupValues[2] + CUT }
+        if (out.contains("cookie", ignoreCase = true)) out = COOKIES.replace(out) { it.groupValues[1] + CUT }
         if (out.contains("bearer", ignoreCase = true)) out = BEARER.replace(out, "Bearer $CUT")
         if ("eyJ" in out) out = JWT.replace(out, CUT)
         return out

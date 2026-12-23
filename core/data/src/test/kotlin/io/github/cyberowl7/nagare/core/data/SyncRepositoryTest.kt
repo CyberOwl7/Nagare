@@ -462,6 +462,20 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun `a show removed, imported and removed again before a sync is gone from AniList`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.remove(1)
+        sync.importFrom("someone", ListImport.Mode.MERGE)
+        assertThat(db.libraryDao().get(1)).isNotNull()
+        library.remove(1)
+        sync.sync()
+        assertThat(remote).isEmpty()
+        assertThat(db.libraryDao().get(1)).isNull()
+    }
+
+    @Test
     fun `a change from before logging in, with one kept local after it, doesn't roll AniList back`() = runBlocking<Unit> {
         val other = Anime(3, AnimeTitle("Three"), episodes = 12)
         for (anime in listOf(show, other)) {
