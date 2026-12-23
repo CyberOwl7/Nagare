@@ -134,6 +134,19 @@ class AniListClientTest {
         assertThat(AniListAuth.parseRedirect("https://evil/#access_token=x", 0)).isNull()
     }
 
+    @Test
+    fun `the in-app login shows AniList's own pages only`() {
+        for (page in listOf(AniListAuth.authorizeUrl("1234"), "https://anilist.co/login", "https://www.anilist.co/", AniListAuth.PIN_REDIRECT_URI)) {
+            assertThat(AniListAuth.isAniListPage(page)).isTrue()
+        }
+        for (other in listOf(
+            "http://anilist.co/login", "https://anilist.co.evil.example/", "https://evilanilist.co/", "https://anilist.co@evil.example/",
+            "https://evil.example/anilist.co", "https://evil.example\\@anilist.co/", "intent://anilist.co/", "nagare://anilist-auth", "about:blank", "",
+        )) {
+            assertThat(AniListAuth.isAniListPage(other)).isFalse()
+        }
+    }
+
     private fun mediaWith(id: Int, format: String, extra: String = "") =
         """{"id":$id,"title":{"romaji":"T$id"},"format":"$format","status":"FINISHED"$extra}"""
 

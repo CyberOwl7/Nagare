@@ -434,12 +434,10 @@ function Resolve-ReleaseSigning {
         if ($aliases.Count -eq 1) { $alias = $aliases[0]; Write-Host "Using the key's only alias: $alias" }
         else { Die "Alias '$alias' isn't in the key file. Set NAGARE_KEY_ALIAS to one of: $($aliases -join ', ')" }
     }
-    $tmpP12 = Join-Path ([IO.Path]::GetTempPath()) 'nagare-keycheck.p12'
-    Remove-Item $tmpP12 -Force -ErrorAction SilentlyContinue
-    $chk = & $keytool -importkeystore -noprompt -srckeystore $jks -srcstorepass $password -srcalias $alias -srckeypass $keyPassword `
-        -destkeystore $tmpP12 -deststoretype PKCS12 -deststorepass checkonly -destkeypass checkonly 2>&1 | Out-String
+    # Signing a certificate request needs the private key, so it shows that the key password opens it. The request itself
+    # isn't secret, and nothing is written to disk.
+    $chk = & $keytool -certreq -keystore $jks -storepass $password -alias $alias -keypass $keyPassword 2>&1 | Out-String
     $chkExit = $LASTEXITCODE
-    Remove-Item $tmpP12 -Force -ErrorAction SilentlyContinue
     $ErrorActionPreference = 'Stop'
     if ($chkExit -ne 0) {
         Write-Host $chk

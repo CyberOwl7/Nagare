@@ -56,7 +56,7 @@ object MkvChapters {
             val e = r.element() ?: break
             when (e.id) {
                 CHAPTERS -> return if (e.end <= head.size) Location.Found(parseBody(head, r.pos, e.end)) else Location.At(e.start)
-                SEEK_HEAD -> if (e.end <= head.size) seekTarget = seekTarget ?: chaptersSeek(head, r.pos, e.end)?.let { segmentStart + it }
+                SEEK_HEAD -> if (e.end <= head.size) seekTarget = seekTarget ?: chaptersSeek(head, r.pos, e.end)?.let { segmentStart + it }?.takeIf { it > 0 }
                 CLUSTER -> break
             }
             if (e.unknownSize || e.end > head.size) break
@@ -141,9 +141,10 @@ object MkvChapters {
                 }
             }
         }
-        val startNs = start ?: return null
+        // A damaged file's 8-byte time can read as a negative number.
+        val startNs = start?.takeIf { it >= 0 } ?: return null
         if (hidden || !enabled) return null
-        return Chapter(startNs / 1_000_000, end?.let { it / 1_000_000 }, title?.takeIf { it.isNotEmpty() } ?: "") to otherFile
+        return Chapter(startNs / 1_000_000, end?.takeIf { it >= 0 }?.let { it / 1_000_000 }, title?.takeIf { it.isNotEmpty() } ?: "") to otherFile
     }
 
     /** The child elements between [from] and [to], each with the offset of its data. */

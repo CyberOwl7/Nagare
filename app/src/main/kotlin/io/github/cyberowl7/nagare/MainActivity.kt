@@ -78,13 +78,21 @@ class MainActivity : ComponentActivity() {
     private var pendingDetails by mutableStateOf<DetailsRoute?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Read here, and by nothing else: this activity is exported, and the navigation library opens whatever screen the
+        // intent's extras name to it, "play this episode" included, so any app could have (see ShowIntents).
+        val launch = intent
+        intent = Intent(launch).apply {
+            data = null
+            clipData = null
+            replaceExtras(null as Bundle?)
+        }
         installSplashScreen()
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         // Only a fresh launch: after process death, or reopened from Recents, Android hands over the original intent
         // again, which would replay a notification's "play", a login redirect or an addon link.
-        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            handleIntent(intent)
+        if (savedInstanceState == null && launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            handleIntent(launch)
         }
         // A new release on GitHub, at most twice a day; shown over whatever screen is up.
         if (savedInstanceState == null) appScope.launch { updates.checkIfDue() }

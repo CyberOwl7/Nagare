@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.ui.settings
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -193,7 +195,10 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
                 TextButton(onClick = {
                     confirmLogout = false
                     // Also forget the login page's session, so the next login can use another account.
-                    runCatching { CookieManager.getInstance().removeAllCookies(null) }
+                    runCatching {
+                        CookieManager.getInstance().removeAllCookies(null)
+                        WebStorage.getInstance().deleteAllData()
+                    }
                     vm.logout()
                 }) { Text("Log out") }
             },
@@ -231,7 +236,7 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
                     onClick = {
                         scope.launch {
                             // Not launchUrl directly: without a browser, that throws and closes the app.
-                            vm.loginUrl()?.let { openInBrowser(context, it) }
+                            vm.browserLoginUrl()?.let { openInBrowser(context, it) }
                         }
                     },
                     modifier = Modifier.padding(start = 8.dp),
@@ -254,10 +259,11 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
             Text(if (showPaste) "Hide token login" else "Log in with a token instead")
         }
         if (showPaste) {
-            var token by rememberSaveable { mutableStateOf("") }
+            // Not saveable: that would hand the token to Android with the screen's state.
+            var token by remember { mutableStateOf("") }
             Step(1, "Open AniList's authorization page and approve Nagare.") {
                 OutlinedButton(
-                    onClick = { scope.launch { vm.loginUrl()?.let { openInBrowser(context, it) } } },
+                    onClick = { scope.launch { vm.browserLoginUrl()?.let { openInBrowser(context, it) } } },
                     enabled = state.canLogIn,
                 ) { Text("Get a token") }
             }
@@ -274,7 +280,8 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
                 singleLine = true,
                 isError = login is LoginState.Failed,
                 supportingText = (login as? LoginState.Failed)?.let { { Text(it.message) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                // As a password, so the keyboard neither learns it nor offers it later.
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )

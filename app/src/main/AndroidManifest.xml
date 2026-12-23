@@ -64,10 +64,12 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Nagare.Player" />
 
-        <!-- The player's media notification and lock screen controls (Media3); it also keeps background playback alive. -->
+        <!-- The player's media notification and lock screen controls (Media3); it also keeps background playback alive.
+             Not exported: Android's own controls (notification, lock screen, Bluetooth) use the session itself, and any
+             installed app could otherwise see what's playing and control or start the player. -->
         <service
             android:name=".player.PlaybackService"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />

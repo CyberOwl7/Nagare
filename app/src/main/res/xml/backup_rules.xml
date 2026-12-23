@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Keep in step with data_extraction_rules.xml (Android 12 and newer). -->
 <full-backup-content>
     <!-- The encrypted token can't be restored (its key lives in this device's Keystore). -->
     <exclude domain="sharedpref" path="nagare_secure_prefs.xml" />
     <exclude domain="file" path="datastore/account.preferences_pb" />
+    <!-- The AniList login page's cookies: a logged-in session on the website. -->
+    <exclude domain="root" path="app_webview" />
+    <!-- Logs hold the addresses that were played, and with debrid the account's key in them. -->
+    <exclude domain="file" path="debug" />
+    <exclude domain="file" path="last-crash.txt" />
+    <!-- What the last restore replaced: only good for undoing it here. -->
+    <exclude domain="file" path="restore-previous" />
 </full-backup-content>

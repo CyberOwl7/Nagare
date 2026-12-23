@@ -33,6 +33,15 @@ class CrashLogTest {
     }
 
     @Test
+    fun `a report has no keys in it`() {
+        CrashLog.record(context, Thread.currentThread(), IllegalStateException("Can't open https://debrid.example/dl/SECRET/1.mkv?key=SECRET"))
+        val report = CrashLog.pending(context)
+        assertThat(report).contains("Can't open https://debrid.example/…")
+        assertThat(report).doesNotContain("SECRET")
+        CrashLog.dismiss(context)
+    }
+
+    @Test
     fun `a native crash Android recorded before this version was installed is marked as an older version's`() {
         shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName).lastUpdateTime = 2_000_000L
         val exit = ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder()

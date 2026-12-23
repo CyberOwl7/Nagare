@@ -15,6 +15,7 @@ import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.Secrets
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
@@ -266,7 +267,7 @@ class PlayerViewModel @Inject constructor(
             _state.update { it.copy(resolving = false, error = "No streams found for this episode." + why.orEmpty()) }
             return null
         }
-        DebugLog.log("player") { "episode ${r.episode}: ${found.streams.size} streams, playing ${describe(pick)} [${pick.key}]" }
+        DebugLog.log("player") { "episode ${r.episode}: ${found.streams.size} streams, playing ${describe(pick)} [${Secrets.redactUrl(pick.key)}]" }
         _state.update { it.copy(candidates = found.streams, currentKey = pick.key, resolvingText = "Starting ${describe(pick)}…") }
         return PlaybackRequest.from(r.anilistId, r.episode, r.title, pick)
     }
@@ -330,7 +331,7 @@ class PlayerViewModel @Inject constructor(
     /** Switches to [stream] for the current episode, resuming where playback was. */
     fun switchTo(stream: Stream) {
         val s = _state.value
-        DebugLog.log("player") { "switch to ${describe(stream)} [${stream.key}] from [${s.currentKey}]" }
+        DebugLog.log("player") { "switch to ${describe(stream)} [${Secrets.redactUrl(stream.key)}] from [${s.currentKey?.let(Secrets::redactUrl)}]" }
         start(
             PlaybackRequest.from(request.anilistId, request.episode, request.title, stream),
             candidates = s.candidates,

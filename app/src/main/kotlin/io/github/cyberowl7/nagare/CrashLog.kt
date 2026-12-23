@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
+import io.github.cyberowl7.nagare.core.model.Secrets
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -37,11 +38,14 @@ object CrashLog {
         file(context).writeText(header(System.currentTimeMillis()) + "Crash in thread \"${thread.name}\"\n\n" + trace)
     }
 
-    /** How the last run ended badly, as text to share; null when it didn't (or that was already shown). Off the main thread. */
+    /**
+     * How the last run ended badly, as text to share, so without the keys an address in it may have; null when it
+     * didn't (or that was already shown). Off the main thread.
+     */
     fun pending(context: Context): String? {
         val own = file(context).takeIf { it.isFile }?.readText()
         val system = if (Build.VERSION.SDK_INT >= 30) systemExit(context, includeKotlinCrashes = own == null) else null
-        return listOfNotNull(own, system).joinToString("\n\n").ifEmpty { null }
+        return listOfNotNull(own, system).joinToString("\n\n").ifEmpty { null }?.let(Secrets::redact)
     }
 
     /**

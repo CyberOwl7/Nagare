@@ -588,7 +588,7 @@ private fun LazyListScope.aboutPage(vm: SettingsViewModel, s: AppSettings, disk:
                 "Debug mode",
                 s.debugMode,
                 hint = "Records what the player and torrent engine do, including the names of what you play, so a problem can be " +
-                    "shared and fixed. Uses more battery and storage: turn it off when done.",
+                    "shared and fixed. Addresses are cut to the site's name before sharing, as they can have keys in them. Uses more battery and storage: turn it off when done.",
             ) { v -> vm.update { setDebugMode(v) } }
             if (s.debugMode) {
                 val shareScope = rememberCoroutineScope()
@@ -648,7 +648,8 @@ private fun BackupRows(vm: SettingsViewModel) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         QuietText(
             "Everything Nagare keeps: library, progress, history, addons, settings, network profiles and show marks. " +
-                "Not the AniList login (it stays on this phone). Any later Nagare restores it.",
+                "Not the AniList login (it stays on this phone). Any later Nagare restores it. Keep the file to yourself: " +
+                "addon addresses can have your debrid key in them.",
         )
         val automatic by vm.autoBackupAt.collectAsStateWithLifecycle(null)
         QuietText(

@@ -76,6 +76,8 @@ class AniListViewModel @Inject constructor(
 
     suspend fun loginUrl(): String? = accounts.loginUrl()
 
+    suspend fun browserLoginUrl(): String? = accounts.browserLoginUrl()
+
     /** From the in-app login page: AniList redirected with a token (or an error). */
     fun completeLogin(redirect: String) = runLogin { accounts.completeLogin(redirect) }
 

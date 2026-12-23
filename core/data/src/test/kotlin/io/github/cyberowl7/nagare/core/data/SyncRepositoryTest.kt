@@ -40,6 +40,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -124,7 +125,7 @@ class SyncRepositoryTest {
         val catalog = CatalogRepository(aniList, db.animeDao())
         library = LibraryRepository(db, db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
         sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
-        accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
+        accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "1234")
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings, scope)
     }
 
@@ -219,6 +220,19 @@ class SyncRepositoryTest {
         sync.sync()
         assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(4)
         assertThat(remote[1]!!.third).isEqualTo(4)
+    }
+
+    @Test
+    fun `a login from outside is taken once, and only after one was started for the browser`() = runBlocking<Unit> {
+        val redirect = "nagare://anilist-auth#access_token=someone&expires_in=1000"
+        // The in-app page catches its own redirect: opening it doesn't let one in from outside.
+        assertThat(accountRepo.loginUrl()).contains("client_id=1234")
+        assertThrows(IOException::class.java) { runBlocking { accountRepo.completeExternalLogin(redirect) } }
+        assertThat(accounts.account.first()).isNull()
+
+        assertThat(accountRepo.browserLoginUrl()).contains("client_id=1234")
+        assertThat(accountRepo.completeExternalLogin(redirect).name).isEqualTo("u7")
+        assertThrows(IOException::class.java) { runBlocking { accountRepo.completeExternalLogin(redirect) } }
     }
 
     @Test
