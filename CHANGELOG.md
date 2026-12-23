@@ -3,6 +3,114 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.25 - 2026-12-23
+
+### Added
+- Automatic copies of everything Nagare keeps: library, progress, history, addons, settings, network profiles, the AniList login, player choices per show and the list of downloads. If something gets damaged, Nagare goes back to the newest good copy by itself and says so.
+- The show page has a Retry button when it couldn't be loaded.
+- Settings search finds "Fill black bars", "Count as watched after", "Fewest seeders" and "Media notification".
+- Shows with more than 60 episodes have buttons for each fifty, opened at the one you're up to.
+- "Read more" on a show's long description, and its genres open what else there is of them.
+- The stream list can be narrowed to one quality when it's long.
+- Downloads are one tap away, at the top of the Library.
+
+### Changed
+- Saving many episode marks at once is instant, and sends AniList one change instead of one per episode.
+- Searching the shows on your phone is faster, most of all with a typo in the search.
+- The blurred fill behind the video rests while the picture covers the whole screen, which saves battery.
+- Downloads and the player's title bar show a movie's name on one line and "Movie" on the next, like episodes.
+- The card for saving staged episode marks explains what its AniList switch does.
+- With sound playing in the background, the next episode starts there too, instead of waiting for the app to be opened.
+- Playing an episode pauses other apps' music, and calls or unplugged headphones pause the episode.
+- When the next episode can't be started, a message says so over the one still playing, instead of an error in its place.
+- Setting a completed show to Rewatching starts its progress over.
+- Nagare's own code is compiled when the app is installed, for smoother first starts and scrolling.
+- Lists redraw only the shows that changed, and scroll with less work.
+- The player does less work while the controls are up, and nothing on its picture while only the sound plays in the background.
+- Library: each list has a heading with its name and how many shows it holds, with sorting and AniList sync beside it.
+  All six lists fit the header on small phones. "New" badges only show on lists you're watching.
+- History: one list instead of two that scrolled apart. With "Both", each day has Nagare's side next to AniList's, and
+  the sync button sits next to the view it updates. The numbers on top line up.
+- Show page: the buttons form two even rows, the play button says how much is left on a second line, and the episode
+  counter moved next to the "Episodes" heading, which says how many are out. Movies show their title and length instead
+  of an episode number, and a started episode shows what's left instead of its whole length.
+- Show page and long-press menus: "More actions" opens the same sheet as everywhere else.
+- Schedule and Downloads use the same rows as History, with covers. The schedule's times line up at any text size.
+- Discover: rows that don't scroll sideways show two full lines of posters, and loading pages show a full grid of
+  placeholders. The banner no longer fills a tablet's screen.
+- Settings: options with many values open a list instead of a wall of chips, sliders show their value while you drag,
+  and the colour swatches form an even grid.
+- Stream sources: adding a source and your sources are separate cards, and removing one asks first.
+- Dates close to today leave the year out ("Dec 29"), and dates more than a week away say the weekday ("Tue, Dec 29").
+- Upcoming episodes show the episode and the full airing time under each other, so the time is no longer cut off.
+- Settings opens on a short list of pages, each with its own icon and a line on what it's set to, instead of one long page. The search goes straight to a setting on its page.
+- The Library's lists are named, with how many shows each holds, under a header with the title, sync, downloads and search.
+- Activity shows the episode to continue on a large card, and uses two columns on a tablet.
+- Discover's trending row skips the shows already on the banners above it.
+- In the player, sources show their quality, release group and seeders before the file's name, and "More" is a grid that fits without scrolling.
+- The player's buttons are larger on a tablet, and a long title takes two lines when the phone is upright.
+- Empty lists and failed loads say what happened and offer the next step.
+- Sliders are a plain line with a knob, with the value next to their name.
+- Scores look the same everywhere: ★ 8.6.
+- The AniList login page inside Nagare shows AniList's own site only; links to other sites open in your browser.
+- Logging out of AniList also clears everything the login page stored.
+- The debug log and crash reports are shared without keys and logins: addresses in them are cut to the site's name.
+- Settings says to keep a backup file to yourself, as addon addresses in it can have your debrid key in them.
+
+### Fixed
+- Security: a link on AniList's site, tapped while logging in inside Nagare, can no longer log you into someone else's account.
+- Leaving a show's page right after saving many episode marks no longer loses some of them.
+- Settings shows the space used as it is now after a cache is cleared or shrinks.
+- Turning the phone during an AniList login from the browser no longer makes it fail.
+- With side swipes off, Discover's banners keep turning after a dot is tapped.
+- A show listed twice under "More like this" no longer crashes its page.
+- Nagare lets go of old stream lists and show details instead of keeping them until it closes.
+- A long show you're caught up with opens at its newest episodes, with the next one to air under them, instead of at episode 1.
+- Pages of shows with hundreds of watched episodes no longer stutter when something on them changes.
+- A show removed, brought back by importing a list and removed again before a sync no longer returns from AniList.
+- The debug log and crash reports are also shared without UDP tracker keys and without any cookie, not only the first.
+- Playing an episode from a torrent that also has movies or OVAs no longer picks "Movie 2" or "OVA 2" for episode 2.
+- A score or status set before the first sync, or waiting in a restored backup, is kept when AniList has the same progress but an older change.
+- Chinese dates close to today no longer start with a stray 年, and more languages leave the year out.
+- Episode titles and pictures still load when Kitsu can't be reached but AniZip can.
+- A passing Android Keystore failure no longer throws away the stored login's key.
+- Skipping to another episode of the same torrent and leaving before it starts stops the download made ahead.
+- Streams looked up while an addon or a stream setting changes are no longer kept from before the change.
+- "1 change waiting" instead of "1 changes waiting", and Settings search finds "Stremio addons".
+- A damaged settings file no longer keeps Nagare from opening, and a damaged database is no longer deleted.
+- Restoring an old backup no longer sends the AniList changes that were waiting in it over newer ones.
+- Changes saved without AniList ("only here") are no longer undone by the next sync.
+- An incomplete answer from AniList no longer empties the library.
+- Playing an episode right after its batch torrent was dropped (e.g. a cancelled preload) no longer fails with "Torrent metadata missing".
+- Going to the next episode of the same batch no longer throws away what was already preloaded of the torrent.
+- Opening another show at the same episode number no longer resumes at the previous show's position.
+- Auto-play no longer picks a torrent nobody seeds only because the episode before came from the same release.
+- Changing stream settings or addons takes effect at once, not after up to 10 minutes.
+- Episodes are recognised in more file names of batch torrents ("Show 05.mkv", "05 - Title.mkv").
+- A restore interrupted half way (phone off, app killed) carries on at the next start, without losing data.
+- Muting a show's alerts also stops its "before it airs" reminders.
+- A download that finds no torrent says so instead of ending silently.
+- Discover: a genre with no shows, or one that couldn't be loaded, no longer shimmers forever.
+- A show whose ids couldn't be looked up because Kitsu was down is asked for again soon.
+- Refreshing addons no longer brings back one that was removed meanwhile.
+- Debug mode: a full disk ends the log instead of crashing the app.
+- Large text and small phones: titles, buttons, times, statistics and the rating stars no longer wrap mid-word, get cut
+  off or squeeze each other. Thumbnails shrink to leave room for the text.
+- The header's page names no longer vanish while swiping between pages.
+- Player: on a narrow screen the episode number has moved to the second line, so a long title no longer pushes it out.
+- Settings: a slider's value updates while dragging, not only after letting go.
+- Reminder notifications say "airs tomorrow 18:00" instead of "airs Tomorrow 18:00".
+- Security: another app on the phone could see what's playing and control the player.
+- Security: a crafted subtitle file could write past the subtitle renderer's memory (libass updated to 0.17.5, for CVE-2026-61627).
+- Security: a login link from outside Nagare is only accepted after a login was started with "Use the browser" or "Get a token".
+- Security: Android's own backup no longer includes the AniList website's login cookies, the debug log or crash reports.
+- Security: Nagare no longer connects to browser peers (WebTorrent), whose encryption library has a known hole (CVE-2026-84782).
+- Security: the keyboard no longer learns an AniList token typed or pasted into the login field.
+- The "Next episode" prompt shows again after "Skip ending" when the ending runs to the end of the video.
+- Light mode: smooth streams have their own teal badge instead of a pink one that looked like "Last used".
+- A list change still waiting to be sent to AniList is now sent even when you change the same show again with AniList switched off.
+- A show removed, added back and removed again while offline no longer comes back from AniList.
+
 ## 0.7.24 - 2026-12-22
 
 ### Added
