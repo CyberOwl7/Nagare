@@ -34,12 +34,14 @@ import io.github.cyberowl7.nagare.ui.components.PosterGrid
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.metaLine
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -80,6 +82,7 @@ class BrowseViewModel @Inject constructor(
         // Only a change to the hidden set re-filters the list (not one to the other flags).
         settings.showFlags.map { it.hidden }.distinctUntilChanged(),
     ) { p, ids, lang, hidden -> p.withoutHidden(hidden).copy(inLibrary = ids, titleLanguage = lang) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)
 
     init {

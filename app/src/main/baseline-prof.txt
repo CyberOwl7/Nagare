@@ -1,0 +1,19 @@
+# Nagare's own code that Android compiles ahead of time when the app is installed, instead of interpreting it during the
+# first starts and scrolls. The libraries bring their own rules; the build merges them, and drops what R8 removed.
+
+# Starting up and browsing.
+HSPLio/github/cyberowl7/nagare/*->**(**)**
+HSPLio/github/cyberowl7/nagare/di/**->**(**)**
+HSPLio/github/cyberowl7/nagare/ui/**->**(**)**
+HSPLio/github/cyberowl7/nagare/core/data/**->**(**)**
+HSPLio/github/cyberowl7/nagare/core/model/**->**(**)**
+
+# Finding streams and playing them.
+HPLio/github/cyberowl7/nagare/net/**->**(**)**
+HPLio/github/cyberowl7/nagare/player/**->**(**)**
+HPLio/github/cyberowl7/nagare/core/anilist/**->**(**)**
+HPLio/github/cyberowl7/nagare/core/net/**->**(**)**
+HPLio/github/cyberowl7/nagare/core/sources/**->**(**)**
+HPLio/github/cyberowl7/nagare/core/torrent/**->**(**)**
+
+Lio/github/cyberowl7/nagare/**;

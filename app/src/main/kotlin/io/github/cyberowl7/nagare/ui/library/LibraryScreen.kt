@@ -103,9 +103,11 @@ class LibraryViewModel @Inject constructor(
     private val syncRequester: SyncRequester,
 ) : ViewModel() {
     val state: StateFlow<LibraryState> = combine(
-        library.library, sync.pendingCount, accounts.account, settings.settings, activity.stats.map { it.topGenres }.distinctUntilChanged().flowOn(Dispatchers.Default),
-    ) { items, pending, account, s, genres ->
-        LibraryState(items, pending, account, s.titleLanguage, genres)
+        library.library, sync.pendingCount, accounts.account,
+        settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
+        activity.stats.map { it.topGenres }.distinctUntilChanged().flowOn(Dispatchers.Default),
+    ) { items, pending, account, lang, genres ->
+        LibraryState(items, pending, account, lang, genres)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState())
 
     /**
@@ -143,6 +145,9 @@ data class LibrarySearch(
     val active: Boolean = false,
     val matches: List<Pair<LibraryItem, Double>> = emptyList(),
 ) {
+    /** [matches] list by list: sorted out once, with the search, for the header's counts and every page. */
+    val byStatus: Map<ListStatus, List<Pair<LibraryItem, Double>>> = matches.groupBy { it.first.entry.status }
+
     companion object {
         /** Only shows whose details are cached: the rest can't be drawn, nor counted in the header. */
         fun of(items: List<LibraryItem>, query: String): LibrarySearch {
@@ -174,8 +179,7 @@ fun LibraryListsBar(
 ) {
     val search by vm.search.collectAsStateWithLifecycle()
     val items = remember(search) {
-        val counts = search.matches.groupingBy { it.first.entry.status }.eachCount()
-        libraryStatuses.map { StripItem(it.label, counts[it] ?: 0) }
+        libraryStatuses.map { StripItem(it.label, search.byStatus[it].orEmpty().size) }
     }
     var sortMenu by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -226,7 +230,7 @@ fun LibraryPage(
     val status = libraryStatuses[page]
     val searching = search.active
     val items = remember(search, status, sort, state.titleLanguage) {
-        val inList = search.matches.filter { it.first.entry.status == status }
+        val inList = search.byStatus[status].orEmpty()
         // While searching, the closest titles come first (ties keep the chosen order).
         val list = inList.map { it.first }
         val sorted = when (sort) {
@@ -244,7 +248,7 @@ fun LibraryPage(
         }
     }
     if (items.isEmpty() && searching) {
-        NoMatches(search.query, status, search.matches, contentPadding, onSelectList, onSearchDiscover)
+        NoMatches(search.query, status, search.byStatus, contentPadding, onSelectList, onSearchDiscover)
     } else if (state.items.isEmpty()) {
         val connect = state.account == null
         MessageBox(
@@ -323,12 +327,11 @@ private val LIST_TOP = 8.dp
 private fun NoMatches(
     query: String,
     status: ListStatus,
-    matches: List<Pair<LibraryItem, Double>>,
+    elsewhere: Map<ListStatus, List<Pair<LibraryItem, Double>>>,
     contentPadding: PaddingValues,
     onSelectList: (Int) -> Unit,
     onSearchDiscover: (String) -> Unit,
 ) {
-    val elsewhere = remember(matches) { matches.groupingBy { it.first.entry.status }.eachCount() }
     MessageBox(
         if (elsewhere.isEmpty()) "None of your lists has it. It may still be on AniList." else "Found in your other lists:",
         Modifier.padding(contentPadding),
@@ -337,7 +340,7 @@ private fun NoMatches(
     ) {
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             libraryStatuses.forEachIndexed { i, s ->
-                val n = elsewhere[s] ?: return@forEachIndexed
+                val n = elsewhere[s]?.size ?: return@forEachIndexed
                 AssistChip(onClick = { onSelectList(i) }, label = { Text("${s.label} $n") })
             }
         }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -59,7 +60,7 @@ class LibraryRepository @Inject constructor(
     /** Each listed show's status, by AniList id; lighter than [library] when only membership or status matters. */
     val statuses: Flow<Map<Int, ListStatus>> = libraryDao.observeStatuses().map { rows ->
         rows.associate { it.anilistId to (ListStatus.parse(it.status) ?: ListStatus.CURRENT) }
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default) // Any write to the list runs the query again, a new progress too.
 
     fun entry(anilistId: Int): Flow<LibraryEntry?> = libraryDao.observe(anilistId).map { it?.toModel() }
 
@@ -104,7 +105,7 @@ class LibraryRepository @Inject constructor(
         val watched = finishedNow || existing?.watched == true
         // Only when missing: called every few seconds while playing, and each upsert of the anime row makes the library
         // and Activity queries run again.
-        if (catalog.cached(anime.id) == null) catalog.cache(listOf(anime))
+        if (!animeDao.exists(anime.id)) catalog.cache(listOf(anime))
         progressDao.upsert(
             EpisodeProgressEntity(
                 anilistId = anime.id,

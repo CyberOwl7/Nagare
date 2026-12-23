@@ -23,6 +23,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -40,20 +43,24 @@ import kotlin.math.roundToInt
  * screen and dimmed. No cross-fades (they dimmed the picture between updates, so it pulsed) and no full-screen GPU blur.
  * The video's surface covers it where the picture is, so it only shows in the bars. Paused, it copies once and stops;
  * while the picture fills the screen (zoomed in, or a screen of its shape) there are no bars, and nothing is copied.
+ * Nor while the player is off the screen, with only its sound playing.
  */
 @Composable
 fun AmbientBackdrop(surface: () -> SurfaceView?, playing: Boolean, frameRate: () -> Float, modifier: Modifier = Modifier) {
     val frames = remember { AmbientFrames() }
     DisposableEffect(Unit) { onDispose { frames.release() } }
     var screen by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(playing) {
-        while (true) {
-            val view = surface()
-            // Paused, also behind a picture that fills the screen: zooming out then shows bars, and nothing copies again.
-            val needed = !playing || view?.fills(screen) != true
-            if (needed && view != null && view.holder.surface?.isValid == true && view.width > 0) frames.capture(view)
-            if (!playing) break
-            delay(frameIntervalMs(frameRate()))
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(playing, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val view = surface()
+                // Paused, also behind a picture that fills the screen: zooming out then shows bars, and nothing copies again.
+                val needed = !playing || view?.fills(screen) != true
+                if (needed && view != null && view.holder.surface?.isValid == true && view.width > 0) frames.capture(view)
+                if (!playing) break
+                delay(frameIntervalMs(frameRate()))
+            }
         }
     }
     Canvas(modifier.fillMaxSize().onSizeChanged { screen = it }) {

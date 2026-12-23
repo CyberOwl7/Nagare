@@ -77,6 +77,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -87,6 +88,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -163,7 +165,8 @@ class ScheduleViewModel @Inject constructor(
                 Airings.NotLoaded, Airings.Loading -> base.copy(onList = onList, fetch = Airings.Loading)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
+    }.flowOn(Dispatchers.Default) // "All shows" sorts hundreds of airings into days.
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScheduleState())
 
     init {
         viewModelScope.launch {
@@ -396,7 +399,7 @@ internal fun ScheduleList(
         reverseLayout = state.bottomUp,
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
     ) {
-        items(rows.size, key = { rows[it].key }) { i ->
+        items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
             when (val row = rows[i]) {
                 is ScheduleRow.Day -> DayHeading(row.day)
                 is ScheduleRow.Item -> AiringRow(
