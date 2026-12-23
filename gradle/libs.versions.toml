@@ -17,6 +17,7 @@ datastore = "1.3.0"
 browser = "1.10.0"
 splashscreen = "1.2.0"
 # media3 is pinned to the version that ass-media and the Jellyfin FFmpeg decoder are built against.
+# Changing it also means rebuilding libffmpegJNI.so (scripts/build-ffmpeg-decoder.sh): the app's own replaces Jellyfin's.
 media3 = "1.8.0"
 ass-media = "0.5.1"
 # Only its libass.so is used, in place of the older one ass-media comes with (see app/build.gradle.kts).
