@@ -1,7 +1,5 @@
 package io.github.cyberowl7.nagare.player
 
-import io.github.cyberowl7.nagare.core.model.SubtitleLink
-import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -21,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -47,23 +47,29 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,7 +82,11 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamSource
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.ui.components.DismissBack
+import io.github.cyberowl7.nagare.ui.components.EvenGrid
+import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.PlainSlider
 import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
@@ -154,9 +164,9 @@ private fun LazyListScope.divider(key: String) = item(key = key) {
 
 private fun LazyListScope.header(text: String) = item(key = "h-$text") {
     Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = Color.White.copy(alpha = 0.6f),
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = Color.White.copy(alpha = 0.7f),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }
@@ -178,9 +188,15 @@ private fun OptionRow(title: String, detail: String?, selected: Boolean, onClick
 }
 
 @Composable
-private fun NavRow(title: String, detail: String?, onClick: () -> Unit) {
+private fun NavRow(
+    title: String,
+    detail: String?,
+    /** In a list of [OptionRow]s: under their titles, past the room for the tick. */
+    indented: Boolean = true,
+    onClick: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 36.dp)) {
+        Column(Modifier.weight(1f).padding(start = if (indented) 36.dp else 0.dp, end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
         }
@@ -188,12 +204,30 @@ private fun NavRow(title: String, detail: String?, onClick: () -> Unit) {
     }
 }
 
-/** Every player action, for those the top bar has no room for. */
+/** Every player action, for those the top bar has no room for: tiles, so that all of them show without scrolling. */
 fun LazyListScope.morePanel(menu: List<PlayerMenuAction>) {
-    items(menu, key = { it.label }) { a ->
-        Row(Modifier.fillMaxWidth().clickable(onClick = a.run).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(a.icon, null)
-            Text(a.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 20.dp))
+    item(key = "tiles") {
+        val columns = if (LocalDensity.current.fontScale > 1.2f) 2 else 3
+        EvenGrid(menu.size, columns, Modifier.padding(horizontal = 8.dp), gap = 8.dp) { i ->
+            val a = menu[i]
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 92.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.06f))
+                    .clickable(role = Role.Button, onClick = a.run).padding(horizontal = 8.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(a.icon, null)
+                Text(
+                    a.label,
+                    Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                    // Every tile as tall as the ones with a long name.
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -219,13 +253,13 @@ fun LazyListScope.tracksPanel(
     items(chrome.subtitles, key = { "s-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
         OptionRow(t.title, t.detail, t.selected && !chrome.subtitlesOff) { onSelect(t) }
     }
-    item(key = "sub-file") { NavRow("Load from a file…", "An .ass, .ssa, .srt or .vtt file on this phone, for this episode", onLoadFile) }
+    item(key = "sub-file") { NavRow("Load from a file…", "An .ass, .ssa, .srt or .vtt file on this phone, for this episode", onClick = onLoadFile) }
     val online = chrome.onlineSubtitles
     item(key = "sub-online") {
         NavRow(
             if (chrome.findingSubtitles) "Finding subtitles…" else "Find subtitles online",
             when {
-                online == null -> "From your addons, e.g. OpenSubtitles (add it in Settings → Stream sources)"
+                online == null -> "From your addons, e.g. OpenSubtitles (add it in Settings → Streams)"
                 online.isEmpty() -> "None found for this episode"
                 else -> "${online.size} found"
             },
@@ -237,7 +271,7 @@ fun LazyListScope.tracksPanel(
         }
     }
     item(key = "sub-delay") { SubtitleDelayRow(chrome.subtitleDelayMs, chrome.subtitleDelayRemembered, onSubtitleDelay) }
-    item(key = "sub-style") { NavRow("Subtitle style", "Size, colour, background, position", onStyle) }
+    item(key = "sub-style") { NavRow("Subtitle style", "Size, colour, background, position", onClick = onStyle) }
     if (chrome.video.size > 1) {
         header("Video")
         items(chrome.video, key = { "v-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
@@ -265,7 +299,7 @@ internal fun formatSubtitleDelay(ms: Long): String {
 @Composable
 private fun SubtitleDelayRow(delayMs: Long, remembered: Boolean, onChange: (Long) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Subtitle delay: ${formatSubtitleDelay(delayMs)}")
+        ValueLine("Subtitle delay", formatSubtitleDelay(delayMs))
         Text(
             "Later if they come before the speech, earlier if after. " +
                 if (remembered) "Remembered for this release of the show; other releases start at 0." else "Kept until you leave the player.",
@@ -294,10 +328,10 @@ private val Backgrounds = listOf("None" to 0, "Shaded" to 0x99000000.toInt(), "B
 fun LazyListScope.subtitleStylePanel(style: SubtitleStyle, onChange: (SubtitleStyle) -> Unit) {
     item(key = "preview") { SubtitlePreview(style) }
     item(key = "size") {
-        PanelSlider("Size: ${(style.scale * 100).roundToInt()}%", style.scale, 0.5f..2.5f, steps = 39) { onChange(style.copy(scale = it)) }
+        PanelSlider("Size", style.scale, 0.5f..2.5f, steps = 39) { onChange(style.copy(scale = it)) }
     }
     item(key = "position") {
-        PanelSlider("Distance from bottom: ${(style.bottomOffset * 100).roundToInt()}%", style.bottomOffset, 0f..0.4f, steps = 39) { onChange(style.copy(bottomOffset = it)) }
+        PanelSlider("Distance from bottom", style.bottomOffset, 0f..0.4f, steps = 39) { onChange(style.copy(bottomOffset = it)) }
     }
     header("Text colour")
     item(key = "colors") {
@@ -344,7 +378,7 @@ private fun SubtitlePreview(style: SubtitleStyle) {
         val shadow = when (style.edge) {
             SubtitleEdge.NONE -> null
             SubtitleEdge.OUTLINE -> Shadow(Color.Black, blurRadius = 4f)
-            SubtitleEdge.SHADOW -> Shadow(Color.Black, offset = androidx.compose.ui.geometry.Offset(3f, 3f), blurRadius = 3f)
+            SubtitleEdge.SHADOW -> Shadow(Color.Black, offset = Offset(3f, 3f), blurRadius = 3f)
         }
         Text(
             "The wind carries us onward.",
@@ -363,7 +397,7 @@ private fun SubtitlePreview(style: SubtitleStyle) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Chips(options: List<String>, selected: String?, onSelect: (String) -> Unit) {
-    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipLines {
         options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(o) }) }
     }
 }
@@ -379,14 +413,32 @@ private fun SwitchLine(label: String, checked: Boolean, hint: String? = null, on
     }
 }
 
+/** What a control sets, and at the end of the line what it's set to. */
+@Composable
+private fun ValueLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp))
+        Text(value, color = Color.White.copy(alpha = 0.7f))
+    }
+}
+
+/** Chips that wrap, their lines closer together than the 48 dp each would take. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipLines(content: @Composable FlowRowScope.() -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PanelSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onChange: (Float) -> Unit) {
-    // Moves freely while dragged; the value is applied when the drag ends.
+    // Moves freely while dragged, shown as it goes; the value is applied when the drag ends.
     val slider = remember(value, steps, range) { SliderState(value, steps, range) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Slider(state = slider, onValueChange = { slider.value = it }, onValueChangeFinished = { onChange(slider.value) })
+        ValueLine(label, "${(slider.value * 100).roundToInt()}%")
+        PlainSlider(slider) { onChange(slider.value) }
     }
 }
 
@@ -412,14 +464,14 @@ fun LazyListScope.playbackPanel(
 ) {
     header("Speed")
     item(key = "speed") {
-        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipLines {
             SPEEDS.forEach { s -> FilterChip(selected = chrome.speed == s, onClick = { onSpeed(s) }, label = { Text(speedLabel(s)) }) }
         }
     }
     header("Sound")
     item(key = "boost") {
         Column {
-            Text("Volume boost, for quiet releases", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp))
+            Text("Volume boost, for quiet releases", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp))
             Chips(AudioEffects.BOOST_LEVELS.map { it.label }, AudioEffects.BOOST_LEVELS[boost].label) { n ->
                 onBoost(AudioEffects.BOOST_LEVELS.indexOfFirst { it.label == n })
             }
@@ -436,10 +488,10 @@ fun LazyListScope.playbackPanel(
         Chips(names.values.toList(), names[fit]) { n -> onFit(names.entries.first { it.value == n }.key) }
     }
     item(key = "zoom") {
-        PanelSlider("Zoom: ${(chrome.zoom * 100).roundToInt()}% (or pinch the video)", chrome.zoom, 1f..4f, steps = 29, onChange = onZoom)
+        PanelSlider("Zoom", chrome.zoom, 1f..4f, steps = 29, onChange = onZoom)
     }
     item(key = "zoom-presets") {
-        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipLines {
             listOf(1f, 1.25f, 1.5f, 2f, 3f).forEach { z ->
                 FilterChip(selected = (chrome.zoom * 100).roundToInt() == (z * 100).roundToInt(), onClick = { onZoom(z) }, label = { Text("${(z * 100).roundToInt()}%") })
             }
@@ -459,8 +511,8 @@ fun LazyListScope.playbackPanel(
         )
     }
     divider("div")
-    item(key = "gesture-page") { NavRow("Gestures", "What each swipe, tap and hold does", onGesturePage) }
-    if (hasSources) item(key = "sources") { NavRow("Sources", "Switch to another release", onSources) }
+    item(key = "gesture-page") { NavRow("Gestures", "What each swipe, tap and hold does", indented = false, onGesturePage) }
+    if (hasSources) item(key = "sources") { NavRow("Sources", "Switch to another release", indented = false, onSources) }
 }
 
 /** The sleep timer's choices, in minutes; 0 is the end of the episode. */
@@ -478,7 +530,7 @@ fun LazyListScope.sleepPanel(chrome: PlayerChrome, onSet: (SleepTimer?) -> Unit,
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
     item(key = "sleep-choices") {
-        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipLines {
             FilterChip(selected = chrome.sleep == SleepTimer.Off, onClick = { onSet(null) }, label = { Text("Off") })
             FilterChip(selected = chrome.sleep == SleepTimer.EndOfEpisode, onClick = { onSet(SleepTimer.EndOfEpisode) }, label = { Text("End of episode") })
             SLEEP_MINUTES.forEach { m ->
@@ -519,15 +571,37 @@ fun LazyListScope.chaptersPanel(chapters: List<Chapter>, positionMs: Long, onSee
 
 fun LazyListScope.sourcesPanel(state: PlayerUiState, onPick: (Stream) -> Unit) {
     items(state.candidates, key = { it.key }) { stream ->
-        OptionRow(
-            stream.label,
-            listOfNotNull(
-                PlayerViewModel.describe(stream),
+        SourceRow(stream, playing = stream.key == state.currentKey, tried = stream.key in state.tried) { onPick(stream) }
+    }
+}
+
+/** A source to play from: its quality, who released it and how well it's shared, over the file's own long name. */
+@Composable
+private fun SourceRow(stream: Stream, playing: Boolean, tried: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            color = if (playing) colors.primary else Color.White.copy(alpha = 0.1f),
+            contentColor = if (playing) colors.onPrimary else Color.White,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.widthIn(min = 56.dp),
+        ) {
+            Text(stream.quality.label, Modifier.padding(horizontal = 6.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(
+                listOfNotNull(stream.releaseGroup ?: stream.provider ?: stream.addonName, "Playing now".takeIf { playing } ?: "Tried".takeIf { tried }).joinToString(" · "),
+                fontWeight = if (playing) FontWeight.SemiBold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val facts = listOfNotNull(
+                stream.seeders?.let { if (it == 1) "1 seeder" else "$it seeders" },
                 stream.sizeBytes?.let { formatBytes(it) },
                 "Direct".takeIf { stream.source is StreamSource.Http },
-                "tried".takeIf { stream.key in state.tried },
-            ).joinToString(" · "),
-            stream.key == state.currentKey,
-        ) { onPick(stream) }
+            ) + stream.tags.map { it.label }
+            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stream.label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        }
     }
 }

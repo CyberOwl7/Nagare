@@ -211,12 +211,11 @@ class AppSmokeTest {
         compose.onAllNodes(pill("Now")).onFirst().performClick()
         compose.onAllNodes(hasContentDescription("Settings")).onFirst().performClick()
         waitForText("Look & feel")
-        waitForText("Dark")
         screenshot("06-settings")
-        // A lazy list: sections further down exist only once scrolled to.
-        scrollTo("When a good stream is up")
-        screenshot("08-settings-notifications")
-        scrollTo("Episode cache limit", substring = true)
+        // Each row opens a page of its own; Back returns to the rows.
+        settingsPage("Appearance", "Light or dark")
+        settingsPage("Notifications", "When a good stream is up", "08-settings-notifications")
+        settingsPage("Storage", "Episode cache limit")
 
         // AniList: the ways to log in, importing by user name, and setting up a client.
         scrollTo("Connect AniList")
@@ -228,5 +227,16 @@ class AppSmokeTest {
         compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
         // Back on Settings, where it was left.
         waitForText("Connect AniList")
+    }
+
+    /** Opens Settings' page [title], waits for [setting] on it, and goes back. */
+    private fun settingsPage(title: String, setting: String, shot: String? = null) {
+        scrollTo(title)
+        compose.onAllNodes(hasText(title)).onFirst().performClick()
+        waitForText(setting, substring = true)
+        shot?.let(::screenshot)
+        compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(setting, substring = true)).fetchSemanticsNodes().isEmpty() }
+        waitForText(title)
     }
 }

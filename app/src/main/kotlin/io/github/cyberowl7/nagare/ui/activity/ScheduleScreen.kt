@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,6 +63,7 @@ import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ListHeading
+import io.github.cyberowl7.nagare.ui.components.LoadError
 import io.github.cyberowl7.nagare.ui.components.LoadingBox
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.MessageBox
@@ -321,7 +323,7 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
                 return@Column
             }
             Airings.Failed -> {
-                MessageBox("Couldn't load the schedule from AniList.", actionLabel = "Retry", onAction = vm::loadAll)
+                LoadError("The schedule didn't come through from AniList.", vm::loadAll)
                 return@Column
             }
             else -> Unit
@@ -329,8 +331,12 @@ fun ScheduleScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: ScheduleViewMo
         val pastEmpty = state.pastDays <= 0 || (state.past as? Airings.Loaded)?.airings?.isEmpty() == true
         if (state.days.isEmpty() && state.airedToday.isEmpty() && pastEmpty) {
             MessageBox(
-                if (state.allShows) "Nothing airing found on AniList."
-                else "Nothing scheduled. Airing shows you're watching or planning show up here; turn on All shows to see every one.",
+                if (state.allShows) "AniList has nothing airing over the coming week."
+                else "Airing shows you're watching or planning show up here.",
+                actionLabel = if (state.allShows) null else "See all shows",
+                onAction = { vm.setAllShows(true) },
+                icon = Icons.Outlined.CalendarMonth,
+                title = "Nothing scheduled",
             )
             return@Column
         }

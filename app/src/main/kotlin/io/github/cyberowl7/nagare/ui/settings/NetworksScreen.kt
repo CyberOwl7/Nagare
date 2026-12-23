@@ -38,6 +38,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatRate
+import io.github.cyberowl7.nagare.ui.components.readableInset
 
 /** Settings → Networks & speed: what's measured on each network, how streams will play on it, and its own limits. */
 @Composable
@@ -50,7 +51,7 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
         ScreenBar("Networks & speed", onBack)
         val scroll = rememberScrollState()
         BarLine(scroll.canScrollBackward)
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = readableInset())) {
             val current = state.current
             val profile = state.profile
             val outlook = state.outlook

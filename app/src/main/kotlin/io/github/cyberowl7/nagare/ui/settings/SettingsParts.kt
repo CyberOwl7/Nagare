@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,17 +52,8 @@ import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SearchField
+import io.github.cyberowl7.nagare.ui.components.readableInset
 import io.github.cyberowl7.nagare.ui.theme.swatchOf
-
-/** A group's heading on the Settings page ("Look & feel", "Watching", …), above its sections. */
-@Composable
-internal fun GroupHeading(title: String, first: Boolean = false) {
-    Text(
-        title,
-        style = MaterialTheme.typography.headlineSmall,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (first) 8.dp else 28.dp),
-    )
-}
 
 /** A section's name, above its card or its rows. */
 @Composable
@@ -88,6 +82,13 @@ internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> U
             Column(Modifier.padding(vertical = 8.dp), content = content)
         }
     }
+}
+
+/** Around a settings page's sections: room for the navigation bar below, and on a tablet no wider than reads well. */
+@Composable
+internal fun settingsPadding(): PaddingValues {
+    val side = readableInset()
+    return PaddingValues(start = side, end = side, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 }
 
 /** The line under a page's top bar while something is scrolled beneath it; its space is always there. */
@@ -151,24 +152,22 @@ internal fun colourLabel(c: ColourTheme): String = when (c) {
     else -> c.name.lowercase().replaceFirstChar(Char::uppercase)
 }
 
-/** The search field and what matches; tapping a match goes to its section. */
+/** The search field and what matches; tapping a match opens its page there. */
 @Composable
-internal fun SettingsSearchResults(query: String, onQuery: (String) -> Unit, onOpen: (SettingsSection) -> Unit) {
+internal fun SettingsSearchResults(query: String, onQuery: (String) -> Unit, onOpen: (SettingsSearch.Hit) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Column(Modifier.fillMaxSize()) {
         SearchField(query, onQuery, "Search settings", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus))
         val hits = remember(query) { SettingsSearch.find(query) }
         when {
-            query.isBlank() -> MessageBox("Type part of a setting's name: \"theme\", \"subtitles\", \"cache\"…")
-            hits.isEmpty() -> MessageBox("No setting matches \"${query.trim()}\"")
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
-                items(hits, key = { "${it.section.key}/${it.label}" }) { hit ->
-                    LinkRow(hit.label, groupOf(hit.section) + " › " + hit.section.title, { onOpen(hit.section) })
+            query.isBlank() -> MessageBox("Type part of a setting's name, like \"theme\", \"subtitles\" or \"cache\"", icon = Icons.Filled.Search)
+            hits.isEmpty() -> MessageBox("No setting matches \"${query.trim()}\"", icon = Icons.Filled.SearchOff)
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = settingsPadding()) {
+                items(hits, key = { "${it.page}/${it.section.key}/${it.label}" }) { hit ->
+                    LinkRow(hit.label, listOf(hit.page.title, hit.section.title).distinct().joinToString(" › "), { onOpen(hit) })
                 }
             }
         }
     }
 }
-
-private fun groupOf(section: SettingsSection): String = SETTINGS_LAYOUT.first { section in it.sections }.title

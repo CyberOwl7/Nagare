@@ -212,9 +212,8 @@ class ShowActionsViewModel @Inject constructor(
 fun ShowActionSheet(show: Anime?, title: String, visible: Boolean, onDone: () -> Unit, vm: ShowActionsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var sync by rememberSaveable { mutableStateOf(true) }
-    MenuSheet(visible && show != null, onDismissRequest = onDone) {
+    MenuSheet(visible && show != null, onDismissRequest = onDone, title = title) {
         val shows = listOfNotNull(rememberLast(show))
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
         // As they were when it opened: a choice changes what applies, while the sheet is still sliding away.
         val actions = remember { vm.available(shows, state) }
         actions.forEach { action ->

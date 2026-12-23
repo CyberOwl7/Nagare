@@ -237,7 +237,7 @@ class DetailsViewModel @Inject constructor(
         val wifiOnly = settings.current().wifiOnly
         episodes.forEach { DownloadWorker.enqueueManual(context, anime.id, it, s.playbackTitle(anime, it), wifiOnly) }
         val what = if (episodes.size == 1) (if (anime.isMovie) "the movie" else "episode ${episodes[0]}") else "${episodes.size} episodes"
-        events.trySend(DetailsEvent.Message("Downloading $what. See Settings → Storage → Downloads"))
+        events.trySend(DetailsEvent.Message("Downloading $what. See Downloads, at the top of the Library"))
     }
 
     fun toggleAlerts() = viewModelScope.launch { settings.setAlertsMuted(animeId, !state.value.alertsMuted) }

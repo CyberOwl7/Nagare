@@ -1,77 +1,138 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.ui.graphics.vector.ImageVector
 import java.text.Normalizer
 
-/** A section of the Settings page: its list key, its heading, and what it holds (for the search). */
+/** A section of one of Settings' pages: its list key, its heading, and what it holds (for the search). */
 internal data class SettingsSection(val key: String, val title: String, val labels: List<String>)
 
-/** Sections under one heading on the Settings page. */
-internal data class SettingsGroup(val title: String, val sections: List<SettingsSection>) {
-    val key get() = "group-$title"
-}
-
 /**
- * The Settings page, top to bottom: from how Nagare looks, through your list and alerts, watching, the network and
- * storage, to the app itself. Each section's labels are what the search finds; add a new setting's label here when
- * adding it to the page.
+ * The pages behind Settings' rows, and their sections top to bottom. Each section's labels are what the search finds;
+ * add a new setting's label here when adding it to its page. [ANILIST] and [DOWNLOADS] are screens of their own.
  */
-internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
-    SettingsGroup(
-        "Look & feel",
+internal enum class SettingsPage(val title: String, val icon: ImageVector, val sections: List<SettingsSection>) {
+    APPEARANCE(
+        "Appearance", Icons.Outlined.Palette,
         listOf(
             SettingsSection(
                 "Theme", "Theme",
                 listOf(
-                    "Light or dark", "Dark", "Light", "Follow system", "Colours", "Material You", "Wallpaper colours",
-                    "Seasonal", "Hemisphere", "Black background", "AMOLED", "Font", "Text size", "Size", "Compact", "Comfy",
-                    "Titles", "Romaji", "English", "Native", "Blur unwatched episodes", "Spoilers",
+                    "Light or dark", "Dark", "Light", "Follow system", "Colours", "Material You", "Wallpaper colours", "Seasonal",
+                    "Hemisphere", "Black background", "AMOLED",
                 ),
             ),
+            SettingsSection(
+                "Text", "Text and size",
+                listOf(
+                    "Font", "Text size", "Size", "Compact", "Comfy", "Titles", "Romaji", "English", "Native",
+                    "Blur unwatched episodes", "Spoilers",
+                ),
+            ),
+            SettingsSection(
+                "Region", "Date and time",
+                listOf("Clock", "24-hour", "12-hour", "Dates", "Date format"),
+            ),
+        ),
+    ),
+    HOME(
+        "Home and schedule", Icons.Outlined.Home,
+        listOf(
             SettingsSection(
                 "Home", "Home screen",
                 listOf(
                     "Tab bar", "Open on", "Swap swipe areas", "Floating \"Continue watching\" bar",
-                    "\"Continue watching\" episodes shown", "Fast-scroll bar", "Scroll Discover's rows sideways", "Discover feed",
+                    "\"Continue watching\" episodes shown", "Fast-scroll bar", "Scroll Discover's rows sideways",
+                    "Discover feed",
                 ),
             ),
             SettingsSection(
                 "Schedule", "Schedule",
                 listOf("Closest airing at the bottom", "Show \"In 3 hours\"", "Relative time", "Past releases"),
             ),
-            SettingsSection("Region", "Region", listOf("Clock", "24-hour", "12-hour", "Dates", "Date format")),
         ),
     ),
-    SettingsGroup(
-        "Your list",
+    ANILIST(
+        "AniList", Icons.Outlined.Sync,
         listOf(
-            SettingsSection("AniList", "AniList", listOf("Connect AniList", "Log in", "Sync", "Import a public list")),
             SettingsSection(
-                "Notifications", "Notifications",
+                "AniList", "AniList",
+                listOf("Connect AniList", "Log in", "Sync", "Import a public list"),
+            ),
+        ),
+    ),
+    NOTIFICATIONS(
+        "Notifications", Icons.Outlined.Notifications,
+        listOf(
+            SettingsSection(
+                "Alerts", "Alerts",
+                listOf("When an episode airs", "Remind me before it airs", "When a good stream is up", "Release alerts"),
+            ),
+            SettingsSection(
+                "Background downloads", "Background downloads",
+                listOf("Download new episodes in the background", "Only while charging"),
+            ),
+            SettingsSection(
+                "Good stream", "What counts as a good stream",
+                listOf("Lowest quality", "Fewest seeders", "Only my preferred release groups"),
+            ),
+            SettingsSection(
+                "Checking", "Checking",
+                listOf("Shows to watch", "Check every", "Check now"),
+            ),
+        ),
+    ),
+    STREAMS(
+        "Streams", Icons.Outlined.Layers,
+        listOf(
+            SettingsSection(
+                "Stream sources", "Stream sources",
+                listOf("Stremio addons"),
+            ),
+            SettingsSection(
+                "Streams", "Which streams come first",
                 listOf(
-                    "When an episode airs", "Remind me before it airs", "When a good stream is up",
-                    "Download new episodes in the background", "Only while charging", "Lowest quality", "Fewest seeders",
-                    "Only my preferred release groups", "Shows to watch", "Check every", "Check now", "Release alerts",
+                    "Preferred maximum quality", "Prefer dual audio releases", "Avoid HEVC (for older devices)",
+                    "Preferred release groups",
                 ),
             ),
         ),
     ),
-    SettingsGroup(
-        "Watching",
+    PLAYBACK(
+        "Playback", Icons.Outlined.PlayCircle,
         listOf(
-            SettingsSection("Stream sources", "Stream sources", listOf("Stremio addons")),
             SettingsSection(
-                "Streams", "Streams",
-                listOf("Preferred maximum quality", "Prefer dual audio releases", "Avoid HEVC (for older devices)", "Preferred release groups"),
-            ),
-            SettingsSection(
-                "Playback", "Playback",
+                "Playback", "Episodes",
                 listOf(
                     "Start the best stream right away", "Suggest another source when a stream is slow",
-                    "Play next episode automatically", "Preferred audio language", "Preferred subtitle language",
-                    "Subtitle renderer (ASS/SSA)", "Subtitles", "Fill black bars", "Count as watched after",
+                    "Play next episode automatically", "Fill black bars", "Count as watched after",
                 ),
             ),
-            SettingsSection("Player gestures", "Player gestures", listOf("Swipes", "Double tap", "Pinch to zoom", "Brightness", "Volume", "Seek")),
+            SettingsSection(
+                "Languages", "Sound and subtitles",
+                listOf("Audio language", "Subtitle language", "Subtitle renderer (ASS/SSA)"),
+            ),
+        ),
+    ),
+    CONTROLS(
+        "Player controls", Icons.Outlined.TouchApp,
+        listOf(
+            SettingsSection(
+                "Player gestures", "Gestures",
+                listOf("Swipes", "Double tap", "Pinch to zoom", "Brightness", "Volume", "Seek"),
+            ),
             SettingsSection(
                 "Leaving the player", "Leaving the player",
                 listOf(
@@ -85,58 +146,109 @@ internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
             ),
         ),
     ),
-    SettingsGroup(
-        "Network & storage",
+    NETWORK(
+        "Network and torrents", Icons.Outlined.Wifi,
         listOf(
             SettingsSection(
                 "Torrents", "Torrents",
-                listOf(
-                    "Wi-Fi only", "Networks & speed", "Max connections", "Announce to public trackers too",
-                    "Preload the next episode", "Fast disk engine", "Upload limit", "Keep downloaded episodes",
-                ),
+                listOf("Wi-Fi only", "Networks & speed", "Preload the next episode", "Keep downloaded episodes", "Upload limit"),
+            ),
+            SettingsSection(
+                "Advanced torrents", "Advanced",
+                listOf("Max connections", "Announce to public trackers too", "Fast disk engine"),
             ),
             SettingsSection(
                 "Requests", "Request limits",
                 listOf("AniList requests per minute", "Other requests per second, per site", "Artwork downloads at once", "Rate limit"),
             ),
-            SettingsSection("Artwork", "Artwork", listOf("TMDB API key or read access token", "Backdrops")),
+        ),
+    ),
+    DOWNLOADS(
+        "Downloads", Icons.Outlined.Download,
+        listOf(
             SettingsSection(
-                "Storage", "Storage",
-                listOf("Downloads", "Episode cache limit", "Episodes on disk", "Artwork cache limit", "Artwork on disk", "Clear cache"),
+                "Downloads", "Downloads",
+                listOf("Downloaded episodes", "Offline"),
             ),
         ),
     ),
-    SettingsGroup(
-        "App",
+    STORAGE(
+        "Storage", Icons.Outlined.Storage,
         listOf(
-            SettingsSection("Data", "Data", listOf("Back up", "Automatic copies", "Restore", "Undo last restore", "Clear watch history")),
-            SettingsSection("Debug", "Debug", listOf("Debug mode", "Debug log", "Share debug log")),
-            SettingsSection("About", "About", listOf("Version", "Build", "License", "Check for updates")),
+            SettingsSection(
+                "Storage", "Space",
+                listOf("Episode cache limit", "Episodes on disk", "Artwork cache limit", "Artwork on disk", "Clear cache"),
+            ),
+            SettingsSection(
+                "Artwork", "Artwork",
+                listOf("TMDB API key or read access token", "Backdrops"),
+            ),
         ),
     ),
+    BACKUP(
+        "Backup and history", Icons.Outlined.Backup,
+        listOf(
+            SettingsSection(
+                "Backup", "Backup",
+                listOf("Back up", "Automatic copies", "Restore", "Undo last restore"),
+            ),
+            SettingsSection(
+                "History", "Watch history",
+                listOf("Clear watch history"),
+            ),
+        ),
+    ),
+    ABOUT(
+        "About", Icons.Outlined.Info,
+        listOf(
+            SettingsSection(
+                "About", "Nagare",
+                listOf("Version", "Build", "License", "Check for updates"),
+            ),
+            SettingsSection(
+                "Debug", "Debug",
+                listOf("Debug mode", "Debug log", "Share debug log"),
+            ),
+        ),
+    );
+
+    val hasOwnScreen get() = this == ANILIST || this == DOWNLOADS
+}
+
+/** Pages under one heading in Settings. */
+internal data class SettingsGroup(val title: String, val pages: List<SettingsPage>)
+
+/** Settings, top to bottom: how Nagare looks, your list and alerts, watching, the network and storage, the app itself. */
+internal val SETTINGS_LAYOUT: List<SettingsGroup> = listOf(
+    SettingsGroup("Look & feel", listOf(SettingsPage.APPEARANCE, SettingsPage.HOME)),
+    SettingsGroup("Your list", listOf(SettingsPage.ANILIST, SettingsPage.NOTIFICATIONS)),
+    SettingsGroup("Watching", listOf(SettingsPage.STREAMS, SettingsPage.PLAYBACK, SettingsPage.CONTROLS)),
+    SettingsGroup("Network & storage", listOf(SettingsPage.NETWORK, SettingsPage.DOWNLOADS, SettingsPage.STORAGE)),
+    SettingsGroup("App", listOf(SettingsPage.BACKUP, SettingsPage.ABOUT)),
 )
 
-/** The page's list items in order: each group's heading, then its sections. */
-internal val SETTINGS_ITEM_KEYS: List<String> = SETTINGS_LAYOUT.flatMap { g -> listOf(g.key) + g.sections.map { it.key } }
-
-/** The search on the Settings page: which settings match, found by any part of their label (case and accents ignored). */
+/** The search in Settings: which settings match, found by any part of their label (case and accents ignored). */
 internal object SettingsSearch {
-    data class Hit(val section: SettingsSection, val label: String)
+    data class Hit(val page: SettingsPage, val section: SettingsSection, val label: String)
 
-    /** Labels containing [query], section headings first, then labels starting with it, shorter first; at most [limit]. */
-    fun find(query: String, layout: List<SettingsGroup> = SETTINGS_LAYOUT, limit: Int = 40): List<Hit> {
+    /** Labels containing [query], page and section headings first, then labels starting with it, shorter first; at most [limit]. */
+    fun find(query: String, limit: Int = 40): List<Hit> {
         val q = fold(query.trim())
         if (q.isEmpty()) return emptyList()
-        return layout.flatMap { it.sections }
-            .flatMap { s -> (listOf(s.title) + s.labels).mapIndexed { i, label -> Candidate(s, label, fold(label), i == 0) } }
+        return SettingsPage.entries
+            .flatMap { p ->
+                // A page of one section by the same name is one hit, not two.
+                val own = if (p.sections.first().title == p.title) emptyList() else listOf(Candidate(p, p.sections.first(), p.title, fold(p.title), true))
+                own + p.sections.flatMap { s -> (listOf(s.title) + s.labels).mapIndexed { i, label -> Candidate(p, s, label, fold(label), i == 0) } }
+            }
             .filter { it.folded.contains(q) }
             .sortedWith(compareBy({ !it.heading }, { !it.folded.startsWith(q) }, { it.label.length }))
-            .map { Hit(it.section, it.label) }
+            .map { Hit(it.page, it.section, it.label) }
             .distinct()
             .take(limit)
     }
 
-    private class Candidate(val section: SettingsSection, val label: String, val folded: String, val heading: Boolean)
+    private class Candidate(val page: SettingsPage, val section: SettingsSection, val label: String, val folded: String, val heading: Boolean)
 
     private val MARKS = Regex("""\p{Mn}+""")
 

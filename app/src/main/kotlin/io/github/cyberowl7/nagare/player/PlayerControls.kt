@@ -420,12 +420,14 @@ fun TopBar(
         val fit = ((maxWidth - 48.dp - 140.dp) / 48.dp).toInt().coerceAtLeast(1)
         val shown = menu.filter { it.pinned }.take(fit - 1)
         // On a narrow screen the episode goes on the second line, so a long name doesn't push it out.
-        val (show, episode) = if (maxWidth < NARROW_BAR) PlaybackRequest.split(title) else title to null
+        val narrow = maxWidth < NARROW_BAR
+        val (show, episode) = if (narrow) PlaybackRequest.split(title) else title to null
         val line = listOfNotNull(episode, subtitle?.takeIf { it.isNotEmpty() }).joinToString(" · ")
         Row(verticalAlignment = Alignment.CenterVertically) {
             HintIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", actions::back, tint = OnVideo)
             Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                Text(show, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Upright there's room above the picture for a long name; over it, one line.
+                Text(show, color = OnVideo, style = MaterialTheme.typography.titleMedium, maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (line.isNotEmpty()) {
                     Text(line, color = OnVideoDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -452,8 +454,10 @@ fun CenterControls(chrome: PlayerChrome, actions: PlayerActions, modifier: Modif
         val byHeight = (maxHeight - 200.dp) / 3.1f
         val minimal = byHeight < 40.dp
         val byWidth = maxWidth / 6.5f
-        val step: Dp = (if (minimal) byWidth else minOf(byWidth, byHeight)).coerceIn(40.dp, 56.dp)
-        val play: Dp = (step * 1.45f).coerceAtMost(84.dp)
+        // A tablet is held further away and has the room: larger buttons.
+        val large = minOf(maxWidth, maxHeight) >= 600.dp
+        val step: Dp = (if (minimal) byWidth else minOf(byWidth, byHeight)).coerceIn(40.dp, if (large) 72.dp else 56.dp)
+        val play: Dp = (step * 1.45f).coerceAtMost(if (large) 104.dp else 84.dp)
         val radius = play / 2 + step * 0.75f
         val ring = if (minimal) SeekRing.filter { abs(it.deltaMs) == 10_000L } else SeekRing
         val ringHeight = if (minimal) play else radius * 2 * cos(Math.toRadians(45.0)).toFloat() + step
@@ -843,6 +847,8 @@ private fun Level(icon: ImageVector, label: String, level: Float) {
             modifier = Modifier.padding(start = 12.dp).width(120.dp).height(6.dp),
             color = OnVideo,
             trackColor = Color.White.copy(alpha = 0.25f),
+            gapSize = 0.dp,
+            drawStopIndicator = {},
         )
         Text("${(level * 100).roundToInt()}%", modifier = Modifier.padding(start = 12.dp).width(44.dp), style = MaterialTheme.typography.labelLarge)
     }

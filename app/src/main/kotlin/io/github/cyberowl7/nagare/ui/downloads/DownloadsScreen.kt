@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -201,8 +202,10 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
         ScreenBar("Downloads", onBack)
         if (state.loaded && state.queued.isEmpty() && state.kept.isEmpty()) {
             MessageBox(
-                "Nothing downloaded yet. Download episodes from a show page (the download button next to Play), " +
-                    "or turn on automatic downloads of new episodes in Settings → Notifications.",
+                "Use the download button next to Play on a show's page, or turn on automatic downloads of new episodes in " +
+                    "Settings → Notifications.",
+                icon = Icons.Outlined.Download,
+                title = "Nothing downloaded yet",
             )
             return@Column
         }
@@ -257,7 +260,7 @@ private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
         QuietText(listOfNotNull(episode, state).joinToString(" · "))
         if (q.running) {
             val line = Modifier.fillMaxWidth().padding(top = 6.dp)
-            if (q.progress != null) LinearProgressIndicator(progress = { q.progress }, modifier = line) else LinearProgressIndicator(line)
+            if (q.progress != null) LinearProgressIndicator(progress = { q.progress }, modifier = line, gapSize = 0.dp, drawStopIndicator = {}) else LinearProgressIndicator(line)
         }
     }
 }

@@ -1,24 +1,25 @@
 package io.github.cyberowl7.nagare.ui.library
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -37,11 +38,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.offset
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,6 +60,7 @@ import io.github.cyberowl7.nagare.core.model.TitleQuery
 import io.github.cyberowl7.nagare.ui.components.Artwork
 import io.github.cyberowl7.nagare.ui.components.MenuItem
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
+import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.PosterGrid
 import io.github.cyberowl7.nagare.ui.components.QuietText
@@ -70,7 +68,10 @@ import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
+import io.github.cyberowl7.nagare.ui.components.starScore
 import io.github.cyberowl7.nagare.ui.home.BarButton
+import io.github.cyberowl7.nagare.ui.home.StripItem
+import io.github.cyberowl7.nagare.ui.home.TabStrip
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -160,49 +161,49 @@ enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("
 /** The library's lists, one page each in the header's pill. */
 val libraryStatuses = ListStatus.entries
 
-/** A list's name and size, with what goes for the list: sorting, and syncing with AniList (or connecting it). */
+/** The library's lists by name, each with how many shows it holds (or, while searching, how many match), and the sort order. */
 @Composable
-private fun ListHeader(
-    status: ListStatus,
-    count: String?,
-    state: LibraryState,
+fun LibraryListsBar(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    position: () -> Float,
     sort: LibrarySort,
     onSort: (LibrarySort) -> Unit,
-    onSync: () -> Unit,
-    onOpenAniList: () -> Unit,
+    vm: LibraryViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val search by vm.search.collectAsStateWithLifecycle()
+    val items = remember(search) {
+        val counts = search.matches.groupingBy { it.first.entry.status }.eachCount()
+        libraryStatuses.map { StripItem(it.label, counts[it] ?: 0) }
+    }
     var sortMenu by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(status.label, style = MaterialTheme.typography.titleLarge)
-            if (count != null) QuietText(count)
-        }
+        TabStrip(items, selected, onSelect, position, Modifier.weight(1f).padding(end = 4.dp).clip(CircleShape))
         BarButton(Icons.AutoMirrored.Filled.Sort, "Sort") { sortMenu = true }
-        if (state.account != null) {
-            BadgedBox(badge = { if (state.pendingSync > 0) Badge { Text("${state.pendingSync}") } }) {
-                BarButton(Icons.Filled.Sync, "Sync with AniList", onSync)
-            }
-        } else {
-            BarButton(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
-        }
     }
-    MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+    MenuSheet(expanded = sortMenu, onDismissRequest = { sortMenu = false }, title = "Sort by") {
         LibrarySort.entries.forEach { option ->
             MenuItem(
                 text = { Text(option.label) },
                 onClick = { onSort(option); sortMenu = false },
-                trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null) },
+                trailingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             )
         }
     }
 }
 
-/** How many shows a list holds (or, while searching, how many of them match), for its name in the header ("Watching 12"). */
+/** Syncing the library with AniList, with how many changes wait for it; or connecting it. */
 @Composable
-fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> {
-    val search by vm.search.collectAsStateWithLifecycle()
-    return remember(search) { search.matches.groupingBy { it.first.entry.status }.eachCount() }
+fun LibrarySyncButton(vm: LibraryViewModel, onOpenAniList: () -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    if (state.account != null) {
+        BadgedBox(badge = { if (state.pendingSync > 0) Badge { Text("${state.pendingSync}") } }) {
+            BarButton(Icons.Filled.Sync, "Sync with AniList", vm::syncNow)
+        }
+    } else {
+        BarButton(Icons.Filled.CloudOff, "Not syncing: connect AniList", onOpenAniList)
+    }
 }
 
 /** One of the library's lists ([page] indexes [libraryStatuses]). */
@@ -210,7 +211,6 @@ fun libraryCounts(vm: LibraryViewModel = hiltViewModel()): Map<ListStatus, Int> 
 fun LibraryPage(
     page: Int,
     sort: LibrarySort,
-    onSort: (LibrarySort) -> Unit,
     onOpen: (Int) -> Unit,
     onDiscover: () -> Unit,
     onOpenAniList: () -> Unit,
@@ -245,43 +245,33 @@ fun LibraryPage(
     }
     if (items.isEmpty() && searching) {
         NoMatches(search.query, status, search.matches, contentPadding, onSelectList, onSearchDiscover)
-    } else if (items.isEmpty()) {
-        Box(Modifier.fillMaxSize()) {
-            // An empty library has no lists to name yet, only somewhere to start.
-            if (state.items.isNotEmpty()) {
-                ListHeader(
-                    status, count = null, state, sort, onSort, vm::syncNow, onOpenAniList,
-                    Modifier.padding(contentPadding).padding(start = 16.dp, end = 4.dp, top = LIST_TOP),
-                )
-            }
-            Column(
-                Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    if (state.items.isEmpty()) "Your library is empty" else "Nothing here yet",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    if (state.account == null && state.items.isEmpty()) {
-                        "Shows you watch or add land here. Already on AniList? Bring your list over, with or without logging in."
-                    } else {
-                        "Shows you add from Discover land here. Swipe sideways for the other lists."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Button(onClick = onDiscover, modifier = Modifier.padding(top = 16.dp)) { Text("Discover shows") }
-                if (state.account == null && state.items.isEmpty()) {
-                    OutlinedButton(onClick = onOpenAniList, modifier = Modifier.padding(top = 8.dp)) {
-                        Text("Bring my AniList list")
-                    }
-                }
-            }
+    } else if (state.items.isEmpty()) {
+        val connect = state.account == null
+        MessageBox(
+            if (connect) "Shows you watch or add land here. Already on AniList? Bring your list over, with or without logging in."
+            else "Shows you watch or add land here.",
+            Modifier.padding(contentPadding),
+            "Discover shows",
+            onDiscover,
+            icon = Icons.Outlined.VideoLibrary,
+            title = "Your library is empty",
+        ) {
+            if (connect) OutlinedButton(onClick = onOpenAniList, modifier = Modifier.padding(top = 8.dp)) { Text("Bring my AniList list") }
         }
+    } else if (items.isEmpty()) {
+        MessageBox(
+            when (status) {
+                ListStatus.CURRENT -> "Start an episode, or add a show from Discover."
+                ListStatus.PLANNING -> "Add shows from Discover to watch them later."
+                ListStatus.COMPLETED -> "Shows land here once you've watched every episode."
+                else -> "Move a show here from its page."
+            },
+            Modifier.padding(contentPadding),
+            "Discover shows",
+            onDiscover,
+            icon = Icons.Outlined.VideoLibrary,
+            title = "Nothing in ${status.label} yet",
+        )
     } else {
         PosterGrid(
             PaddingValues(
@@ -289,12 +279,6 @@ fun LibraryPage(
                 top = LIST_TOP + contentPadding.calculateTopPadding(), bottom = 16.dp + contentPadding.calculateBottomPadding(),
             ),
         ) {
-            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-                val noun = if (searching) "match" else "show"
-                val count = if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}"
-                // As far to the end as the buttons in the bar above, so they stand under each other.
-                ListHeader(status, count, state, sort, onSort, vm::syncNow, onOpenAniList, Modifier.reachEnd(4.dp))
-            }
             if (status == ListStatus.PLANNING && !searching && items.size > 1) {
                 item(key = "pick", span = { GridItemSpan(maxLineSpan) }) {
                     PickForMe(items.mapNotNull { it.anime }, state.favouriteGenres, state.titleLanguage, onOpen)
@@ -330,13 +314,7 @@ internal fun episodesLine(anime: Anime, watched: Int): String {
     }
 }
 
-/** Makes the content [by] wider at its end than the space it's given. */
-private fun Modifier.reachEnd(by: Dp): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints.offset(horizontal = by.roundToPx()))
-    layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(0, 0) }
-}
-
-/** Above a list's name. */
+/** Above a list's first posters. */
 private val LIST_TOP = 8.dp
 
 /** A search that found nothing in this list: the other lists that have matches, and a way on to AniList. */
@@ -351,30 +329,19 @@ private fun NoMatches(
     onSearchDiscover: (String) -> Unit,
 ) {
     val elsewhere = remember(matches) { matches.groupingBy { it.first.entry.status }.eachCount() }
-    Column(
-        Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    MessageBox(
+        if (elsewhere.isEmpty()) "None of your lists has it. It may still be on AniList." else "Found in your other lists:",
+        Modifier.padding(contentPadding),
+        icon = Icons.Filled.SearchOff,
+        title = "No match for \"$query\" in ${status.label}",
     ) {
-        Text("No match for \"$query\" in ${status.label}", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        if (elsewhere.isNotEmpty()) {
-            Text(
-                "Found in your other lists:",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            FlowRow(
-                Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            ) {
-                libraryStatuses.forEachIndexed { i, s ->
-                    val n = elsewhere[s] ?: return@forEachIndexed
-                    AssistChip(onClick = { onSelectList(i) }, label = { Text("${s.label} $n") })
-                }
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            libraryStatuses.forEachIndexed { i, s ->
+                val n = elsewhere[s] ?: return@forEachIndexed
+                AssistChip(onClick = { onSelectList(i) }, label = { Text("${s.label} $n") })
             }
         }
-        Button(onClick = { onSearchDiscover(query) }, modifier = Modifier.padding(top = 16.dp)) { Text("Search AniList") }
+        Button(onClick = { onSearchDiscover(query) }, modifier = Modifier.padding(top = 12.dp)) { Text("Search AniList") }
     }
 }
 
@@ -400,7 +367,7 @@ private fun PickForMe(shows: List<Anime>, favouriteGenres: List<String>, lang: T
                 Column(Modifier.padding(start = 14.dp)) {
                     Text(show.title.preferred(lang), style = MaterialTheme.typography.titleMedium)
                     val line = listOfNotNull(
-                        show.averageScore?.let { "★ ${it / 10.0}" },
+                        show.starScore,
                         show.episodes?.let(::episodeCount),
                     ).joinToString(" · ")
                     if (line.isNotEmpty()) QuietText(line)

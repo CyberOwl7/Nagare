@@ -19,6 +19,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
@@ -66,14 +67,17 @@ class PillTabBarTest {
     }
 
     @Test
-    fun `six lists fit on a narrow bar`() {
-        val lists = listOf("Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching").map { PillItem(Icons.Filled.Home, it) }
+    fun `a strip too long for the screen brings the selected list into view`() {
+        val lists = listOf("Watching", "Planning", "Completed", "Paused", "Dropped", "Rewatching").map { StripItem(it, count = 12) }
+        var selected by mutableIntStateOf(0)
         compose.setContent {
-            Box(Modifier.width(236.dp)) { PillTabBar(lists, 0, {}, position = { 0f }, showLabels = false, compact = true, scrolls = true) }
+            Box(Modifier.width(236.dp)) { TabStrip(lists, selected, { selected = it }, position = { selected.toFloat() }) }
         }
-        val tabs = lists.map { compose.onNodeWithContentDescription(it.label).getUnclippedBoundsInRoot() }
-        assertThat(tabs.last().right.value).isAtMost(236f)
-        // All as wide as each other: none is cut off.
-        assertThat(tabs.maxOf { (it.right - it.left).value } - tabs.minOf { (it.right - it.left).value }).isLessThan(1f)
+        assertThat(compose.onNodeWithText("Rewatching").getUnclippedBoundsInRoot().left.value).isAtLeast(236f)
+        selected = lists.lastIndex
+        compose.waitForIdle()
+        val last = compose.onNodeWithText("Rewatching").getUnclippedBoundsInRoot()
+        assertThat(last.left.value).isAtLeast(0f)
+        assertThat(last.right.value).isAtMost(236.5f)
     }
 }

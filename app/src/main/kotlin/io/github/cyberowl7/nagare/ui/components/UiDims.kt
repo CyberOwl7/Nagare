@@ -59,3 +59,12 @@ fun ProvideUiSize(size: UiSize, content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/** What to leave on each side so that a page of text and rows is no wider than [max] (a tablet); 0 on a phone. */
+@Composable
+fun readableInset(max: Dp = READABLE_WIDTH): Dp {
+    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    return ((width - max) / 2).coerceAtLeast(0.dp)
+}
+
+private val READABLE_WIDTH = 640.dp
