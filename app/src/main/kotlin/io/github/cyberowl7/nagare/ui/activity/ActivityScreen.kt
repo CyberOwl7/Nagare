@@ -224,7 +224,7 @@ fun ActivityScreen(
                         repeat(columns - shown.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
-                items(shown.drop(columns).chunked(columns), key = { "u${it[0].anime.id}" }) { line ->
+                items(shown.drop(columns).chunked(columns), key = { "u${it[0].anime.id}" }, contentType = { "unfinished" }) { line ->
                     Row {
                         line.forEach { show ->
                             UnfinishedRow(
@@ -261,10 +261,14 @@ fun ActivityScreen(
             if (feed.timeline.isNotEmpty()) {
                 item { SectionHeader("History", action = "See all", onAction = onOpenHistory) }
                 feed.timeline.forEach { day ->
-                    item(key = "d${day.day}") {
+                    item(key = "d${day.day}", contentType = "day") {
                         ListHeading(LocalFormats.current.day(day.day))
                     }
-                    items(day.events, key = { "e${day.day}-${it.anime.id}-${it.at}-${it is TimelineEvent.Finished}" }) { event ->
+                    items(
+                        day.events,
+                        key = { "e${day.day}-${it.anime.id}-${it.at}-${it is TimelineEvent.Finished}" },
+                        contentType = { "event" },
+                    ) { event ->
                         TimelineRow(event, state.titleLanguage) { onOpen(event.anime.id) }
                     }
                 }

@@ -14,6 +14,9 @@ interface AnimeDao {
     @Query("SELECT * FROM anime WHERE id = :id")
     suspend fun get(id: Int): AnimeEntity?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM anime WHERE id = :id)")
+    suspend fun exists(id: Int): Boolean
+
     @Query("SELECT * FROM anime WHERE id = :id")
     fun observe(id: Int): Flow<AnimeEntity?>
 

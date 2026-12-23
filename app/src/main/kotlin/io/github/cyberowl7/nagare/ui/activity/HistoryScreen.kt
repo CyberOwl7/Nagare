@@ -104,7 +104,12 @@ data class HistoryState(
     val localTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val remoteTags: Map<Long, Set<HistoryTag>> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
-)
+) {
+    /** Each side by day, newest first: sorted out here, with the rest of the state, and not each time the list is laid out. */
+    val localDays: Map<LocalDate, List<HistoryItem>> = local.groupBy { day(it.event.at / 1000) }
+    val remoteDays: Map<LocalDate, List<RemoteActivity>> = remote.orEmpty().groupBy { day(it.createdAt) }
+    val days: List<LocalDate> = (localDays.keys + remoteDays.keys).sortedDescending()
+}
 
 @HiltViewModel
 class HistoryViewModel @Inject constructor(
@@ -238,17 +243,17 @@ private const val NOTHING_RECORDED = "Episodes you start, finish and mark show u
 
 private fun LazyListScope.localItems(state: HistoryState, onOpen: (Int) -> Unit) {
     if (state.local.isEmpty()) item { MessageBox(NOTHING_RECORDED, Modifier.padding(top = 40.dp), icon = Icons.Filled.History, title = "No history yet") }
-    state.local.groupBy { day(it.event.at / 1000) }.forEach { (day, items) ->
-        item(key = "ld$day") { DayHeader(day) }
-        items(items, key = { "l${it.event.id}" }) { LocalRow(it, state, compact = false, onOpen) }
+    state.localDays.forEach { (day, items) ->
+        item(key = "ld$day", contentType = "day") { DayHeader(day) }
+        items(items, key = { "l${it.event.id}" }, contentType = { "row" }) { LocalRow(it, state.localTags[it.event.id].orEmpty(), state.titleLanguage, compact = false, onOpen) }
     }
 }
 
 private fun LazyListScope.remoteItems(state: HistoryState, onOpen: (Int) -> Unit) {
     remoteNote(state)?.let { item { Note(it) } }
-    state.remote.orEmpty().groupBy { day(it.createdAt) }.forEach { (day, items) ->
-        item(key = "rd$day") { DayHeader(day) }
-        items(items, key = { "r${it.id}" }) { RemoteRow(it, state, compact = false, onOpen) }
+    state.remoteDays.forEach { (day, items) ->
+        item(key = "rd$day", contentType = "day") { DayHeader(day) }
+        items(items, key = { "r${it.id}" }, contentType = { "row" }) { RemoteRow(it, state.remoteTags[it.id].orEmpty(), state.titleLanguage, compact = false, onOpen) }
     }
 }
 
@@ -260,16 +265,14 @@ private fun LazyListScope.bothItems(state: HistoryState, onOpen: (Int) -> Unit) 
     if (localNote != null || remoteNote != null) {
         item(key = "notes") { SideBySide({ localNote?.let { Note(it) } }, { remoteNote?.let { Note(it) } }) }
     }
-    val local = state.local.groupBy { day(it.event.at / 1000) }
-    val remote = state.remote.orEmpty().groupBy { day(it.createdAt) }
-    (local.keys + remote.keys).sortedDescending().forEach { day ->
-        val left = local[day].orEmpty()
-        val right = remote[day].orEmpty()
-        item(key = "bd$day") { DayHeader(day) }
-        items(maxOf(left.size, right.size), key = { "b$day-$it" }) { i ->
+    state.days.forEach { day ->
+        val left = state.localDays[day].orEmpty()
+        val right = state.remoteDays[day].orEmpty()
+        item(key = "bd$day", contentType = "day") { DayHeader(day) }
+        items(maxOf(left.size, right.size), key = { "b$day-$it" }, contentType = { "row" }) { i ->
             SideBySide(
-                { left.getOrNull(i)?.let { LocalRow(it, state, compact = true, onOpen) } },
-                { right.getOrNull(i)?.let { RemoteRow(it, state, compact = true, onOpen) } },
+                { left.getOrNull(i)?.let { LocalRow(it, state.localTags[it.event.id].orEmpty(), state.titleLanguage, compact = true, onOpen) } },
+                { right.getOrNull(i)?.let { RemoteRow(it, state.remoteTags[it.id].orEmpty(), state.titleLanguage, compact = true, onOpen) } },
             )
         }
     }
@@ -293,14 +296,14 @@ private fun remoteNote(state: HistoryState): String? = when {
 }
 
 @Composable
-private fun LocalRow(item: HistoryItem, state: HistoryState, compact: Boolean, onOpen: (Int) -> Unit) {
+private fun LocalRow(item: HistoryItem, tags: Set<HistoryTag>, lang: TitleLanguage, compact: Boolean, onOpen: (Int) -> Unit) {
     val e = item.event
     HistoryRow(
         anime = item.anime,
-        title = item.anime?.title?.preferred(state.titleLanguage) ?: "Show ${e.anilistId}",
+        title = item.anime?.title?.preferred(lang) ?: "Show ${e.anilistId}",
         line = localLine(item),
         atSec = e.at / 1000,
-        tags = state.localTags[e.id].orEmpty(),
+        tags = tags,
         highlight = e.type == WatchEventType.SEASON_FINISHED,
         compact = compact,
         onOpen = { onOpen(e.anilistId) },
@@ -308,13 +311,13 @@ private fun LocalRow(item: HistoryItem, state: HistoryState, compact: Boolean, o
 }
 
 @Composable
-private fun RemoteRow(a: RemoteActivity, state: HistoryState, compact: Boolean, onOpen: (Int) -> Unit) {
+private fun RemoteRow(a: RemoteActivity, tags: Set<HistoryTag>, lang: TitleLanguage, compact: Boolean, onOpen: (Int) -> Unit) {
     HistoryRow(
         anime = a.anime,
-        title = a.anime.title.preferred(state.titleLanguage),
+        title = a.anime.title.preferred(lang),
         line = listOfNotNull(a.status.replaceFirstChar { it.uppercase() }, a.progress).joinToString(" "),
         atSec = a.createdAt,
-        tags = state.remoteTags[a.id].orEmpty(),
+        tags = tags,
         highlight = a.completes,
         compact = compact,
         onOpen = { onOpen(a.anime.id) },

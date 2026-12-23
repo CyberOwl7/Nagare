@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -135,6 +136,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -343,11 +345,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Sound only in the background (BackgroundPlay.AUDIO): the ticker above stops with the screen, so the progress
         // saves (and the next episode's preload from half-way) go on from here until it's back.
         lifecycleScope.launch {
-            while (true) {
-                delay(BACKGROUND_PROGRESS_MS)
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) continue
-                val p = player ?: continue
-                if (p.isPlaying) vm.onProgress(loadedGeneration, p.currentPosition, p.duration.coerceAtLeast(0))
+            // Only while something plays: paused in the background, there's nothing to wake up for.
+            snapshotFlow { chrome.isPlaying }.collectLatest { playing ->
+                while (playing) {
+                    delay(BACKGROUND_PROGRESS_MS)
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) continue
+                    val p = player ?: continue
+                    if (p.isPlaying) vm.onProgress(loadedGeneration, p.currentPosition, p.duration.coerceAtLeast(0))
+                }
             }
         }
     }
@@ -1315,8 +1320,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     @Composable
     private fun PlayerScreen() {
+        // The torrent's numbers (vm.stats) change every second: what shows them reads them itself, so that only it is
+        // drawn again and not the whole screen.
         val state by vm.state.collectAsStateWithLifecycle()
-        val stats by vm.stats.collectAsStateWithLifecycle()
         val c = chrome
         // The controls hide after a few seconds of playing untouched.
         LaunchedEffect(c.controlsVisible, c.interaction, c.isPlaying, c.panel) {
@@ -1335,7 +1341,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             // Until the first picture: the show's art and logo instead of black (also between episodes).
             val art by vm.art.collectAsStateWithLifecycle()
             val loading = (state.resolving || !c.firstFrame) && state.error == null
-            if (loading) LoadingSplash(art, PlaybackRequest.split(state.title).first, status = if (c.inPip) null else loadingStatus(state, stats))
+            if (loading) Loading(state, art, showStatus = !c.inPip)
             if (c.inPip) return@Box
             // Locked: only the unlock button reacts (the video plays on underneath).
             if (c.locked) {
@@ -1364,15 +1370,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     if (!busy) {
                         CenterControls(c, this@PlayerActivity, Modifier.align(Alignment.Center).safeDrawingPadding())
                         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().safeDrawingPadding()) {
-                            BottomBar(
-                                chrome = c,
-                                chapters = state.chapters,
-                                skips = state.skips,
-                                stats = stats?.takeIf { state.isTorrent }?.short(),
-                                hasNext = state.hasNextEpisode,
-                                loadingNext = state.loadingNext,
-                                actions = this@PlayerActivity,
-                            )
+                            Bottom(state)
                         }
                     }
                 }
@@ -1382,10 +1380,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 state.error != null -> ErrorOverlay(state.error!!, state.nextBest, hasOthers = state.candidates.size > 1)
                 loading -> Unit // the loading screen says it
                 // With the controls up, the play button spins; the torrent's numbers go below it.
-                c.buffering -> Status(if (state.isTorrent) stats.describe(resolving = false) else null, spinner = !c.controlsVisible)
+                c.buffering -> Buffering(state.isTorrent, spinner = !c.controlsVisible)
             }
             if (state.slow && state.error == null) {
-                SlowBanner(state, stats, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp))
+                SlowBanner(state, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp))
             }
 
             val lift = if (c.controlsVisible) 116.dp else 32.dp
@@ -1492,7 +1490,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** The stream can't keep up: offer the next best one, or the whole list. */
     @Composable
-    private fun SlowBanner(state: PlayerUiState, stats: StreamStats?, modifier: Modifier) {
+    private fun SlowBanner(state: PlayerUiState, modifier: Modifier) {
+        val stats by vm.stats.collectAsStateWithLifecycle()
         Surface(
             color = Color.Black.copy(alpha = 0.8f),
             contentColor = Color.White,
@@ -1526,6 +1525,32 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         state.resolving -> listOfNotNull(state.resolvingText, stats.describe(resolving = true)).joinToString("\n")
         state.isTorrent -> stats.describe(resolving = false)
         else -> null
+    }
+
+    @Composable
+    private fun Loading(state: PlayerUiState, art: ShowArt, showStatus: Boolean) {
+        val stats by vm.stats.collectAsStateWithLifecycle()
+        LoadingSplash(art, PlaybackRequest.split(state.title).first, status = if (showStatus) loadingStatus(state, stats) else null)
+    }
+
+    @Composable
+    private fun Bottom(state: PlayerUiState) {
+        val stats by vm.stats.collectAsStateWithLifecycle()
+        BottomBar(
+            chrome = chrome,
+            chapters = state.chapters,
+            skips = state.skips,
+            stats = stats?.takeIf { state.isTorrent }?.short(),
+            hasNext = state.hasNextEpisode,
+            loadingNext = state.loadingNext,
+            actions = this,
+        )
+    }
+
+    @Composable
+    private fun Buffering(isTorrent: Boolean, spinner: Boolean) {
+        val stats by vm.stats.collectAsStateWithLifecycle()
+        Status(if (isTorrent) stats.describe(resolving = false) else null, spinner)
     }
 
     @Composable

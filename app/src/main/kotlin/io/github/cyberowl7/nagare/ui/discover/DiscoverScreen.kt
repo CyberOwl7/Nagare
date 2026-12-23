@@ -85,6 +85,7 @@ import io.github.cyberowl7.nagare.ui.components.metaLine
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.settings.SwitchRow
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -102,6 +103,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The Discover rows; each also has a full "See all" grid. */
 enum class BrowseKind(val title: String) {
@@ -211,7 +213,7 @@ class DiscoverViewModel @Inject constructor(
                     // A show both on the device and in AniList's answer takes AniList's copy: the cached one may be old.
                     val fresh = remote.associateBy { it.id }
                     val merged = local.map { fresh[it.id] ?: it } + remote.filter { it.id !in localIds }
-                    SearchResults(q, items = CatalogRepository.rankByTitle(q, merged))
+                    SearchResults(q, items = withContext(Dispatchers.Default) { CatalogRepository.rankByTitle(q, merged) })
                 }.getOrElse { if (local.isNotEmpty()) SearchResults(q, items = local) else SearchResults(q, error = it.message ?: "Search failed") }
             }
         }
@@ -322,10 +324,10 @@ fun DiscoverScreen(
                 if (genre != null) {
                     val list = r.genreRows[genre].orEmpty()
                     if (list.isNotEmpty()) {
-                        item(key = "hg$genre") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
-                        item(key = "rg$genre") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
+                        item(key = "hg$genre", contentType = "heading") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
+                        item(key = "rg$genre", contentType = "rail") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
                     } else if (r.loading || genre !in r.genreRows && r.error == null) {
-                        item(key = "hg$genre") { SectionHeader(genre) }
+                        item(key = "hg$genre", contentType = "heading") { SectionHeader(genre) }
                         item(key = "pg$genre") { PlaceholderRail(scroll = scroll) }
                     }
                     continue
@@ -357,7 +359,7 @@ fun DiscoverScreen(
                         }
                     }
                     FeedSection.GENRES -> if (r.genres.isNotEmpty()) {
-                        item(key = "genres-h") { SectionHeader("Genres") }
+                        item(key = "genres-h", contentType = "heading") { SectionHeader("Genres") }
                         item(key = "genres") {
                             // Lines a little closer than the usual 48 dp a chip takes: there are many.
                             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
@@ -371,11 +373,11 @@ fun DiscoverScreen(
                         val kind = section.browseKind
                         val list = r.rows[kind].orEmpty().let { if (kind == BrowseKind.TRENDING) withoutHero(it, hero) else it }
                         if (r.loading && list.isEmpty()) {
-                            item(key = "h$kind") { SectionHeader(kind.title) }
+                            item(key = "h$kind", contentType = "heading") { SectionHeader(kind.title) }
                             item(key = "p$kind") { PlaceholderRail(scroll = scroll) }
                         } else if (list.isNotEmpty()) {
-                            item(key = "h$kind") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
-                            item(key = "r$kind") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
+                            item(key = "h$kind", contentType = "heading") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
+                            item(key = "r$kind", contentType = "rail") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
                         }
                     }
                 }

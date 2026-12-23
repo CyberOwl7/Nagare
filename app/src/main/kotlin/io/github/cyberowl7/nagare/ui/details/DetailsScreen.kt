@@ -311,7 +311,7 @@ private fun DetailsContent(
                 )
             }
         }
-        items(ranges.getOrElse(range) { emptyList() }, key = { it.number }) { ep ->
+        items(ranges.getOrElse(range) { emptyList() }, key = { it.number }, contentType = { "episode" }) { ep ->
             val pending = staged[ep.number]
             val watched = pending ?: state.isWatched(ep.number)
             // A side swipe stages the episode watched (or unwatched) and springs back; Save makes it so.

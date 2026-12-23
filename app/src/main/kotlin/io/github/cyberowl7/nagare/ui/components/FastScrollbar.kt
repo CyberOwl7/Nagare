@@ -24,7 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -55,21 +55,20 @@ fun FastScrollbar(state: LazyListState, modifier: Modifier = Modifier) {
         }
     }
     val alpha by animateFloatAsState(if (visible) 1f else 0f, label = "scrollbar")
-    val fraction by remember { derivedStateOf { state.scrollFraction() } }
 
     BoxWithConstraints(modifier.fillMaxHeight().width(TOUCH_WIDTH)) {
         val thumbPx = with(LocalDensity.current) { THUMB_HEIGHT.toPx() }
         val range = (constraints.maxHeight - thumbPx).coerceAtLeast(1f)
-        val y = if (dragging) dragY else fraction * range
         Box(
             Modifier
-                .offset { IntOffset(0, y.roundToInt()) }
+                // Read while placing, not while composing: the list's position changes with every frame of a scroll.
+                .offset { IntOffset(0, (if (dragging) dragY else state.scrollFraction() * range).roundToInt()) }
                 .size(TOUCH_WIDTH, THUMB_HEIGHT)
-                .alpha(alpha)
+                .graphicsLayer { this.alpha = alpha }
                 .then(
                     if (!visible) Modifier else Modifier.pointerInput(state, range) {
                         detectVerticalDragGestures(
-                            onDragStart = { dragY = fraction * range; dragging = true },
+                            onDragStart = { dragY = state.scrollFraction() * range; dragging = true },
                             onDragEnd = { dragging = false },
                             onDragCancel = { dragging = false },
                         ) { change, dy ->

@@ -63,16 +63,12 @@ class ActivityRepository @Inject constructor(
 
     /** History's numbers ([WatchStats]) from every episode played or marked in Nagare, kept up to date. */
     val stats: Flow<WatchStats> = flow {
-        // A progress save during playback changes one row: the shows' genres are read again only when the shows change
-        // (or some weren't cached yet).
-        var genresFor: Set<Int>? = null
-        var genres: Map<Int, List<String>> = emptyMap()
+        // A progress save during playback changes one row: only the genres of shows not read yet (new, or not cached
+        // before) are read.
+        val genres = HashMap<Int, List<String>>()
         progressDao.observeAll().collect { rows ->
-            val ids = rows.mapTo(HashSet()) { it.anilistId }
-            if (ids != genresFor || genres.size < ids.size) {
-                genres = animeDao.getAll(ids).associate { it.id to it.toModel().genres }
-                genresFor = ids
-            }
+            val missing = rows.mapTo(HashSet()) { it.anilistId } - genres.keys
+            if (missing.isNotEmpty()) animeDao.getAll(missing).associateTo(genres) { it.id to it.toModel().genres }
             emit(WatchStats.of(rows.map { it.toModel() }, genres, System.currentTimeMillis()))
         }
     }.distinctUntilChanged()

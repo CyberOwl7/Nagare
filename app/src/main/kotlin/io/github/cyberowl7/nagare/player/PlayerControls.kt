@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -532,26 +533,13 @@ fun BottomBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val time = buildAnnotatedString {
-                    append(formatClock(chrome.positionMs))
-                    withStyle(SpanStyle(color = OnVideoDim)) {
-                        append(" / ")
-                        append(if (chrome.showRemaining) "−" + formatClock(chrome.durationMs - chrome.positionMs) else formatClock(chrome.durationMs))
-                    }
-                }
-                Text(
-                    time,
-                    color = OnVideo,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    modifier = Modifier.clickable { chrome.showRemaining = !chrome.showRemaining; actions.touched() }.padding(vertical = 8.dp, horizontal = 4.dp),
-                )
-                val chapter = Chapters.at(chapters, chrome.positionMs)
+                TimeLabel(chrome, actions)
+                val chapter by remember(chrome, chapters) { derivedStateOf { Chapters.at(chapters, chrome.positionMs) } }
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    if (chapter != null && chapter.title.isNotBlank()) {
+                    chapter?.title?.takeIf { it.isNotBlank() }?.let { title ->
                         TextButton(onClick = { actions.open(Panel.CHAPTERS) }) {
                             Text(
-                                chapter.title,
+                                title,
                                 color = OnVideoDim,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
@@ -590,6 +578,30 @@ fun BottomBar(
     }
 }
 
+/** "3:05 / 23:40", or with what's left after a tap. On its own, so that only it is drawn again each second. */
+@Composable
+private fun TimeLabel(chrome: PlayerChrome, actions: PlayerActions) {
+    // The position ticks four times a second; the text changes once.
+    val time by remember(chrome) {
+        derivedStateOf {
+            buildAnnotatedString {
+                append(formatClock(chrome.positionMs))
+                withStyle(SpanStyle(color = OnVideoDim)) {
+                    append(" / ")
+                    append(if (chrome.showRemaining) "−" + formatClock(chrome.durationMs - chrome.positionMs) else formatClock(chrome.durationMs))
+                }
+            }
+        }
+    }
+    Text(
+        time,
+        color = OnVideo,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+        modifier = Modifier.clickable { chrome.showRemaining = !chrome.showRemaining; actions.touched() }.padding(vertical = 8.dp, horizontal = 4.dp),
+    )
+}
+
 fun speedLabel(speed: Float): String = (if (speed == speed.toInt().toFloat()) "${speed.toInt()}" else "%.2f".format(speed).trimEnd('0')) + "×"
 
 /**
@@ -607,11 +619,12 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
     val thumbRadius by animateDpAsState(if (scrubbing != null) 9.dp else 6.dp, label = "thumb")
     fun at(x: Float): Long = if (duration <= 0) 0 else ((x / widthPx).coerceIn(0f, 1f) * duration).toLong()
     Box(modifier.padding(horizontal = 12.dp)) {
-        val shown = scrubbing ?: chrome.positionMs
+        // Called while drawing and describing, not while composing: the position ticks four times a second.
+        fun shown() = scrubbing ?: chrome.positionMs
         Canvas(
             Modifier.fillMaxWidth().height(32.dp)
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .semantics { contentDescription = "Seek bar, ${formatClock(shown)} of ${formatClock(duration)}" }
+                .semantics { contentDescription = "Seek bar, ${formatClock(shown())} of ${formatClock(duration)}" }
                 .pointerInput(duration) { detectTapGestures { actions.seekTo(at(it.x)); actions.touched() } }
                 .pointerInput(duration) {
                     detectHorizontalDragGestures(
@@ -639,10 +652,10 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
                 bar(0f, size.width, Color.White.copy(alpha = 0.25f))
                 bar(0f, x(chrome.bufferedMs), Color.White.copy(alpha = 0.3f))
                 skips.forEach { s -> bar(x(s.startMs), x(s.endMs), skipTint.copy(alpha = 0.7f)) }
-                bar(0f, x(shown), primary)
+                bar(0f, x(shown()), primary)
             }
             val thumb = thumbRadius.toPx()
-            drawCircle(primary, thumb, Offset(x(shown), size.height / 2))
+            drawCircle(primary, thumb, Offset(x(shown()), size.height / 2))
         }
         scrubbing?.let { ms ->
             val chapter = Chapters.at(chapters, ms)?.title?.takeIf { it.isNotBlank() }

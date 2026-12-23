@@ -90,11 +90,14 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             }
             settings.setFastDiskCheckedAt(now)
         }
-        syncScheduler.schedulePeriodic()
-        syncScheduler.requestSync()
-        // The widget and launcher shortcuts follow the library while the app is closed too.
-        ContinueRefreshWorker.schedule(this)
-        ReleaseNotifier.ensureChannel(this)
+        // Off the main thread: starting WorkManager opens its database, which held up the first screen.
+        appScope.launch(Dispatchers.IO) {
+            syncScheduler.schedulePeriodic()
+            syncScheduler.requestSync()
+            // The widget and launcher shortcuts follow the library while the app is closed too.
+            ContinueRefreshWorker.schedule(this@NagareApp)
+            ReleaseNotifier.ensureChannel(this@NagareApp)
+        }
         // Per-network rate limits apply to background downloads too, so this starts with the app, not with a screen.
         networks.start()
         appScope.launch {
