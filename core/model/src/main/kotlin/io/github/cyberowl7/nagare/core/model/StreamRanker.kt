@@ -45,6 +45,13 @@ object StreamRanker {
             ?: candidates.firstOrNull()
     }
 
+    /**
+     * Whether [streams] already hold the one [pickBest] prefers to any other (the release of [bingeGroup], else the one
+     * played last time), so that more streams wouldn't change its pick.
+     */
+    fun hasFavourite(streams: List<Stream>, lastKey: String?, bingeGroup: String?): Boolean =
+        if (bingeGroup != null) streams.any { it.bingeGroup == bingeGroup && !it.isDead() } else lastKey != null && streams.any { it.key == lastKey }
+
     private fun Stream.isInstant() = source is StreamSource.Http || StreamTag.CACHED in tags
 
     private fun Stream.isDead() = source is StreamSource.Torrent && seeders == 0

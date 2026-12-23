@@ -3,6 +3,7 @@ package io.github.cyberowl7.nagare.core.data.repo
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.anilist.BrowseFeed
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
+import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeDetails
 import io.github.cyberowl7.nagare.core.model.AnimePage
@@ -29,6 +30,9 @@ class CatalogRepository @Inject constructor(
 
     /** Discover's rows, [pinnedGenres]' rows and the genre list, in one request when AniList allows it. */
     suspend fun feed(pinnedGenres: List<String>): BrowseFeed = aniList.feed(pinnedGenres)
+
+    /** [feed] as it was last loaded, from disk: shown while the new one is on its way. Null when none was kept. */
+    suspend fun savedFeed(pinnedGenres: List<String>): BrowseFeed? = aniList.savedFeed(pinnedGenres)
 
     private val searches = object : LinkedHashMap<String, Pair<Long, AnimePage>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, AnimePage>>) = size > SEARCH_CACHE_SIZE
@@ -71,20 +75,34 @@ class CatalogRepository @Inject constructor(
 
     private val details = ConcurrentHashMap<Int, Pair<Long, AnimeDetails>>()
 
-    /** The show page's data, kept in memory for [DETAILS_TTL_MS] so moving between seasons is instant. */
+    /** The show page's data, reused for [DETAILS_TTL_MS] so moving between seasons is instant. */
     suspend fun details(id: Int, forceRefresh: Boolean = false): AnimeDetails {
         val now = System.currentTimeMillis()
-        details[id]?.takeIf { !forceRefresh && now - it.first < DETAILS_TTL_MS }?.let { return it.second }
+        if (!forceRefresh) kept(id) { now - it < DETAILS_TTL_MS }?.let { return it }
         val fresh = aniList.details(id)
-        details.values.removeIf { now - it.first >= DETAILS_TTL_MS }
+        if (details.size >= DETAILS_KEPT) details.values.removeIf { now - it.first >= DETAILS_TTL_MS }
         details[id] = now to fresh
         cache(listOf(fresh.anime))
         return fresh
     }
 
-    /** The seasons around [start], following AniList's prequel/sequel links (cached details make repeats cheap). */
+    /** The show page's data as it was last loaded, however old: shown while [details] asks again, or offline. */
+    suspend fun savedDetails(id: Int): AnimeDetails? = kept(id) { true }
+
+    /** [id]'s details from memory, else from disk, if [usable] says so of when they were loaded. */
+    private suspend fun kept(id: Int, usable: (at: Long) -> Boolean): AnimeDetails? {
+        details[id]?.let { (at, d) -> return d.takeIf { usable(at) } }
+        val saved = aniList.savedDetails(id) ?: return null
+        return (details.putIfAbsent(id, saved) ?: saved).takeIf { usable(it.first) }?.second
+    }
+
+    /**
+     * The seasons around [start], following AniList's prequel/sequel links. Each season costs a request the first time;
+     * after that its links are taken from the last answer for days, since they hardly ever change.
+     */
     suspend fun seasons(start: AnimeDetails): SeasonChain = SeasonChain.build(start) { id ->
-        attempt { details(id) }.getOrNull()
+        val now = System.currentTimeMillis()
+        kept(id) { now - it < LINKS_TTL_MS }?.takeIf { it.anime.status == AiringStatus.FINISHED } ?: attempt { details(id) }.getOrNull()
     }
 
     /** When each show was last refreshed by [refreshAll], to skip asking again within [REFRESH_MIN_MS]. */
@@ -121,6 +139,8 @@ class CatalogRepository @Inject constructor(
 
     companion object {
         private const val DETAILS_TTL_MS = 30 * 60_000L
+        private const val DETAILS_KEPT = 50
+        private const val LINKS_TTL_MS = 3 * 24 * 60 * 60_000L
         private const val SEARCH_TTL_MS = 10 * 60_000L
         private const val SEARCH_CACHE_SIZE = 40
         private const val REFRESH_MIN_MS = 5 * 60_000L

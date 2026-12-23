@@ -30,6 +30,9 @@ data class PlaybackRequest(
 
     fun sameEpisode(other: PlaybackRequest): Boolean = anilistId == other.anilistId && episode == other.episode
 
+    /** Whether [other] plays from the same download: the same torrent (maybe another file of it), or the same link. */
+    fun sameDownload(other: PlaybackRequest): Boolean = infoHash == other.infoHash && (infoHash != null || url == other.url)
+
     val source: StreamSource
         get() = when {
             infoHash != null -> StreamSource.Torrent(infoHash, fileIdx, trackers, fileNameHint)

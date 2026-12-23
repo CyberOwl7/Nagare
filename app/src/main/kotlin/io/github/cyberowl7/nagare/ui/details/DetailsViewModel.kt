@@ -181,16 +181,24 @@ class DetailsViewModel @Inject constructor(
             // A show already cached has the row the episode metadata is keyed to: ask for both at once rather
             // than one after the other. A new show's metadata waits for its row (details() writes it).
             val episodes = if (catalog.cached(animeId) != null) async { loadEpisodes() } else null
+            // Related shows, recommendations and seasons as they were last time, until AniList answers (or offline).
+            val saved = attempt { catalog.savedDetails(animeId) }.getOrNull()
+            val savedSeasons = saved?.let { d ->
+                local.update { it.copy(details = d) }
+                launch { loadSeasons(d) }
+            }
             val fresh = attempt { catalog.details(animeId) }
             if (fresh.isFailure && catalog.cached(animeId) == null) {
                 local.update { it.copy(loadError = fresh.exceptionOrNull()?.message ?: "Couldn't load this anime") }
                 return@launch
             }
             fresh.getOrNull()?.let { details ->
+                if (details == saved) return@let
                 local.update { it.copy(details = details) }
-                // Seasons take a few requests (one per season); the page doesn't wait for them.
+                // Seasons take a few requests the first time (one per season); the page doesn't wait for them.
                 launch {
-                    attempt { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
+                    savedSeasons?.join()
+                    loadSeasons(details)
                 }
             }
             if (episodes != null) episodes.await() else loadEpisodes()
@@ -198,8 +206,14 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
+    private suspend fun loadSeasons(details: AnimeDetails) {
+        attempt { catalog.seasons(details) }.getOrNull()?.let { chain -> local.update { it.copy(seasons = chain) } }
+    }
+
     private suspend fun loadEpisodes() {
-        val meta = attempt { metadata.metadata(animeId) }.getOrNull()
+        val meta = attempt {
+            metadata.metadata(animeId, onStored = { old -> local.update { it.copy(episodes = old.episodes) } })
+        }.getOrNull()
         local.update { it.copy(episodes = meta?.episodes ?: emptyList()) }
         artwork.backdrop(meta?.mapping)?.let { url -> local.update { it.copy(backdrop = url) } }
     }
