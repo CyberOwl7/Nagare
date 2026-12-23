@@ -19,12 +19,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     version = NagareDatabase.VERSION,
     exportSchema = true,
     // 2: watch_events (Activity › History). 3: show logos and fan art (the player's loading screen).
+    // 4: a list change waiting for AniList is kept when one kept off it follows (PendingSyncEntity.thenLocal, waiting).
     // Never remove a migration: backups restore the database at the version they were made with (BackupManager).
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3, spec = NagareDatabase.RefetchArt::class)],
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3, spec = NagareDatabase.RefetchArt::class),
+        AutoMigration(from = 3, to = 4),
+    ],
 )
 abstract class NagareDatabase : RoomDatabase() {
     companion object {
-        const val VERSION = 3
+        const val VERSION = 4
     }
 
     /** 2 → 3: shows already cached fetch their mapping again on next use, which brings their logo and fan art. */

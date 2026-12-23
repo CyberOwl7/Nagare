@@ -1,10 +1,12 @@
 package io.github.cyberowl7.nagare.core.data.repo
 
+import androidx.room.withTransaction
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
+import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.db.PendingSyncEntity
 import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.data.db.SyncDao
@@ -40,6 +42,7 @@ fun interface SyncRequester {
  */
 @Singleton
 class LibraryRepository @Inject constructor(
+    private val db: NagareDatabase,
     private val libraryDao: LibraryDao,
     private val progressDao: ProgressDao,
     private val animeDao: AnimeDao,
@@ -212,40 +215,48 @@ class LibraryRepository @Inject constructor(
     }
 
     suspend fun remove(anilistId: Int, sync: Boolean = true) {
-        val existing = libraryDao.get(anilistId) ?: return
-        libraryDao.delete(anilistId)
+        val now = System.currentTimeMillis()
+        val toSend = db.withTransaction {
+            val existing = libraryDao.get(anilistId) ?: return@withTransaction null
+            libraryDao.delete(anilistId)
+            if (!sync) {
+                syncDao.keepLocal(anilistId, existing, now) // the next sync mustn't bring it back
+                return@withTransaction false
+            }
+            // Removed and added again with neither sent yet: the tracker's entry is known only from that removal.
+            val remoteId = existing.remoteId ?: syncDao.get(anilistId)?.remoteId
+            if (remoteId != null) {
+                syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.DELETE, now, remoteId))
+            } else {
+                syncDao.delete(anilistId) // never reached the tracker: nothing to undo there
+            }
+            remoteId != null
+        } ?: return
         catalog.cached(anilistId)?.let { history.record(it, WatchEventType.REMOVED, synced = sync) }
-        if (!sync) {
-            keepLocal(anilistId) // the next sync mustn't bring it back
-            return
-        }
-        if (existing.remoteId != null) {
-            syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.DELETE, System.currentTimeMillis(), existing.remoteId))
-            syncRequester.requestSync()
-        } else {
-            syncDao.delete(anilistId) // never reached the tracker: nothing to undo there
-        }
+        if (toSend) syncRequester.requestSync()
     }
 
     /** Deletes local playback history (not the list). */
     suspend fun clearHistory() = progressDao.deleteAll()
 
-    private suspend fun save(entry: LibraryEntry, sync: Boolean = true) {
-        libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
-        if (!sync) {
-            keepLocal(entry.anilistId)
-            return
-        }
-        syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, System.currentTimeMillis()))
-        syncRequester.requestSync()
-    }
-
     /**
-     * Keeps this show's change off AniList, and AniList's entry from replacing it. A later change that syncs carries
-     * the entry as it is then, and so does one that was still waiting to be sent: there's one row a show.
+     * Saves [entry] and queues it for the tracker. With [sync] false it's kept off the tracker instead, and the
+     * tracker's entry from replacing it, until a change that syncs carries the entry as it is then; a change that was
+     * still waiting to be sent is sent all the same. One transaction, so a sync never sees one without the other.
      */
-    private suspend fun keepLocal(anilistId: Int) =
-        syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.LOCAL, System.currentTimeMillis()))
+    private suspend fun save(entry: LibraryEntry, sync: Boolean = true) {
+        val id = entry.anilistId
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            if (sync) {
+                syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.SAVE, now, remoteId = syncDao.get(id)?.remoteId))
+            } else {
+                syncDao.keepLocal(id, libraryDao.get(id), now)
+            }
+            libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
+        }
+        if (sync) syncRequester.requestSync()
+    }
 
     private companion object {
         /** The lowest score that counts as one; 0 means cleared. */

@@ -188,8 +188,37 @@ interface SyncDao {
     @Upsert
     suspend fun upsert(op: PendingSyncEntity)
 
-    @Query("DELETE FROM pending_sync WHERE anilistId = :anilistId AND createdAt = :createdAt")
-    suspend fun complete(anilistId: Int, createdAt: Long)
+    @Query("SELECT * FROM pending_sync WHERE anilistId = :anilistId")
+    suspend fun get(anilistId: Int): PendingSyncEntity?
+
+    /**
+     * Marks a show as changed off the tracker. A change still waiting to be sent stays, as [before]: the library entry
+     * until now.
+     */
+    @Transaction
+    suspend fun keepLocal(anilistId: Int, before: LibraryEntryEntity?, now: Long) {
+        val op = get(anilistId)
+        when {
+            op?.keepsLocal == true -> Unit
+            op?.operation == PendingSyncEntity.SAVE && before != null -> upsert(op.copy(thenLocal = true, waiting = before))
+            op?.operation == PendingSyncEntity.DELETE -> upsert(op.copy(thenLocal = true))
+            else -> upsert(PendingSyncEntity(anilistId, PendingSyncEntity.LOCAL, now))
+        }
+    }
+
+    /** The change made at [createdAt] is done with, unless a later one replaced it. A show changed off the tracker since stays marked. */
+    @Transaction
+    suspend fun complete(anilistId: Int, createdAt: Long) {
+        val op = get(anilistId)?.takeIf { it.createdAt == createdAt } ?: return
+        if (op.thenLocal) upsert(op.settled()) else delete(anilistId)
+    }
+
+    /** The tracker refused [op] for good: it's sent again only once the entry is edited again (the edit replaces the row). */
+    @Transaction
+    suspend fun giveUp(op: PendingSyncEntity, error: String?) {
+        val now = get(op.anilistId)?.takeIf { it.createdAt == op.createdAt } ?: return
+        upsert(if (now.thenLocal) now.settled() else now.copy(operation = PendingSyncEntity.REJECTED, attempts = now.attempts + 1, lastError = error))
+    }
 
     @Query("UPDATE pending_sync SET attempts = attempts + 1, lastError = :error WHERE anilistId = :anilistId")
     suspend fun markFailed(anilistId: Int, error: String?)

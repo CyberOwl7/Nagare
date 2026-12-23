@@ -122,7 +122,7 @@ class SyncRepositoryTest {
         val settings = SettingsRepository(PreferenceDataStoreFactory.create { tmp.newFile("settings.preferences_pb").also { it.delete() } })
         val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
         val catalog = CatalogRepository(aniList, db.animeDao())
-        library = LibraryRepository(db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
+        library = LibraryRepository(db, db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
         sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
         accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "")
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings, scope)
@@ -387,6 +387,95 @@ class SyncRepositoryTest {
         sync.sync()
         assertThat(remote[1]!!.third).isEqualTo(6)
         assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `a change waiting for AniList is still sent after one kept local`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.setProgress(show, 4)
+        library.setProgress(show, 6, sync = false)
+        library.setProgress(show, 7, sync = false)
+        assertThat(sync.pendingCount.first()).isEqualTo(1)
+        repeat(2) { sync.sync() }
+        assertThat(remote[1]!!.third).isEqualTo(4)
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(7)
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+        // The next change that syncs carries the entry as it is.
+        library.setProgress(show, 8)
+        sync.sync()
+        assertThat(remote[1]!!.third).isEqualTo(8)
+        assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `a change waiting for AniList is still sent after the show is removed only here`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.setProgress(show, 4)
+        library.remove(1, sync = false)
+        repeat(2) { sync.sync() }
+        assertThat(remote[1]!!.third).isEqualTo(4)
+        assertThat(db.libraryDao().get(1)).isNull()
+    }
+
+    @Test
+    fun `a removal waiting for AniList is still sent after the show is added only here`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.remove(1)
+        library.setStatus(show, ListStatus.PLANNING, sync = false)
+        repeat(2) { sync.sync() }
+        assertThat(remote).isEmpty()
+        assertThat(db.libraryDao().get(1)!!.status).isEqualTo("PLANNING")
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+    }
+
+    @Test
+    fun `a show removed, added and removed again before a sync is gone from AniList`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.remove(1)
+        library.setStatus(show, ListStatus.PLANNING)
+        library.remove(1)
+        sync.sync()
+        assertThat(remote).isEmpty()
+        assertThat(db.libraryDao().get(1)).isNull()
+    }
+
+    @Test
+    fun `a change from before logging in, with one kept local after it, doesn't roll AniList back`() = runBlocking<Unit> {
+        val other = Anime(3, AnimeTitle("Three"), episodes = 12)
+        for (anime in listOf(show, other)) {
+            library.setProgress(anime, 4)
+            library.setProgress(anime, 6, sync = false)
+        }
+        remote[1] = Triple(100, "CURRENT", 9) // further along
+        remote[3] = Triple(101, "CURRENT", 1) // behind
+        login()
+        repeat(2) { sync.sync() }
+        assertThat(remote[1]!!.third).isEqualTo(9)
+        assertThat(remote[3]!!.third).isEqualTo(4)
+        assertThat(db.libraryDao().getAll().map { it.progress }).containsExactly(6, 6)
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+    }
+
+    @Test
+    fun `a waiting change AniList refuses is given up on, and the show stays local`() = runBlocking<Unit> {
+        login()
+        library.setProgress(show, 2)
+        sync.sync()
+        library.setProgress(show, 4)
+        library.setProgress(show, 6, sync = false)
+        refuse = 1
+        repeat(6) { sync.sync() }
+        assertThat(sync.pendingCount.first()).isEqualTo(0)
+        assertThat(remote[1]!!.third).isEqualTo(2)
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(6)
     }
 
     @Test

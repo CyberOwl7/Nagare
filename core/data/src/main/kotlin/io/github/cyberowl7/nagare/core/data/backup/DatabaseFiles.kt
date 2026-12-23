@@ -53,11 +53,16 @@ internal object DatabaseFiles {
     /**
      * Makes an old copy safe to sync from. A change that was waiting in it for AniList has probably been sent since, and
      * others after it: sent again, it would undo those. So shows with one are merged as after a first login (the side
-     * with more progress wins, or the later change), and a removal waiting is dropped (at worst the show comes back from AniList).
+     * with more progress wins, or the later change), and a removal waiting is dropped (at worst the show comes back from
+     * AniList). What was changed off AniList after either stays marked so. The copy may be from before version 4.
      */
     fun settleOutbox(file: File) {
         open(file).use { c ->
             c.execSQL("UPDATE library SET everSynced = 0 WHERE anilistId IN (SELECT anilistId FROM pending_sync WHERE operation = 'SAVE')")
+            if (c.version >= 4) {
+                c.execSQL("UPDATE pending_sync SET waiting_everSynced = 0 WHERE waiting_everSynced IS NOT NULL")
+                c.execSQL("UPDATE pending_sync SET operation = 'LOCAL', thenLocal = 0, remoteId = NULL WHERE operation = 'DELETE' AND thenLocal = 1")
+            }
             c.execSQL("DELETE FROM pending_sync WHERE operation = 'DELETE'")
         }
         sideFiles(file).forEach { it.delete() }
