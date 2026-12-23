@@ -1,8 +1,11 @@
 package io.github.cyberowl7.nagare.core.data.db
 
+import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.RoomWarnings
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
@@ -157,15 +160,29 @@ data class EpisodeProgressEntity(
 
 /** Outbox of list changes to push to the tracker; one row per anime (later changes replace earlier ones). */
 @Entity(tableName = "pending_sync")
+@SuppressWarnings(RoomWarnings.PRIMARY_KEY_FROM_EMBEDDED_IS_DROPPED) // of `waiting`
 data class PendingSyncEntity(
     @PrimaryKey val anilistId: Int,
     val operation: String,
     val createdAt: Long,
-    /** For deletes: the tracker's entry id, since the local entry is already gone. */
+    /**
+     * For deletes: the tracker's entry id, since the local entry is already gone. A save after one keeps it, so that
+     * removing the show again before that save is sent still finds the tracker's entry.
+     */
     val remoteId: Long? = null,
     val attempts: Int = 0,
     val lastError: String? = null,
+    /** The show was changed again since, off the tracker: this change is still sent, then the row becomes [LOCAL]. */
+    @ColumnInfo(defaultValue = "0") val thenLocal: Boolean = false,
+    /** For a save with [thenLocal]: the entry to send, as it was before the change kept off the tracker. */
+    @Embedded(prefix = "waiting_") val waiting: LibraryEntryEntity? = null,
 ) {
+    /** The library's version of the show is kept off the tracker, whether or not an earlier change is still to be sent. */
+    val keepsLocal: Boolean get() = thenLocal || operation == LOCAL
+
+    /** This row once nothing is waiting to be sent any more, for a show that [keepsLocal]. */
+    fun settled() = PendingSyncEntity(anilistId, LOCAL, createdAt)
+
     companion object {
         const val SAVE = "SAVE"
         const val DELETE = "DELETE"

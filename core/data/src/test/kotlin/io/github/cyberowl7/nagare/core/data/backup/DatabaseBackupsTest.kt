@@ -187,15 +187,21 @@ class DatabaseBackupsTest {
 
     @Test
     fun `changes waiting for AniList in an old copy don't undo later ones`() = runBlocking<Unit> {
-        for (id in 1..3) db.libraryDao().upsert(LibraryEntryEntity(id, "CURRENT", 5, null, 0, remoteId = id + 100L, everSynced = true))
+        for (id in 1..5) db.libraryDao().upsert(LibraryEntryEntity(id, "CURRENT", 5, null, 0, remoteId = id + 100L, everSynced = true))
         db.syncDao().upsert(PendingSyncEntity(1, PendingSyncEntity.SAVE, 1))
         db.syncDao().upsert(PendingSyncEntity(3, PendingSyncEntity.LOCAL, 1))
-        db.syncDao().upsert(PendingSyncEntity(4, PendingSyncEntity.DELETE, 1, 104))
+        db.syncDao().upsert(PendingSyncEntity(6, PendingSyncEntity.DELETE, 1, 106))
+        // Changed again off AniList, after a change (4) and a removal (5) that were waiting.
+        db.syncDao().upsert(PendingSyncEntity(4, PendingSyncEntity.SAVE, 1, thenLocal = true, waiting = db.libraryDao().get(4)))
+        db.syncDao().upsert(PendingSyncEntity(5, PendingSyncEntity.DELETE, 1, 105, thenLocal = true))
         copy()
         restart { damage(file) }
-        // 1 merges by progress, as after a login; 4's removal, which may be long done or undone, is dropped.
-        assertThat(db.libraryDao().getAll().filter { it.everSynced }.map { it.anilistId }).containsExactly(2, 3)
-        assertThat(db.syncDao().pending().map { it.anilistId }).containsExactly(1, 3)
+        // 1 and what waits of 4 merge by progress, as after a login; the removals, which may be long done or undone, are dropped.
+        assertThat(db.libraryDao().getAll().filter { it.everSynced }.map { it.anilistId }).containsExactly(2, 3, 5)
+        val pending = db.syncDao().pending().associateBy { it.anilistId }
+        assertThat(pending.keys).containsExactly(1, 3, 4, 5)
+        assertThat(pending.getValue(4).waiting!!.everSynced).isFalse()
+        assertThat(pending.getValue(5)).isEqualTo(PendingSyncEntity(5, PendingSyncEntity.LOCAL, 1))
     }
 
     @Test

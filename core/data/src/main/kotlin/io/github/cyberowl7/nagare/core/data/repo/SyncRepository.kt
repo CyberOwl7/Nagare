@@ -192,24 +192,32 @@ class SyncRepository @Inject constructor(
      */
     private suspend fun push(rejected: MutableSet<Int>, holdNeverSynced: Boolean): Int {
         var count = 0
-        for (op in syncDao.outbox()) {
-            if (op.anilistId in rejected) continue
+        for (queued in syncDao.outbox()) {
+            if (queued.anilistId in rejected) continue
+            // Both as they are now, and from one moment: either may have changed while the ones before were sent.
+            val (op, inLibrary) = db.withTransaction { syncDao.get(queued.anilistId) to libraryDao.get(queued.anilistId) }
+            if (op == null) continue
             try {
                 when (op.operation) {
                     PendingSyncEntity.SAVE -> {
-                        val local = libraryDao.get(op.anilistId)
-                        if (local != null && holdNeverSynced && !local.everSynced) continue
+                        // Changed off AniList since: what was waiting is sent, not the entry as it is now.
+                        val local = op.waiting ?: inLibrary
+                        if (local != null && holdNeverSynced && !local.everSynced && inLibrary?.everSynced != true) continue
                         if (local != null) {
                             val remote = aniList.save(local.toModel())
                             // Only the sync columns: local edits made while the request was in flight stay.
-                            if (libraryDao.markSynced(op.anilistId, remote.remoteId) == 0) {
-                                // Removed while the save was in flight: remove it from AniList too.
-                                val now = System.currentTimeMillis()
-                                syncDao.upsert(PendingSyncEntity(op.anilistId, PendingSyncEntity.DELETE, now, remote.remoteId))
+                            db.withTransaction {
+                                val gone = libraryDao.markSynced(op.anilistId, remote.remoteId) == 0
+                                // Removed while the save was in flight: remove it from AniList too, unless only here.
+                                if (gone && syncDao.get(op.anilistId)?.keepsLocal != true) {
+                                    val now = System.currentTimeMillis()
+                                    syncDao.upsert(PendingSyncEntity(op.anilistId, PendingSyncEntity.DELETE, now, remote.remoteId))
+                                }
                             }
                         }
                     }
                     PendingSyncEntity.DELETE -> op.remoteId?.let { aniList.delete(it) }
+                    else -> continue // no longer to be sent
                 }
                 syncDao.complete(op.anilistId, op.createdAt)
                 count++
@@ -230,8 +238,7 @@ class SyncRepository @Inject constructor(
                 if (alreadyGone || op.operation == PendingSyncEntity.DELETE && op.attempts + 1 >= MAX_ATTEMPTS) {
                     syncDao.complete(op.anilistId, op.createdAt)
                 } else if (op.attempts + 1 >= MAX_ATTEMPTS) {
-                    // Retried only once the entry is edited again (the edit replaces this row).
-                    syncDao.upsert(op.copy(operation = PendingSyncEntity.REJECTED, attempts = op.attempts + 1, lastError = e.message))
+                    syncDao.giveUp(op, e.message)
                 } else {
                     syncDao.markFailed(op.anilistId, e.message)
                 }
@@ -260,7 +267,7 @@ class SyncRepository @Inject constructor(
             val local = locals[id]
             val r = remoteById[id]
             val op = pending[id]
-            if (op?.operation == PendingSyncEntity.LOCAL) {
+            if (op?.keepsLocal == true) {
                 keepLocal(op, local, r)
                 continue
             }
@@ -292,6 +299,15 @@ class SyncRepository @Inject constructor(
 
     /** A show with a change kept off AniList ([op]): both sides stay as they are, until they match again. */
     private suspend fun keepLocal(op: PendingSyncEntity, local: LibraryEntryEntity?, remote: RemoteListEntry?) {
+        if (op.thenLocal) {
+            // An earlier change is still to be sent. Only one made before logging in can be moot by now: merged with
+            // AniList's entry like any other from then, which may be further along.
+            val waiting = op.waiting?.takeIf { !it.everSynced && local?.everSynced != true }
+            if (waiting == null || remote == null) return
+            if (SyncMerge.merge(waiting.toModel(), remote.entry, true, false) is SyncMerge.Result.KeepLocalAndPush) return
+            syncDao.complete(op.anilistId, op.createdAt) // now it's only marked as kept local
+            return keepLocal(op.settled(), local, remote)
+        }
         // Removed here only, and by now gone from AniList too.
         if (local == null && remote == null) return syncDao.complete(op.anilistId, op.createdAt)
         if (local == null || remote == null) return

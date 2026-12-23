@@ -214,6 +214,8 @@ Nothing has run on a real device yet (no device or emulator; the build machine h
   pending; a later edit replaces it), and in a pull AniList's entry wins over it. Outages (5xx, no status,
   IOException) only record `lastError`. A DELETE getting 404 counts as done. `savePlayback` runs under a mutex and
   drops a save older than the row.
+- A change kept off AniList leaves one still waiting in the outbox: the row gets `thenLocal` and a copy of the entry to
+  send (`waiting`), and becomes `LOCAL` once that's sent, refused for good or moot (database version 4).
 - `SaveMediaListEntry` takes `scoreRaw` (out of 100); `score` is read in the user's format.
 - `ProgressRules.watchedUpTo` / `inProgress` are the one rule for "how far watched"; a rewatch counts only the
   list's progress. `StreamRepository.autoPick` is the one auto-play pick. `attempt {}` (core/model `Attempt.kt`) is
