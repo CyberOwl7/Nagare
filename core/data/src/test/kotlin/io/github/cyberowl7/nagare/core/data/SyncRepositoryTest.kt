@@ -139,7 +139,7 @@ class SyncRepositoryTest {
     @Test
     fun `watching offline then logging in pushes local progress and pulls remote entries`() = runBlocking {
         library.savePlayback(show, 1, positionMs = 1_400_000, durationMs = 1_440_000, streamKey = "bt:x:1")
-        library.markWatched(show, 2)
+        library.mark(show, mapOf(2 to true))
         assertThat(syncRequests).isEqualTo(2)
         assertThat(sync.sync()).isEqualTo(SyncOutcome.NotLoggedIn)
 
@@ -224,7 +224,7 @@ class SyncRepositoryTest {
     @Test
     fun `rejected token asks for a new login`() = runBlocking {
         login()
-        library.markWatched(show, 1)
+        library.mark(show, mapOf(1 to true))
         failAuth = true
         assertThrows(AniListAuthException::class.java) { runBlocking { sync.sync() } }
         assertThat(accounts.account.first()!!.needsReauth).isTrue()
@@ -278,7 +278,7 @@ class SyncRepositoryTest {
     @Test
     fun `downloading with replace makes the library a copy of AniList`() = runBlocking {
         login()
-        library.markWatched(show, 3) // an unsynced local edit, dropped by replace
+        library.mark(show, mapOf(3 to true)) // an unsynced local edit, dropped by replace
         db.libraryDao().upsert(LibraryEntryEntity(9, "PLANNING", 0, null, 1)) // not on AniList
         remote[1] = Triple(100, "CURRENT", 1)
         remote[2] = Triple(101, "PAUSED", 2)
@@ -309,6 +309,23 @@ class SyncRepositoryTest {
         assertThat(remote[1]).isEqualTo(Triple(100L, "COMPLETED", 12))
         assertThat(db.libraryDao().get(1)!!.status).isEqualTo("COMPLETED")
         assertThat(db.syncDao().pending()).isEmpty()
+    }
+
+    @Test
+    fun `marks saved together are one change, with every episode in the history`() = runBlocking<Unit> {
+        library.mark(show, (1..12).associateWith { true })
+        assertThat(syncRequests).isEqualTo(1)
+        val done = db.libraryDao().get(1)!!
+        assertThat(done.status to done.progress).isEqualTo("COMPLETED" to 12)
+        assertThat(library.episodeProgress(1).first().filterValues { it.watched }.keys).containsExactlyElementsIn(1..12)
+        val events = db.watchEventDao().observeRecent(100).first().map { it.event.type to it.event.episode }
+        assertThat(events).isEqualTo(listOf("SEASON_FINISHED" to 12) + (12 downTo 1).map { "MARKED_WATCHED" to it })
+
+        library.mark(show, mapOf(12 to false, 11 to false), sync = false)
+        assertThat(syncRequests).isEqualTo(1)
+        val back = db.libraryDao().get(1)!!
+        assertThat(back.status to back.progress).isEqualTo("CURRENT" to 10)
+        assertThat(library.episodeProgress(1).first().filterValues { it.watched }.keys).containsExactlyElementsIn(1..10)
     }
 
     @Test
@@ -456,7 +473,7 @@ class SyncRepositoryTest {
     @Test
     fun `logging out keeps the library, as never synced`() = runBlocking {
         login()
-        library.markWatched(show, 1)
+        library.mark(show, mapOf(1 to true))
         sync.sync()
         sync.logout()
         assertThat(accounts.account.first()).isNull()

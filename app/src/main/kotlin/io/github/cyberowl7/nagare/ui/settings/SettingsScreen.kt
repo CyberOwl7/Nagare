@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.BuildConfig
 import io.github.cyberowl7.nagare.core.data.AppSettings
@@ -55,6 +57,7 @@ internal fun SettingsScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val disk by vm.diskUsage.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.refreshCacheSize() }
     // Until the screen's own values arrive (a few frames in, mid-slide), the app's copy: no flip of every row.
     val s = if (state.loaded) state.settings else initial
     // The search: null while closed; open, it replaces the page with what matches.

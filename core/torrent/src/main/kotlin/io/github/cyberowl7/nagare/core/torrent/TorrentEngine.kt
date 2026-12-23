@@ -192,7 +192,8 @@ class TorrentEngine(
     /** Bumped on every change of [owners], so a [download] yields to a stream (and resumes) at once. */
     private val streamChanges = MutableStateFlow(0L)
     private val claimLock = Any()
-    private var settings = TorrentSettings()
+    /** Set from the main thread or the scope, read on whichever thread opens, downloads or trims. */
+    @Volatile private var settings = TorrentSettings()
     private var statsJob: Job? = null
 
     private val _stats = MutableStateFlow<StreamStats?>(null)

@@ -90,10 +90,6 @@ class SettingsViewModel @Inject constructor(
     private val _messages = MutableStateFlow<String?>(null)
     val messages: StateFlow<String?> = _messages.asStateFlow()
 
-    init {
-        refreshCacheSize()
-    }
-
     fun update(block: suspend SettingsRepository.() -> Unit) {
         viewModelScope.launch {
             val before = repo.current().torrent
@@ -102,7 +98,10 @@ class SettingsViewModel @Inject constructor(
             if (after == before) return@launch
             engine.applySettings(after)
             // A lower cache limit applies right away.
-            if (after.cacheLimitBytes < before.cacheLimitBytes) withContext(Dispatchers.IO) { engine.trimCache() }
+            if (after.cacheLimitBytes < before.cacheLimitBytes) {
+                withContext(Dispatchers.IO) { engine.trimCache() }
+                refreshCacheSize()
+            }
         }
     }
 
@@ -194,7 +193,8 @@ class SettingsViewModel @Inject constructor(
         _messages.value = null
     }
 
-    private fun refreshCacheSize() = viewModelScope.launch {
+    /** Measures the caches again. Each Settings page has its own copy, so also when a page comes back into view. */
+    fun refreshCacheSize() = viewModelScope.launch {
         _diskUsage.value = withContext(Dispatchers.IO) {
             DiskUsage(
                 episodes = engine.cacheSizeBytes(),

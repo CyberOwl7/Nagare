@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,5 +46,17 @@ class AmbientBlurTest {
         assertEquals(33L, frameIntervalMs(-1f))
         assertEquals(17L, frameIntervalMs(120f))
         assertEquals(100L, frameIntervalMs(2f))
+    }
+
+    @Test
+    fun `there are bars until the picture covers the screen on both sides`() {
+        // A 16:9 picture (1920 wide) on a 2400 px wide screen.
+        assertFalse(fillsAxis(1920f, 0f, 2400))
+        assertTrue(fillsAxis(1920f * 1.25f, 0f, 2400))
+        // Zoomed past the edges, then dragged aside: a bar shows on one side.
+        assertTrue(fillsAxis(2496f, 40f, 2400))
+        assertFalse(fillsAxis(2496f, -288f, 2400))
+        assertTrue(fillsAxis(1079.4f, 0f, 1080)) // rounding, not a bar
+        assertFalse(fillsAxis(1920f, 0f, 0)) // the screen isn't measured yet
     }
 }

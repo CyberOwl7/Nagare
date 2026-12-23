@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.BuildConfig
 import io.github.cyberowl7.nagare.core.data.ANILIST_PER_MINUTE_PRESETS
@@ -94,6 +96,7 @@ internal fun SettingsPageScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val disk by vm.diskUsage.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.refreshCacheSize() }
     val message by vm.messages.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Until the page's own values arrive (a few frames in, mid-slide), the app's copy: no flip of every row.

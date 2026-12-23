@@ -30,7 +30,9 @@ import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
+import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.AddonsRoute
 import io.github.cyberowl7.nagare.ui.AppViewModel
 import io.github.cyberowl7.nagare.debug.DebugMode
@@ -48,6 +50,7 @@ import io.github.cyberowl7.nagare.ui.components.LocalSpoilerBlur
 import io.github.cyberowl7.nagare.ui.components.ProvideUiSize
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -62,6 +65,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var updates: UpdateChecker
 
     @Inject lateinit var autoBackups: AutoBackups
+
+    @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
     private var nav: NavHostController? = null
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -79,7 +84,7 @@ class MainActivity : ComponentActivity() {
             handleIntent(intent)
         }
         // A new release on GitHub, at most twice a day; shown over whatever screen is up.
-        if (savedInstanceState == null) lifecycleScope.launch { updates.checkIfDue() }
+        if (savedInstanceState == null) appScope.launch { updates.checkIfDue() }
         // The streaming notification (with its Stop button) needs this on Android 13+.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -168,10 +173,11 @@ class MainActivity : ComponentActivity() {
         }
         val data = intent?.data ?: return
         when (data.scheme) {
-            "nagare" -> lifecycleScope.launch {
-                runCatching { accounts.completeExternalLogin(data.toString()) }
-                    .onSuccess { Toast.makeText(this@MainActivity, "Logged in as ${it.name}", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(this@MainActivity, "AniList login failed: ${it.message}", Toast.LENGTH_LONG).show() }
+            // Not in this activity's scope: turning the phone would stop the login halfway, and its answer works once.
+            "nagare" -> appScope.launch(Dispatchers.Main) {
+                attempt { accounts.completeExternalLogin(data.toString()) }
+                    .onSuccess { Toast.makeText(applicationContext, "Logged in as ${it.name}", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(applicationContext, "AniList login failed: ${it.message}", Toast.LENGTH_LONG).show() }
             }
             "stremio" -> {
                 val url = data.toString()
