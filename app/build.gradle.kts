@@ -143,8 +143,32 @@ val extractLibass = tasks.register<LibraryFromAar>("extractLibass") {
     library.set("libass.so")
 }
 
+/** Puts the licence files from the repository's root into the APK, for Settings → About → Licences. */
+abstract class FilesAsAssets @Inject constructor(private val fs: FileSystemOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val files: ConfigurableFileCollection
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        fs.sync {
+            from(files)
+            into(outputDir)
+        }
+    }
+}
+
+val licenceAssets = tasks.register<FilesAsAssets>("licenceAssets") {
+    files.from(rootProject.file("LICENSE"), rootProject.file("THIRD-PARTY-NOTICES.txt"))
+}
+
 androidComponents {
-    onVariants { variant -> variant.sources.jniLibs?.addGeneratedSourceDirectory(extractLibass, LibraryFromAar::outputDir) }
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(extractLibass, LibraryFromAar::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(licenceAssets, FilesAsAssets::outputDir)
+    }
 }
 
 composeCompiler {

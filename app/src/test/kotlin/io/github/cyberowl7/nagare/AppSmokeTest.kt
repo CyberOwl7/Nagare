@@ -174,6 +174,7 @@ class AppSmokeTest {
 
         tab("Discover")
         waitForText("For you")
+        waitForText("Skyward Garden Season 2") // the trending hero, once AniList's rows are in
         screenshot("02-discover")
         // Rows fit the width by default, stacked: "Trending now" is further down. Back up, the tab bar shows again.
         scrollTo("Trending now")
@@ -216,6 +217,7 @@ class AppSmokeTest {
         settingsPage("Appearance", "Light or dark")
         settingsPage("Notifications", "When a good stream is up", "08-settings-notifications")
         settingsPage("Storage", "Episode cache limit")
+        settingsPage("About", "Licences")
 
         // AniList: the ways to log in, importing by user name, and setting up a client.
         scrollTo("Connect AniList")

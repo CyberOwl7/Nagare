@@ -1,7 +1,7 @@
 # Nagare
 
-Nagare (流れ, "flow") is an Android app for watching anime from torrents while they download, the way
-Stremio does with Torrentio, and for keeping track of what you've watched, locally and on AniList.
+Nagare (流れ, "flow") is an Android app for watching anime from sources you add yourself, including torrents while
+they download, and for keeping track of what you've watched, locally and on AniList.
 
 <p>
 <img src="docs/screenshots/01-activity.png" width="200" alt="Activity">
@@ -61,9 +61,9 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
   - a bell on each show page (and in the schedule) mutes one show; a **Schedule** screen lists what airs over the
     next two weeks, starting with today (what already aired today included).
 - **Streams from the sources you choose.** Nagare speaks the Stremio addon protocol, so any addon that serves
-  `stream` resources works (Torrentio, Comet, MediaFusion, self-hosted ones…). Paste the addon's manifest URL, or
-  open a `stremio://` link. Configured addon URLs work as they are, including debrid setups: cached debrid
-  links play directly, without torrenting. Nagare ships with **no** sources built in.
+  `stream` resources works, self-hosted ones too. Paste the addon's manifest URL, or open a `stremio://` link.
+  Configured addon URLs work as they are, including debrid setups: cached debrid links play directly, without
+  torrenting. Nagare ships with **no** sources built in.
 - **Torrent streaming.** libtorrent downloads only the episode you picked, even from a whole-season batch
   torrent. The pieces around the playback position are downloaded first, so you can start right away and seek
   anywhere.
@@ -145,8 +145,7 @@ Stremio does with Torrentio, and for keeping track of what you've watched, local
    (`https://…/manifest.json`).
 3. **Optional: connect AniList** (the gear icon → AniList). The [AniList guide](docs/guides/anilist.md) walks
    through each option:
-   - **Log in with AniList** if your build includes a client ID (release builds do once the `ANILIST_CLIENT_ID`
-     secret is set).
+   - **Log in with AniList** if your build includes a client ID (the APKs on the Releases page do).
    - Otherwise, register a client at <https://anilist.co/settings/developer> (two minutes; the screen has the steps
      and copy buttons), paste its ID, and log in.
    - Or skip logging in: **Import without logging in** brings in any public list by user name.
@@ -264,5 +263,9 @@ Several branches are often in flight at once, so:
 
 ## License
 
-[GPL-3.0](LICENSE). Nagare bundles the Jellyfin FFmpeg decoder (GPL-3.0), libtorrent (BSD), libass (ISC) and
-AndroidX Media3 (Apache-2.0).
+[GPL-3.0](LICENSE). The software Nagare contains, and its licences, are in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); the app shows both under Settings → About → Licences. A new or updated
+dependency belongs there too.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Nagare isn't affiliated with AniList or Stremio
+either.
