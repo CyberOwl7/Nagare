@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,7 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -80,7 +78,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,6 +113,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.dismissDrag
+import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.label
@@ -125,6 +123,7 @@ import io.github.cyberowl7.nagare.ui.components.stripHtml
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
 import io.github.cyberowl7.nagare.ui.select.ShowActionSheet
 import io.github.cyberowl7.nagare.ui.select.ShowActionsViewModel
+import io.github.cyberowl7.nagare.ui.select.SyncSwitch
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -388,7 +387,7 @@ private fun Hero(anime: Anime, state: DetailsState) {
                 val meta = listOfNotNull(
                     anime.seasonYear?.let { y -> anime.season?.let { "${it.lowercase().replaceFirstChar(Char::uppercase)} $y" } ?: "$y" },
                     anime.format.label,
-                    anime.episodes?.takeIf { !anime.isMovie }?.let { "$it episodes" },
+                    anime.episodes?.takeIf { !anime.isMovie }?.let(::episodeCount),
                     anime.durationMinutes?.takeIf { anime.isMovie }?.let { "$it min" },
                 ).joinToString(" · ")
                 QuietText(meta, Modifier.padding(top = 4.dp))
@@ -451,7 +450,7 @@ private val ACTION_HEIGHT = 52.dp
 
 /** "12 episodes", or "8 of 24 episodes out" while a show is airing. */
 internal fun episodesOut(out: Int, total: Int?): String =
-    if (total != null && total > out) "$out of $total episodes out" else if (out == 1) "1 episode" else "$out episodes"
+    if (total != null && total > out) "$out of $total episodes out" else episodeCount(out)
 
 /** How many episodes are watched, one less or one more at a tap. */
 @Composable
@@ -702,7 +701,7 @@ private fun UpcomingEpisodeRow(episode: Int, airingAtEpochSec: Long) {
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text("Episode $episode", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            QuietText("Airs ${LocalFormats.current.airing(airingAtEpochSec, inText = true)}")
+            QuietText("Airs ${LocalFormats.current.airing(airingAtEpochSec)}")
         }
     }
 }
@@ -835,25 +834,17 @@ private fun SaveMarksCard(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
         shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(
                 listOfNotNull(
-                    watched.takeIf { it > 0 }?.let { if (it == 1) "1 episode watched" else "$it episodes watched" },
-                    unwatched.takeIf { it > 0 }?.let { if (it == 1) "1 episode unwatched" else "$it episodes unwatched" },
+                    watched.takeIf { it > 0 }?.let { "${episodeCount(it)} watched" },
+                    unwatched.takeIf { it > 0 }?.let { "${episodeCount(it)} unwatched" },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.titleSmall,
             )
-            if (linked.linked) {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(sync, role = Role.Switch, onValueChange = { sync = it }).padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Also update AniList", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = sync, onCheckedChange = null)
-                }
-            }
+            if (linked.linked) SyncSwitch(sync, { sync = it })
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onCancel) { Text("Cancel") }
                 Button(onClick = { onSave(sync) }, modifier = Modifier.padding(start = 8.dp)) { Text("Save") }

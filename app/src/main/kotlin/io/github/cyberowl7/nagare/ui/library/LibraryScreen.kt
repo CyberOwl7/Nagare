@@ -67,6 +67,7 @@ import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.PosterGrid
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
+import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.home.BarButton
@@ -222,26 +223,6 @@ fun LibraryPage(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val search by vm.search.collectAsStateWithLifecycle()
-    StatusPage(state, search, page, sort, onOpen, onDiscover, onOpenAniList, contentPadding, onSelectList, onSearchDiscover) { count, modifier ->
-        ListHeader(libraryStatuses[page], count, state, sort, onSort, vm::syncNow, onOpenAniList, modifier)
-    }
-}
-
-@Composable
-private fun StatusPage(
-    state: LibraryState,
-    search: LibrarySearch,
-    page: Int,
-    sort: LibrarySort,
-    onOpen: (Int) -> Unit,
-    onDiscover: () -> Unit,
-    onOpenAniList: () -> Unit,
-    contentPadding: PaddingValues,
-    onSelectList: (Int) -> Unit,
-    onSearchDiscover: (String) -> Unit,
-    /** The list's [ListHeader], given its size in words. */
-    header: @Composable (String?, Modifier) -> Unit,
-) {
     val status = libraryStatuses[page]
     val searching = search.active
     val items = remember(search, status, sort, state.titleLanguage) {
@@ -267,7 +248,12 @@ private fun StatusPage(
     } else if (items.isEmpty()) {
         Box(Modifier.fillMaxSize()) {
             // An empty library has no lists to name yet, only somewhere to start.
-            if (state.items.isNotEmpty()) header(null, Modifier.padding(contentPadding).padding(start = 16.dp, end = 4.dp, top = LIST_TOP))
+            if (state.items.isNotEmpty()) {
+                ListHeader(
+                    status, count = null, state, sort, onSort, vm::syncNow, onOpenAniList,
+                    Modifier.padding(contentPadding).padding(start = 16.dp, end = 4.dp, top = LIST_TOP),
+                )
+            }
             Column(
                 Modifier.fillMaxSize().padding(contentPadding).padding(32.dp),
                 verticalArrangement = Arrangement.Center,
@@ -305,8 +291,9 @@ private fun StatusPage(
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 val noun = if (searching) "match" else "show"
+                val count = if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}"
                 // As far to the end as the buttons in the bar above, so they stand under each other.
-                header(if (items.size == 1) "1 $noun" else "${items.size} $noun${if (searching) "es" else "s"}", Modifier.reachEnd(4.dp))
+                ListHeader(status, count, state, sort, onSort, vm::syncNow, onOpenAniList, Modifier.reachEnd(4.dp))
             }
             if (status == ListStatus.PLANNING && !searching && items.size > 1) {
                 item(key = "pick", span = { GridItemSpan(maxLineSpan) }) {
@@ -342,8 +329,6 @@ internal fun episodesLine(anime: Anime, watched: Int): String {
         else -> anime.format.label
     }
 }
-
-private fun episodeCount(n: Int): String = if (n == 1) "1 episode" else "$n episodes"
 
 /** Makes the content [by] wider at its end than the space it's given. */
 private fun Modifier.reachEnd(by: Dp): Modifier = layout { measurable, constraints ->

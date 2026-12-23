@@ -32,7 +32,7 @@ class ShowPlaybackStore @Inject constructor(backups: AutoBackups) {
             // The most recently changed shows, so the file stays small.
             val kept = (all + (anilistId to after)).entries.sortedByDescending { it.value.updatedAt }.take(MAX_SHOWS).associate { it.key to it.value }
             cache = kept
-            withContext(Dispatchers.IO) { runCatching { file.write(kept) } }
+            withContext(Dispatchers.IO) { file.write(kept) }
         }
     }
 

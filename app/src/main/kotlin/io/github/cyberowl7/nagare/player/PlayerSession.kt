@@ -151,8 +151,7 @@ class PlayerSession(
 
         /** "Show · Episode 3" as the notification's title and line below it, with the show's picture if wanted. */
         fun metadata(title: String, art: ShowArt, withArtwork: Boolean): MediaMetadata {
-            val show = title.substringBeforeLast(" · ")
-            val episode = title.substringAfterLast(" · ", "").takeIf { it.isNotBlank() && it != title }
+            val (show, episode) = PlaybackRequest.split(title)
             return MediaMetadata.Builder()
                 .setTitle(show)
                 .setDisplayTitle(show)

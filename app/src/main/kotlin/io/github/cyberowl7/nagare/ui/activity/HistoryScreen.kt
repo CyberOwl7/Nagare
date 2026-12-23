@@ -27,8 +27,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,15 +123,11 @@ class HistoryViewModel @Inject constructor(
     /** How each sync went, to show once. */
     val messages: Flow<String> = _messages.receiveAsFlow()
 
-    /** An AniList account is linked. */
-    private val linked: StateFlow<Boolean> = accounts.account.map { it != null }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
     val state: StateFlow<HistoryState> = combine(
         history.local,
         remote,
         loading,
-        linked,
+        accounts.account.map { it != null }.distinctUntilChanged(),
         settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
     ) { local, r, busy, linked, lang ->
         val remoteList = r?.getOrNull()
@@ -194,12 +192,14 @@ class HistoryViewModel @Inject constructor(
 fun HistoryScreen(onOpen: (Int) -> Unit, contentPadding: PaddingValues, vm: HistoryViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val stats by vm.stats.collectAsStateWithLifecycle()
+    // Read in the card's own item below: a new number during playback mustn't sort the whole history into days again.
+    val hasStats by remember { derivedStateOf { stats?.isEmpty == false } }
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     var view by rememberSaveable { mutableStateOf(HistoryView.SPLIT) }
     val context = LocalContext.current
     LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        stats?.takeUnless { it.isEmpty }?.let { item(key = "stats") { StatsCard(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
+        if (hasStats) item(key = "stats") { stats?.let { StatsCard(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         if (!state.linked) {
             item(key = "link") { Note("Log in to AniList to compare this with what AniList knows.") }
             localItems(state, onOpen)

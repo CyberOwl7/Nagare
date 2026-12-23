@@ -171,11 +171,15 @@ interface ProgressDao {
 
 @Dao
 interface SyncDao {
+    /** Every show with something that sets it apart from the tracker, also what's never pushed. */
     @Query("SELECT * FROM pending_sync ORDER BY createdAt")
     suspend fun pending(): List<PendingSyncEntity>
 
-    /** Changes waiting to be pushed: not the refused ones, nor those kept local. */
-    @Query("SELECT COUNT(*) FROM pending_sync WHERE operation NOT IN ('${PendingSyncEntity.REJECTED}', '${PendingSyncEntity.LOCAL}')")
+    /** The changes to push, oldest first. */
+    @Query("SELECT * FROM pending_sync WHERE ${PendingSyncEntity.TO_PUSH} ORDER BY createdAt")
+    suspend fun outbox(): List<PendingSyncEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_sync WHERE ${PendingSyncEntity.TO_PUSH}")
     fun observeCount(): Flow<Int>
 
     @Upsert
@@ -206,11 +210,42 @@ interface AddonDao {
     @Query("SELECT * FROM addons ORDER BY position")
     suspend fun getAll(): List<AddonEntity>
 
+    @Query("SELECT * FROM addons WHERE transportUrl = :transportUrl")
+    suspend fun get(transportUrl: String): AddonEntity?
+
     @Upsert
     suspend fun upsert(addon: AddonEntity)
 
-    @Upsert
-    suspend fun upsertAll(addons: List<AddonEntity>)
+    /** Installs [addon] at the end, or updates the one there is, which keeps its place and its switch. */
+    @Transaction
+    suspend fun install(addon: AddonEntity) {
+        if (!update(addon)) upsert(addon.copy(enabled = true, position = nextPosition()))
+    }
+
+    /** Updates what an addon says of itself, unless it was removed (false); its place and its switch stay as they are now. */
+    @Transaction
+    suspend fun update(addon: AddonEntity): Boolean {
+        val now = get(addon.transportUrl) ?: return false
+        upsert(addon.copy(enabled = now.enabled, position = now.position))
+        return true
+    }
+
+    @Query("UPDATE addons SET enabled = :enabled WHERE transportUrl = :transportUrl")
+    suspend fun setEnabled(transportUrl: String, enabled: Boolean)
+
+    @Query("UPDATE addons SET position = :position WHERE transportUrl = :transportUrl")
+    suspend fun setPosition(transportUrl: String, position: Int)
+
+    /** Moves an addon [delta] places down (up when negative); past either end, nothing happens. */
+    @Transaction
+    suspend fun move(transportUrl: String, delta: Int) {
+        val urls = getAll().map { it.transportUrl }.toMutableList()
+        val from = urls.indexOf(transportUrl)
+        val to = from + delta
+        if (from < 0 || to !in urls.indices) return
+        urls.add(to, urls.removeAt(from))
+        urls.forEachIndexed { i, url -> setPosition(url, i) }
+    }
 
     @Query("DELETE FROM addons WHERE transportUrl = :transportUrl")
     suspend fun delete(transportUrl: String)

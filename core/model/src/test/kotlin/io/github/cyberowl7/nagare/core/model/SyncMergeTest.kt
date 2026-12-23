@@ -29,6 +29,16 @@ class SyncMergeTest {
     }
 
     @Test
+    fun `never synced entries with the same progress keep the last change`() {
+        val rated = LibraryEntry(1, ListStatus.CURRENT, 3, score = 9.0, updatedAt = 10)
+        assertThat(SyncMerge.merge(rated, remote, localHasPendingChange = true, localWasEverSynced = false))
+            .isEqualTo(SyncMerge.Result.KeepLocalAndPush(rated))
+        val paused = remote.copy(status = ListStatus.PAUSED, updatedAt = 20)
+        assertThat(SyncMerge.merge(rated, paused, localHasPendingChange = true, localWasEverSynced = false))
+            .isEqualTo(SyncMerge.Result.UseRemote(paused))
+    }
+
+    @Test
     fun `an edit made before logging in doesn't roll back a show the tracker has further along`() {
         val completed = LibraryEntry(1, ListStatus.COMPLETED, 12, updatedAt = 5)
         val rewatchedOffline = LibraryEntry(1, ListStatus.CURRENT, 1, updatedAt = 10)

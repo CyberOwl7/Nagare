@@ -116,7 +116,7 @@ object ReleaseNotifier {
         ensureChannel(context)
         val title = alert.anime.title.preferred(settings.titleLanguage)
         val (heading, text) = when (alert) {
-            is ReleaseAlert.Reminder -> "Episode ${alert.episode} airs ${formats.airing(alert.airingAtSec, inText = true)}" to title
+            is ReleaseAlert.Reminder -> "Episode ${alert.episode} airs ${formats.airing(alert.airingAtSec)}" to title
             is ReleaseAlert.Aired -> "Episode ${alert.episode} is out" to
                 (title + if (settings.alerts.whenStreamable) " · you'll hear when a good stream is up" else "")
             is ReleaseAlert.Streamable -> "Episode ${alert.episode} is ready to watch" to "$title · ${PlayerViewModel.describe(alert.stream)}"

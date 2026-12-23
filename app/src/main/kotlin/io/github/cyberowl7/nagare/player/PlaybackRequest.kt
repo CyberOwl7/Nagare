@@ -28,6 +28,8 @@ data class PlaybackRequest(
     /** True when no stream was picked yet: the player picks the best one. */
     val isAuto: Boolean get() = infoHash == null && url == null
 
+    fun sameEpisode(other: PlaybackRequest): Boolean = anilistId == other.anilistId && episode == other.episode
+
     val source: StreamSource
         get() = when {
             infoHash != null -> StreamSource.Torrent(infoHash, fileIdx, trackers, fileNameHint)
@@ -46,8 +48,15 @@ data class PlaybackRequest(
         /** "Show · Episode 3", or "Show · Movie". */
         fun title(show: String, episode: Int, isMovie: Boolean) = "$show · " + if (isMovie) "Movie" else "Episode $episode"
 
+        /** A [title] in two: the show, and "Episode 3" or "Movie"; null when it names neither. */
+        fun split(title: String): Pair<String, String?> {
+            val at = title.lastIndexOf(" · ")
+            val what = if (at < 0) "" else title.substring(at + 3)
+            return if (what == "Movie" || what.startsWith("Episode ")) title.take(at) to what else title to null
+        }
+
         /** [title] for another [episode] of the show that [current], an earlier [title], names. */
-        fun retitle(current: String, episode: Int, isMovie: Boolean) = title(current.substringBeforeLast(" · "), episode, isMovie)
+        fun retitle(current: String, episode: Int, isMovie: Boolean) = title(split(current).first, episode, isMovie)
 
         fun from(anilistId: Int, episode: Int, title: String, stream: Stream): PlaybackRequest = when (val s = stream.source) {
             is StreamSource.Torrent -> PlaybackRequest(

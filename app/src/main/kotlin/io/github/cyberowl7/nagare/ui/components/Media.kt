@@ -145,14 +145,7 @@ fun PosterCard(
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
         if (subtitle != null) {
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = subtitleLines,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
+            QuietText(subtitle, Modifier.padding(horizontal = 2.dp), maxLines = subtitleLines)
         }
     }
 }
@@ -201,11 +194,11 @@ fun PosterRail(
     items: List<Anime>,
     titleLanguage: TitleLanguage,
     onClick: (Anime) -> Unit,
-    width: Dp = LocalUiDims.current.posterWidth,
     scroll: Boolean = true,
     wrap: Boolean = false,
     subtitle: (Anime) -> String? = { null },
 ) {
+    val width = LocalUiDims.current.posterWidth
     if (!scroll) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             val columns = posterColumns(maxWidth, width)
@@ -270,7 +263,8 @@ fun PosterGrid(
 
 /** Pulsing placeholders for a [PosterRail] that's loading, laid out as the posters will be. */
 @Composable
-fun PlaceholderRail(width: Dp = LocalUiDims.current.posterWidth, scroll: Boolean = true) {
+fun PlaceholderRail(scroll: Boolean = true) {
+    val width = LocalUiDims.current.posterWidth
     val pulse = rememberPulse()
     if (scroll) {
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(POSTER_GAP), userScrollEnabled = false) {
@@ -305,8 +299,9 @@ fun PosterPlaceholder(pulse: State<Float>, modifier: Modifier = Modifier) {
 }
 
 /**
- * A show in a list: its cover, [title] and what's under it ([lines]), after [leading] and before [trailing]. [compact]
- * is for two lists side by side.
+ * A show in a list: its cover, [title] and what's under it ([lines]), after [leading] and before [trailing], or before a
+ * [button]: an icon button, whose own padding counts, so its icon lines up with the top bar's. [compact] is for two
+ * lists side by side.
  */
 @Composable
 fun ShowRow(
@@ -314,16 +309,15 @@ fun ShowRow(
     title: String,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    /** [trailing] is an icon button: its own padding counts, so its icon lines up with the top bar's. */
-    endsInButton: Boolean = false,
     leading: @Composable () -> Unit = {},
     trailing: @Composable () -> Unit = {},
+    button: (@Composable () -> Unit)? = null,
     lines: @Composable ColumnScope.() -> Unit,
 ) {
     Row(
         modifier.fillMaxWidth().padding(vertical = 6.dp).padding(
             start = if (compact) 8.dp else 16.dp,
-            end = if (endsInButton) 4.dp else if (compact) 8.dp else 16.dp,
+            end = if (button != null) 4.dp else if (compact) 8.dp else 16.dp,
         ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -343,7 +337,7 @@ fun ShowRow(
             )
             lines()
         }
-        trailing()
+        if (button != null) button() else trailing()
     }
 }
 

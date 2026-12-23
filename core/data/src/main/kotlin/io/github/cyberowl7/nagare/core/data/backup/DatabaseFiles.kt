@@ -27,13 +27,13 @@ internal object DatabaseFiles {
                 if (wal.isFile && wal.length() > 0) wal.copyTo(targetWal, overwrite = true)
             },
         )
-        check(target, expectedVersion = null)
+        check(target)
     }
 
     fun versionOf(file: File): Int = open(file, SQLiteDatabase.OPEN_READONLY).use { it.version }
 
     /** Opens [file] by itself (replaying its log), checks all of it and leaves it as one file. */
-    fun check(file: File, expectedVersion: Int?) {
+    fun check(file: File, expectedVersion: Int? = null) {
         try {
             open(file).use { c ->
                 c.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
@@ -53,7 +53,7 @@ internal object DatabaseFiles {
     /**
      * Makes an old copy safe to sync from. A change that was waiting in it for AniList has probably been sent since, and
      * others after it: sent again, it would undo those. So shows with one are merged as after a first login (the side
-     * with more progress wins), and a removal waiting is dropped (at worst the show comes back from AniList).
+     * with more progress wins, or the later change), and a removal waiting is dropped (at worst the show comes back from AniList).
      */
     fun settleOutbox(file: File) {
         open(file).use { c ->

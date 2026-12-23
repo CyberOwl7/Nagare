@@ -29,33 +29,22 @@ class AddonRepository @Inject constructor(
         val manifest = client.fetchManifest(url)
         // A subtitles addon (OpenSubtitles) is welcome too: the player's Find subtitles online asks it.
         if (!manifest.providesStreams && !manifest.providesSubtitles) throw IOException("${manifest.name} provides neither streams nor subtitles")
-        val existing = dao.getAll().firstOrNull { it.transportUrl == manifest.transportUrl }
-        val addon = manifest.copy(enabled = existing?.enabled ?: true, position = existing?.position ?: dao.nextPosition())
-        dao.upsert(AddonEntity.from(addon))
-        return addon
+        dao.install(AddonEntity.from(manifest))
+        return manifest
     }
 
     suspend fun remove(addon: Addon) = dao.delete(addon.transportUrl)
 
-    suspend fun setEnabled(addon: Addon, enabled: Boolean) = dao.upsert(AddonEntity.from(addon.copy(enabled = enabled)))
+    suspend fun setEnabled(addon: Addon, enabled: Boolean) = dao.setEnabled(addon.transportUrl, enabled)
 
     /** Moves [addon] one place up (-1) or down (+1); earlier addons' streams win ties. */
-    suspend fun move(addon: Addon, delta: Int) {
-        val list = dao.getAll().map { it.toModel() }.toMutableList()
-        val i = list.indexOfFirst { it.transportUrl == addon.transportUrl }
-        val j = i + delta
-        if (i < 0 || j !in list.indices) return
-        list.add(j, list.removeAt(i))
-        dao.upsertAll(list.mapIndexed { index, a -> AddonEntity.from(a.copy(position = index)) })
-    }
+    suspend fun move(addon: Addon, delta: Int) = dao.move(addon.transportUrl, delta)
 
     /** Re-fetches every manifest (addons change their supported types and ids). Failures keep the old data. */
     suspend fun refreshAll() {
         dao.getAll().forEach { old ->
             val fresh = attempt { client.fetchManifest(old.transportUrl) }.getOrNull() ?: return@forEach
-            // As it is by now: it may have been removed, switched off or moved while its manifest was on the way.
-            val now = dao.getAll().firstOrNull { it.transportUrl == old.transportUrl } ?: return@forEach
-            dao.upsert(AddonEntity.from(fresh.copy(enabled = now.enabled, position = now.position)))
+            dao.update(AddonEntity.from(fresh))
         }
     }
 }

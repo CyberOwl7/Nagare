@@ -45,7 +45,7 @@ class RatingPrompts @Inject constructor(@ApplicationContext context: Context, ba
     suspend fun dismiss(anilistId: Int) = withContext(Dispatchers.IO) {
         synchronized(this@RatingPrompts) {
             val ids = keep(read(), anilistId)
-            runCatching { file.write(ids) }
+            file.write(ids)
             Unit
         }
     }

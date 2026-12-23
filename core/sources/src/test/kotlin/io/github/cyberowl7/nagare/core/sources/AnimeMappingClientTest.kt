@@ -98,6 +98,15 @@ class AnimeMappingClientTest {
     }
 
     @Test
+    fun `what ani zip knows is kept while kitsu can't be asked`() = runTest {
+        server.enqueue(MockResponse(body = """{"episodes":{"1":{"title":{"en":"One"}}},"mappings":{"mal_id":55}}"""))
+        repeat(2) { server.enqueue(MockResponse(code = 503)) }
+        val meta = client.fetch(1, malId = 55)
+        assertThat(meta.episodes.single().title).isEqualTo("One")
+        assertThat(meta.complete).isFalse()
+    }
+
+    @Test
     fun `a kitsu answer while ani zip is down is kept but marked incomplete`() = runTest {
         server.enqueue(MockResponse(code = 503))
         server.enqueue(MockResponse(body = """{"data":[{"id":"9","relationships":{"item":{"data":{"type":"anime","id":"777"}}}}]}"""))

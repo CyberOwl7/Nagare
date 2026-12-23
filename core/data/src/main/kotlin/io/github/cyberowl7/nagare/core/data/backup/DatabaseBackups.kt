@@ -44,18 +44,16 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
             val changedAt = maxOf(live.lastModified(), File(live.path + "-wal").lastModified())
             if (changedAt < newest || now - newest < minAgeMs) return
         }
-        try {
-            copy(db)
-        } catch (e: BackupException) {
-            Log.w(TAG, "The database's copy is damaged, trying again", e)
+        // Twice before it's believed: the copy itself may have gone wrong.
+        repeat(2) {
             try {
-                copy(db)
+                return copy(db)
             } catch (e: BackupException) {
-                Log.e(TAG, "The database is damaged", e)
-                // Without a copy to go back to, a database that still opens is worth more than none.
-                if (newest != null) markDamaged()
+                Log.w(TAG, "The database's copy is damaged", e)
             }
         }
+        // Without a copy to go back to, a database that still opens is worth more than none.
+        if (newest != null) markDamaged()
     }
 
     private fun copy(db: NagareDatabase) = copies.keep { target ->
@@ -106,7 +104,7 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
             try {
                 DatabaseFiles.sideFiles(next).forEach { it.delete() } // of a copy that failed before
                 copy.copyTo(next, overwrite = true)
-                DatabaseFiles.check(next, expectedVersion = null)
+                DatabaseFiles.check(next)
                 DatabaseFiles.settleOutbox(next)
                 next.syncToDisk()
                 true
@@ -129,7 +127,7 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
 
     /** Only when that's sure: a full disk, say, also fails the check. */
     private fun isDamaged(): Boolean = try {
-        DatabaseFiles.check(live, expectedVersion = null)
+        DatabaseFiles.check(live)
         false
     } catch (_: BackupException) {
         true

@@ -63,6 +63,7 @@ import io.github.cyberowl7.nagare.ui.components.InfoCard
 import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.LocalUiDims
+import io.github.cyberowl7.nagare.ui.components.POSTER_GAP
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.RowTime
@@ -70,6 +71,7 @@ import io.github.cyberowl7.nagare.ui.components.SectionHeader
 import io.github.cyberowl7.nagare.ui.components.ShowRow
 import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.behindLabel
+import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.episodeRange
 import io.github.cyberowl7.nagare.ui.components.nextEpisodeLine
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -191,7 +193,7 @@ fun ActivityScreen(
                 item {
                     SectionHeader(
                         "Continue watching",
-                        subtitle = feed.unfinished.sumOf { it.behind }.let { if (it > 0) "$it episodes waiting" else null },
+                        subtitle = feed.unfinished.sumOf { it.behind }.let { if (it > 0) "${episodeCount(it)} waiting" else null },
                     )
                 }
                 val limit = state.continueLimit
@@ -219,7 +221,7 @@ fun ActivityScreen(
             if (feed.upcoming.isNotEmpty()) {
                 item { SectionHeader("Upcoming", action = "Schedule", onAction = onOpenSchedule) }
                 item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(POSTER_GAP)) {
                         items(feed.upcoming, key = { "c${it.anime.id}" }) { up -> UpcomingCard(up, state.titleLanguage) { onOpen(up.anime.id) } }
                     }
                 }

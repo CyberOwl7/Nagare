@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.ui.settings
 
+import io.github.cyberowl7.nagare.ui.components.AppFormats
 import io.github.cyberowl7.nagare.update.UpdateCheck
 import io.github.cyberowl7.nagare.update.UpdateChecker
 import androidx.lifecycle.ViewModel
@@ -160,7 +161,7 @@ class SettingsViewModel @Inject constructor(
     fun restoreBackup(uri: Uri) = backupJob {
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open the file")
         val manifest = input.use { backups.stageRestore(it) }
-        val made = if (manifest.createdAt > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(manifest.createdAt)) else "an unknown date"
+        val made = if (manifest.createdAt > 0) AppFormats.from(repo.current(), context).dateTime(manifest.createdAt) else "an unknown date"
         _restoreReady.value = "The backup from $made (Nagare ${manifest.appVersion.ifBlank { "?" }}) is checked. " +
             "Nagare restarts to put it in place; what's here now is kept, so the restore can be undone."
     }

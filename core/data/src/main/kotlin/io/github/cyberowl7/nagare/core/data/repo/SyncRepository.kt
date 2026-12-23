@@ -192,10 +192,8 @@ class SyncRepository @Inject constructor(
      */
     private suspend fun push(rejected: MutableSet<Int>, holdNeverSynced: Boolean): Int {
         var count = 0
-        for (op in syncDao.pending()) {
-            // Given up on: kept as a tombstone, so the pull doesn't queue the same refused save again. Kept local: not
-            // for AniList at all.
-            if (op.anilistId in rejected || op.operation == PendingSyncEntity.REJECTED || op.operation == PendingSyncEntity.LOCAL) continue
+        for (op in syncDao.outbox()) {
+            if (op.anilistId in rejected) continue
             try {
                 when (op.operation) {
                     PendingSyncEntity.SAVE -> {
@@ -257,10 +255,8 @@ class SyncRepository @Inject constructor(
     private suspend fun merge(remoteById: Map<Int, RemoteListEntry>): Int {
         val locals = libraryDao.getAll().associateBy { it.anilistId }
         val pending = syncDao.pending().associateBy { it.anilistId }
-        // A change AniList refused for good isn't a pending edit: the tracker's entry wins over it (clearing it).
-        val pendingIds = pending.filterValues { it.operation != PendingSyncEntity.REJECTED }.keys
         var changed = 0
-        for (id in remoteById.keys + locals.keys) {
+        for (id in remoteById.keys + locals.keys + pending.keys) {
             val local = locals[id]
             val r = remoteById[id]
             val op = pending[id]
@@ -268,20 +264,22 @@ class SyncRepository @Inject constructor(
                 keepLocal(op, local, r)
                 continue
             }
-            when (SyncMerge.merge(local?.toModel(), r?.entry, id in pendingIds, local?.everSynced ?: false)) {
+            // A change AniList refused for good isn't a pending edit: the tracker's entry wins over it (clearing it).
+            val edited = op != null && op.operation != PendingSyncEntity.REJECTED
+            when (SyncMerge.merge(local?.toModel(), r?.entry, edited, local?.everSynced ?: false)) {
                 is SyncMerge.Result.UseRemote -> {
                     libraryDao.upsert(LibraryEntryEntity.from(r!!.entry, r.remoteId, everSynced = true))
                     // An entry made before logging in that AniList had further along: its save is moot now.
-                    pending[id]?.let { syncDao.complete(id, it.createdAt) }
+                    op?.let { syncDao.complete(id, it.createdAt) }
                     changed++
                 }
                 // Not over a refused change either: it would be sent again on every sync.
-                is SyncMerge.Result.KeepLocalAndPush -> if (id !in pending) {
+                is SyncMerge.Result.KeepLocalAndPush -> if (op == null) {
                     syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.SAVE, System.currentTimeMillis()))
                 }
                 SyncMerge.Result.DeleteLocal -> {
                     libraryDao.delete(id)
-                    pending[id]?.let { syncDao.complete(id, it.createdAt) }
+                    op?.let { syncDao.complete(id, it.createdAt) }
                     changed++
                 }
                 SyncMerge.Result.Unchanged -> if (local != null && r != null && (!local.everSynced || local.remoteId != r.remoteId)) {
@@ -289,14 +287,13 @@ class SyncRepository @Inject constructor(
                 }
             }
         }
-        // Removed here only, and by now gone from AniList too.
-        pending.values.filter { it.operation == PendingSyncEntity.LOCAL && it.anilistId !in remoteById && it.anilistId !in locals }
-            .forEach { syncDao.complete(it.anilistId, it.createdAt) }
         return changed
     }
 
     /** A show with a change kept off AniList ([op]): both sides stay as they are, until they match again. */
     private suspend fun keepLocal(op: PendingSyncEntity, local: LibraryEntryEntity?, remote: RemoteListEntry?) {
+        // Removed here only, and by now gone from AniList too.
+        if (local == null && remote == null) return syncDao.complete(op.anilistId, op.createdAt)
         if (local == null || remote == null) return
         if (SyncMerge.sameContent(local.toModel(), remote.entry)) {
             libraryDao.upsert(local.copy(remoteId = remote.remoteId, everSynced = true))
