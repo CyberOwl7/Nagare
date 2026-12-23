@@ -16,3 +16,7 @@ Tested on Linux x86_64 with the glue code called from Java (gcc builds, no Andro
   MP3 and A-law weren't tried with sound.
 - 5.1 → stereo → 5.1 and randomly damaged audio: the old library crashes, the new one doesn't (AddressSanitizer too, on
   the glue code only).
+- libtorrent4j v2.1.0-39 with threaded OpenSSL 3.5.10 passes all 30 torrent integration tests, and the threaded disk
+  engine's one 8 of 8 times.
+- `build-ffmpeg-decoder.sh` ran through with a stand-in for the NDK (host gcc, x86_64). Neither script has run with
+  the real NDK since these changes.
