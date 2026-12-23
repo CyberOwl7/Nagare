@@ -41,7 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.cyberowl7.nagare.core.anilist.AniListAuth
+import io.github.cyberowl7.nagare.core.anilist.AniListLoginPages
+import io.github.cyberowl7.nagare.core.anilist.AniListLoginPages.Step
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 
 /**
@@ -50,7 +51,8 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
  * login works without the browser handing the redirect back to the right app.
  *
  * It shows AniList's own pages only. There's no address bar to tell another site by, and a page elsewhere could send
- * the app a token of its own, logging it into someone else's account.
+ * the app a token of its own, logging it into someone else's account. A link on AniList's pages can carry such a token
+ * too, so only AniList's answer to this login is taken ([AniListLoginPages]).
  */
 @Composable
 fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel()) {
@@ -104,6 +106,7 @@ fun AniListLoginScreen(onDone: () -> Unit, vm: AniListViewModel = hiltViewModel(
                         onProgress = { progress = it },
                         onHistory = { canGoBack = it },
                         onRedirect = { redirect -> vm.completeLogin(redirect) },
+                        onRefused = vm::refuseLogin,
                     )
                 }
             }
@@ -131,6 +134,7 @@ private fun LoginWebView(
     onProgress: (Int) -> Unit,
     onHistory: (canGoBack: Boolean) -> Unit,
     onRedirect: (String) -> Unit,
+    onRefused: () -> Unit,
 ) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -140,40 +144,35 @@ private fun LoginWebView(
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
-                var handled = false
-                // Returns true when the URL isn't to be loaded: AniList's redirect (handled here), or not AniList's page.
-                fun intercept(target: String): Boolean {
-                    val callback = AniListAuth.parseCallback(target, System.currentTimeMillis())
-                    // AniList's own pages can carry "error=" for other reasons; only a redirect ends the login.
-                    val isRedirect = callback is AniListAuth.Callback.Success ||
-                        (callback != null && (!target.startsWith("https://anilist.co") || target.startsWith(AniListAuth.PIN_REDIRECT_URI)))
-                    if (isRedirect) {
-                        if (!handled) {
-                            handled = true
-                            stopLoading()
-                            onRedirect(target)
-                        }
-                        return true
+                val pages = AniListLoginPages(url)
+                var ended = false
+                // Returns true when the address isn't to be loaded: it ended the login, or isn't AniList's page.
+                fun handle(target: String, step: Step): Boolean {
+                    if (step == Step.SHOW) return false
+                    if (step != Step.LEAVE && !ended) {
+                        ended = true
+                        stopLoading()
+                        if (step == Step.FINISH) onRedirect(target) else onRefused()
                     }
-                    return !AniListAuth.isAniListPage(target)
+                    return true
                 }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val target = request.url.toString()
-                        if (!request.isForMainFrame || !intercept(target)) return false
+                        if (!request.isForMainFrame || !handle(target, pages.onNavigate(target, request.isRedirect))) return false
                         // A link that leaves AniList: the browser shows it, if it was tapped.
-                        if (!handled && request.hasGesture() && target.startsWith("https://")) openInBrowser(context, target)
+                        if (!ended && request.hasGesture() && target.startsWith("https://")) openInBrowser(context, target)
                         return true
                     }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         // A redirect that only changes the fragment doesn't go through shouldOverrideUrlLoading.
-                        if (intercept(url)) view.stopLoading()
+                        if (handle(url, pages.onShown(url))) view.stopLoading()
                     }
 
                     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                         onHistory(view.canGoBack())
-                        intercept(url)
+                        handle(url, pages.onShown(url))
                     }
                 }
                 webChromeClient = object : WebChromeClient() {

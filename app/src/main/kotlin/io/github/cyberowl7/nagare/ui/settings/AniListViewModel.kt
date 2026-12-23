@@ -81,6 +81,15 @@ class AniListViewModel @Inject constructor(
     /** From the in-app login page: AniList redirected with a token (or an error). */
     fun completeLogin(redirect: String) = runLogin { accounts.completeLogin(redirect) }
 
+    /** From the in-app login page: a page tried to log in with a token AniList didn't send for this login. */
+    fun refuseLogin() {
+        if (_login.value == LoginState.Working) return
+        _login.value = LoginState.Failed(
+            "This login didn't come from AniList's approval page, so Nagare ignored it. Try again, and don't tap other " +
+                "links on AniList while logging in.",
+        )
+    }
+
     fun loginWithToken(text: String) = runLogin { accounts.loginWithToken(text) }
 
     fun resetLogin() {

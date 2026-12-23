@@ -227,6 +227,7 @@ class SyncRepositoryTest {
         val redirect = "nagare://anilist-auth#access_token=someone&expires_in=1000"
         // The in-app page catches its own redirect: opening it doesn't let one in from outside.
         assertThat(accountRepo.loginUrl()).contains("client_id=1234")
+        assertThat(accountRepo.loginUrl()).isNotEqualTo(accountRepo.loginUrl()) // a state of its own each time
         assertThrows(IOException::class.java) { runBlocking { accountRepo.completeExternalLogin(redirect) } }
         assertThat(accounts.account.first()).isNull()
 

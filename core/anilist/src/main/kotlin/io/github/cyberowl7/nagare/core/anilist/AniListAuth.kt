@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.core.anilist
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLDecoder
+import java.security.SecureRandom
 import java.util.Base64
 
 /**
@@ -10,7 +11,7 @@ import java.util.Base64
  * refresh token.
  *
  * Nagare accepts the token three ways, so a login works whatever redirect URL the client was registered with:
- * - the in-app login page catches the redirect to any URL ([parseCallback]);
+ * - the in-app login page catches the redirect to any URL ([AniListLoginPages]);
  * - a browser login redirects to [REDIRECT_URI], which opens the app;
  * - with AniList's own [PIN_REDIRECT_URI], AniList shows the token, and the user pastes it ([extractToken]).
  */
@@ -35,8 +36,14 @@ object AniListAuth {
         data class Failure(val message: String) : Callback
     }
 
-    fun authorizeUrl(clientId: String): String =
-        "https://anilist.co/api/v2/oauth/authorize?client_id=${clientId.trim()}&response_type=token"
+    /** [state] is this login's own code ([newState]); a server that follows OAuth sends it back with the token. */
+    fun authorizeUrl(clientId: String, state: String? = null): String =
+        "https://anilist.co/api/v2/oauth/authorize?client_id=${clientId.trim()}&response_type=token" +
+            (state?.let { "&state=$it" } ?: "")
+
+    /** A code nobody can guess, for one login. */
+    fun newState(): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
 
     /** Whether [url] is a page of AniList's own site over https: the only ones the in-app login shows. */
     fun isAniListPage(url: String): Boolean {
@@ -97,7 +104,7 @@ object AniListAuth {
         else -> description ?: "AniList reported an error: $error"
     }
 
-    private fun urlParams(url: String): Map<String, String> {
+    internal fun urlParams(url: String): Map<String, String> {
         val parts = listOf(url.substringAfter('#', ""), url.substringAfter('?', "").substringBefore('#'))
         return parts.flatMap { it.split('&') }.mapNotNull {
             val i = it.indexOf('=')
