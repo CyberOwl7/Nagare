@@ -11,6 +11,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +69,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
-    private var nav: NavHostController? = null
+    @VisibleForTesting
+    internal var nav: NavHostController? = null
+        private set
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     // Routes from the launch intent, opened once the navigation graph exists.
     private var pendingAddonUrl by mutableStateOf<String?>(null)
