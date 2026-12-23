@@ -34,11 +34,14 @@ class AccountRepository @Inject constructor(
     suspend fun clientId(): String? =
         settings.current().aniListClientId.ifBlank { buildClientId }.takeIf { it.isNotBlank() }
 
-    /** AniList's login page, for the in-app login page, which catches the redirect itself ([completeLogin]). */
-    suspend fun loginUrl(): String? = clientId()?.let(AniListAuth::authorizeUrl)
+    /**
+     * AniList's login page, for the in-app login page, which catches the redirect itself ([completeLogin]). Each one is
+     * a login of its own, with its own `state`.
+     */
+    suspend fun loginUrl(): String? = clientId()?.let { AniListAuth.authorizeUrl(it, AniListAuth.newState()) }
 
     /** AniList's login page for a browser; asking for it starts a login, so the redirect back to the app is accepted. */
-    suspend fun browserLoginUrl(): String? = loginUrl()?.also { store.markLoginStarted() }
+    suspend fun browserLoginUrl(): String? = clientId()?.let { AniListAuth.authorizeUrl(it) }?.also { store.markLoginStarted() }
 
     /**
      * Completes a redirect that reached the app from outside (the browser). Any app or page can open a
