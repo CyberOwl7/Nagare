@@ -141,8 +141,10 @@ they download, and for keeping track of what you've watched, locally and on AniL
 
 1. Install the APK for your device from the [Releases](../../releases) page. Only `arm64-v8a` is built, which fits nearly all
    phones (not 32-bit or x86 devices).
-2. **Add a stream source:** the gear icon → Stream sources, then paste a Stremio addon manifest URL
-   (`https://…/manifest.json`).
+2. **Add a stream source** (required: no episode plays without one). Nagare comes with none, so find a
+   Stremio-compatible addon that has anime and paste its manifest URL (`https://…/manifest.json`) on the page the
+   first launch opens, or later in the gear icon → Streams → Stremio addons. **Save my sources** there writes the
+   list to a file, and **Import my sources** brings it back after a reinstall.
 3. **Optional: connect AniList** (the gear icon → AniList). The [AniList guide](docs/guides/anilist.md) walks
    through each option:
    - **Log in with AniList** if your build includes a client ID (the APKs on the Releases page do).
