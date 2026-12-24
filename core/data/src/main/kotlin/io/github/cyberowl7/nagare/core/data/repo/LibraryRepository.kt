@@ -100,7 +100,8 @@ class LibraryRepository @Inject constructor(
     ): Boolean = playbackMutex.withLock {
         val threshold = settings.current().completionThreshold
         val existing = progressDao.get(anime.id, episode)
-        if (existing != null && existing.updatedAt > at) return@withLock false
+        // Later than now: saved while the phone's clock was wrong. It would block every save until then.
+        if (existing != null && existing.updatedAt > at && existing.updatedAt <= System.currentTimeMillis()) return@withLock false
         val finishedNow = ProgressRules.isFinished(positionMs, durationMs, threshold)
         val watched = finishedNow || existing?.watched == true
         // Only when missing: called every few seconds while playing, and each upsert of the anime row makes the library

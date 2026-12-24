@@ -3,7 +3,9 @@ package io.github.cyberowl7.nagare.core.data
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.cyberowl7.nagare.core.data.backup.DatabaseFiles
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +41,18 @@ class DatabaseMigrationTest {
             file.parentFile?.listFiles { f -> f.name.startsWith(file.name) }?.forEach { it.delete() }
             helper.createDatabase(version).close()
             helper.runMigrationsAndValidate(NagareDatabase.VERSION).close()
+        }
+    }
+
+    @Test
+    fun `a backup of every version passes the checks before a restore`() = runBlocking<Unit> {
+        file.parentFile?.mkdirs()
+        for (version in 1..NagareDatabase.VERSION) {
+            file.parentFile?.listFiles { f -> f.name.startsWith(file.name) }?.forEach { it.delete() }
+            helper.createDatabase(version).close()
+            DatabaseFiles.check(file, version)
+            DatabaseFiles.prepareRestore(instrumentation.targetContext, file)
+            DatabaseFiles.check(file, NagareDatabase.VERSION)
         }
     }
 }

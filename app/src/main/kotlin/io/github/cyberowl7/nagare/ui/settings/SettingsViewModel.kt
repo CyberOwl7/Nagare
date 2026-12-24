@@ -25,6 +25,7 @@ import io.github.cyberowl7.nagare.core.data.backup.AutoBackupRunner
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.backup.BackupException
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
+import io.github.cyberowl7.nagare.core.data.backup.DatabaseCopy
 import io.github.cyberowl7.nagare.core.data.backup.SourceList
 import java.io.IOException
 import coil3.SingletonImageLoader
@@ -146,15 +147,15 @@ class SettingsViewModel @Inject constructor(
     private val _canUndoRestore = MutableStateFlow(backups.canUndo())
     val canUndoRestore: StateFlow<Boolean> = _canUndoRestore.asStateFlow()
 
-    /** When the last automatic copy of the database was made; null when there's none yet. */
-    val autoBackupAt: Flow<Long?> = flow { emit(autoBackups.database.newestCopyAt()) }.flowOn(Dispatchers.IO)
+    /** The automatic copies of the database, newest first. */
+    val databaseCopies: Flow<List<DatabaseCopy>> = flow { emit(autoBackups.database.all()) }.flowOn(Dispatchers.IO)
 
     private val _backupBusy = MutableStateFlow(false)
     val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
 
     fun exportBackup(uri: Uri) = backupJob {
-        val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file")
-        out.use { backups.export(it, "${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})") }
+        val files = context.contentResolver
+        backups.exportTo("${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})", { files.openOutputStream(uri, "wt") }, { files.openInputStream(uri) })
         _messages.value = "Backup saved"
     }
 
@@ -164,6 +165,12 @@ class SettingsViewModel @Inject constructor(
         val made = if (manifest.createdAt > 0) AppFormats.from(repo.current(), context).dateTime(manifest.createdAt) else "an unknown date"
         _restoreReady.value = "The backup from $made (Nagare ${manifest.appVersion.ifBlank { "?" }}) is checked. " +
             "Nagare restarts to put it in place; what's here now is kept, so the restore can be undone."
+    }
+
+    fun restoreCopy(copy: DatabaseCopy) = backupJob {
+        backups.stageCopy(copy)
+        _restoreReady.value = "The copy from ${AppFormats.from(repo.current(), context).dateTime(copy.madeAt)} is checked. " +
+            "Nagare restarts to put it in place; what's here now is kept, so this can be undone."
     }
 
     fun undoRestore() = backupJob {

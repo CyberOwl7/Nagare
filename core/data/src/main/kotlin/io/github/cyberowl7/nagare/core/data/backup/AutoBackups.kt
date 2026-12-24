@@ -54,9 +54,9 @@ class AutoBackups @Inject constructor(@param:ApplicationContext private val cont
         /** Call before anything opens the database (the application's attachBaseContext). */
         fun repairAtStart(context: Context) = AutoBackups(context).database.repairAtStart()
 
-        /** A restore replaced the database and the stores in a backup: the copies of what was there before go. */
+        /** A restore replaced the database and the stores in a backup: the newest copies are of what was there before. */
         internal fun forgetReplaced(context: Context) = with(AutoBackups(context)) {
-            database.forget()
+            database.forgetNewest()
             BackupManager.STORES.forEach { FileBackups(BackupManager.storeFile(context, it), dir).forget() }
         }
     }

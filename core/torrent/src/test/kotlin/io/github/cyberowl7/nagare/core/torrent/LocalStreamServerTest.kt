@@ -59,6 +59,32 @@ class LocalStreamServerTest {
     }
 
     @Test
+    fun `a request can't fill the memory with headers`() {
+        val url = URL(server.register(source))
+        java.net.Socket(url.host, url.port).use { s ->
+            s.soTimeout = 5000
+            val headers = (1..1000).joinToString("") { "X-$it: y\r\n" }
+            runCatching { s.getOutputStream().write("GET ${url.path} HTTP/1.1\r\n$headers\r\n".toByteArray()) }
+            // Closed without an answer (or reset, with some of it unread).
+            assertThat(runCatching { s.getInputStream().read() }.getOrDefault(-1)).isEqualTo(-1)
+        }
+    }
+
+    @Test
+    fun `connections that ask for nothing are limited, and make way when they go`() {
+        val url = URL(server.register(source))
+        val idle = List(100) { java.net.Socket(url.host, url.port).apply { soTimeout = 5000 } }
+        // The ones past the limit are closed right away; the others are waited for.
+        assertThat(runCatching { idle.last().getInputStream().read() }.getOrDefault(-1)).isEqualTo(-1)
+        idle.forEach { it.close() }
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (runCatching { get(url.toString()).responseCode }.getOrNull() != 200) {
+            assertThat(System.nanoTime()).isLessThan(deadline)
+            Thread.sleep(50)
+        }
+    }
+
+    @Test
     fun `a request that shouldn't wait long is cut short, the client still there`() {
         val waiting = object : RangeSource {
             override val length = 1000L

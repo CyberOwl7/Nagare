@@ -1,8 +1,12 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
+import android.content.Context
 import android.database.DatabaseErrorHandler
+import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import java.io.File
 
@@ -31,6 +35,74 @@ internal object DatabaseFiles {
     }
 
     fun versionOf(file: File): Int = open(file, SQLiteDatabase.OPEN_READONLY).use { it.version }
+
+    /** How many shows the library in [file] has. */
+    fun showsIn(file: File): Int = try {
+        open(file, SQLiteDatabase.OPEN_READONLY).use { c -> c.rawQuery("SELECT COUNT(*) FROM library", null).use { if (it.moveToFirst()) it.getInt(0) else 0 } }
+    } finally {
+        sideFiles(file).forEach { it.delete() }
+    }
+
+    /**
+     * Makes [file], whole and checked, ready to take the database's place: opens it as the next start would, updates it
+     * from an older Nagare's, and settles it for the next sync. Throws [BackupException] when Nagare couldn't run with it,
+     * as it would close at every start, with no way to undo the restore.
+     *
+     * Its shows were in sync with the tracker as it was then, and maybe with another account. Left marked so, the next
+     * sync would remove every show that isn't on the list now, the very ones a backup is restored for. So it's all
+     * merged as after a first login: nothing goes, and the side with more progress wins.
+     *
+     * [file] is gone when this fails.
+     */
+    suspend fun prepareRestore(context: Context, file: File) {
+        // Room opens a database by its name, in the folder for them.
+        val opened = context.getDatabasePath("restore-check.db")
+        try {
+            opened.parentFile?.mkdirs()
+            sideFiles(opened).forEach { it.delete() }
+            file.moveOver(opened)
+            fitForUse(context, opened)
+            check(opened) // and folds in what that changed
+            opened.moveOver(file)
+        } finally {
+            (sideFiles(opened) + opened).forEach { it.delete() }
+        }
+    }
+
+    private suspend fun fitForUse(context: Context, file: File) {
+        val own = Room.inMemoryDatabaseBuilder(context, NagareDatabase::class.java).build()
+        val restored = Room.databaseBuilder(context, NagareDatabase::class.java, file.name).build()
+        try {
+            val expected = columns(own.openHelper.writableDatabase)
+            val db = restored.openHelper.writableDatabase
+            val found = columns(db)
+            expected.forEach { (table, columns) -> if (found[table] != columns) throw BackupException("This backup's database doesn't fit ($table)") }
+            // Nagare has none, and they'd run with what it writes.
+            val extras = db.query("SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger', 'view')").use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            if (extras > 0) throw BackupException("This backup's database has something in it that Nagare didn't make")
+            restored.libraryDao().forgetRemote()
+            restored.syncDao().forgetRemote()
+        } catch (e: IllegalStateException) { // Room's word for a database that isn't its own
+            throw BackupException("This backup's database doesn't fit this version of Nagare", e)
+        } catch (e: SQLException) {
+            throw BackupException("This backup's database can't be opened", e)
+        } finally {
+            restored.close()
+            own.close()
+        }
+    }
+
+    /** Every table's columns, each with all that sets it apart (type, whether it can be null, key) but its default. */
+    private fun columns(db: SupportSQLiteDatabase): Map<String, Set<List<Any>>> {
+        val tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'android_metadata'").use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+        return tables.associateWith { table ->
+            db.query("SELECT name, type, \"notnull\", pk FROM pragma_table_info(?)", arrayOf(table)).use { c ->
+                buildSet { while (c.moveToNext()) add(listOf<Any>(c.getString(0), c.getString(1).uppercase(), c.getInt(2), c.getInt(3))) }
+            }
+        }
+    }
 
     /** Opens [file] by itself (replaying its log), checks all of it and leaves it as one file. */
     fun check(file: File, expectedVersion: Int? = null) {

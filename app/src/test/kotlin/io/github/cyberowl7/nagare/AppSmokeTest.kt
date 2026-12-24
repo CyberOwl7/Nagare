@@ -15,6 +15,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -34,6 +35,7 @@ import coil3.test.FakeImageLoaderEngine
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import io.github.cyberowl7.nagare.core.data.backup.SafetyCopy
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
@@ -93,6 +95,7 @@ class AppSmokeTest {
     @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
 
     @Inject lateinit var library: LibraryRepository
+    @Inject lateinit var safetyCopy: SafetyCopy
 
     private fun show(id: Int): Anime {
         val s = FakeApis.shows.first { it.id == id }
@@ -118,6 +121,7 @@ class AppSmokeTest {
         (11..12).forEach { library.savePlayback(show(3), it, minutes, minutes, null) }
         library.setStatus(show(3), ListStatus.COMPLETED)
         library.setStatus(show(4), ListStatus.PLANNING)
+        safetyCopy.make()
     }
 
     private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 15_000) {
@@ -229,6 +233,15 @@ class AppSmokeTest {
         settingsPage("Appearance", "Light or dark")
         settingsPage("Notifications", "When a good stream is up", "08-settings-notifications")
         settingsPage("Storage", "Episode cache limit")
+        settingsPage("Backup and history", "You can go back to one too", "11-settings-backup") {
+            compose.onNodeWithText("Automatic copies…").performClick()
+            waitForText("Go back to a copy")
+            waitForText("4 shows, before a list replaced the library")
+            screenshot("12-automatic-copies")
+            compose.onNodeWithText("Cancel").performClick()
+            // Closed before the page is left.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Go back to a copy")).fetchSemanticsNodes().isEmpty() }
+        }
         settingsPage("About", "Licences")
 
         // AniList: the ways to log in, importing by user name, and setting up a client.
@@ -238,17 +251,25 @@ class AppSmokeTest {
         waitForText("Log in with a token instead")
         waitForText("Your AniList client")
         screenshot("09-anilist")
+        // Replacing the library asks first.
+        compose.onNodeWithText("AniList user name").performTextInput("someone")
+        compose.onNodeWithText("Replace my library").performScrollTo().performClick()
+        compose.onNodeWithText("Import").performScrollTo().performClick()
+        waitForText("It becomes a copy of someone's list", substring = true)
+        screenshot("13-replace-library")
+        compose.onNodeWithText("Cancel").performClick()
         compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
         // Back on Settings, where it was left.
         waitForText("Connect AniList")
     }
 
-    /** Opens Settings' page [title], waits for [setting] on it, and goes back. */
-    private fun settingsPage(title: String, setting: String, shot: String? = null) {
+    /** Opens Settings' page [title], waits for [setting] on it, does what's to be done [there], and goes back. */
+    private fun settingsPage(title: String, setting: String, shot: String? = null, there: () -> Unit = {}) {
         scrollTo(title)
         compose.onAllNodes(hasText(title)).onFirst().performClick()
         waitForText(setting, substring = true)
         shot?.let(::screenshot)
+        there()
         compose.onAllNodes(hasContentDescription("Back")).onFirst().performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(setting, substring = true)).fetchSemanticsNodes().isEmpty() }
         waitForText(title)

@@ -9,6 +9,13 @@
     <!-- Logs hold the addresses that were played, and with debrid the account's key in them. -->
     <exclude domain="file" path="debug" />
     <exclude domain="file" path="last-crash.txt" />
-    <!-- What the last restore replaced: only good for undoing it here. -->
+    <!-- What the last restore replaced: only good for undoing it here. The others are one on its way. -->
     <exclude domain="file" path="restore-previous" />
+    <exclude domain="file" path="restore-staging" />
+    <exclude domain="file" path="restore-pending" />
+    <exclude domain="file" path="restore-aside" />
+    <exclude domain="file" path="restore-replaced" />
+    <!-- Fetched again when needed. Past 25 MB, Google's backup would stop saving anything of Nagare. -->
+    <exclude domain="file" path="torrent-metadata" />
+    <exclude domain="file" path="torrent-session.state" />
 </full-backup-content>

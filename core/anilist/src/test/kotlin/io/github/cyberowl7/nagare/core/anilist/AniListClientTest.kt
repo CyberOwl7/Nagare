@@ -72,7 +72,7 @@ class AniListClientTest {
                 {"entries":[{"id":11,"status":"CURRENT","progress":3,"score":0,"updatedAt":1700000000,"media":$media}]}]}}}""",
             ),
         )
-        val list = client.animeList(42)
+        val list = client.animeList(42).entries
         val request = server.takeRequest()
         assertThat(request.headers["Authorization"]).isEqualTo("Bearer tok")
         assertThat(request.headers["User-Agent"]).startsWith("Nagare")
@@ -226,7 +226,7 @@ class AniListClientTest {
         )
         val list = client.animeListOf("Someone")
         assertThat(list.user.name).isEqualTo("Someone")
-        assertThat(list.entries.single().entry.progress).isEqualTo(3)
+        assertThat(list.list.entries.single().entry.progress).isEqualTo(3)
         assertThat(server.takeRequest().body!!.utf8()).contains("\"name\":\"Someone\"")
 
         server.enqueue(MockResponse(code = 404, body = """{"data":{"MediaListCollection":null},"errors":[{"message":"Private User","status":404}]}"""))
@@ -243,7 +243,35 @@ class AniListClientTest {
             assertThat(runCatching { client.animeListOf("Someone") }.exceptionOrNull()).isInstanceOf(AniListException::class.java)
         }
         server.enqueue(MockResponse(body = """{"data":{"MediaListCollection":{"lists":[]}}}"""))
-        assertThat(client.animeList(42)).isEmpty()
+        assertThat(client.animeList(42)).isEqualTo(AnimeList(emptyList()))
+    }
+
+    @Test
+    fun `an answer that isn't the whole list says so, and which shows it couldn't read`() = runTest {
+        fun entry(id: Int, media: String = """{"id":$id,"title":{"romaji":"A"},"coverImage":{},"genres":[]}""", status: String = "CURRENT") =
+            """{"id":$id,"mediaId":$id,"status":"$status","progress":3,"score":0,"updatedAt":10,"media":$media}"""
+        suspend fun answer(lists: String, errors: String = ""): AnimeList {
+            server.enqueue(MockResponse(body = """{$errors"data":{"MediaListCollection":{"lists":[$lists]}}}"""))
+            return client.animeList(42)
+        }
+        fun AnimeList.ids() = entries.map { it.entry.anilistId }
+
+        val all = answer("""{"entries":[${entry(1)},${entry(2)}]}""")
+        assertThat(all.ids()).containsExactly(1, 2)
+        assertThat(all.whole).isTrue()
+        assertThat(all.unread).isEmpty()
+
+        val some = answer("""{"entries":[${entry(1)},${entry(2, media = "null")},${entry(3, status = "SOMEDAY")}]}""")
+        assertThat(some.ids()).containsExactly(1)
+        assertThat(some.unread).containsExactly(2, 3)
+        assertThat(some.whole).isTrue()
+
+        for (lists in listOf("""{"entries":[${entry(1)},null]}""", """{"entries":[${entry(1)}]},{"entries":null}""", """{"entries":[${entry(1)}]},null""")) {
+            val part = answer(lists)
+            assertThat(part.ids()).containsExactly(1)
+            assertThat(part.whole).isFalse()
+        }
+        assertThat(answer("""{"entries":[${entry(1)}]}""", errors = """"errors":[{"message":"Internal Server Error"}],""").whole).isFalse()
     }
 
     @Test
