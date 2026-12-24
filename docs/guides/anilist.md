@@ -76,8 +76,8 @@ client ID.
 2. Choose:
    - **Merge** (default): adds the shows you don't have and moves entries forward. A show you've watched further in
      Nagare keeps your progress. Nothing is removed.
-   - **Replace my library**: makes the library a copy of that list. Shows not on it are removed. Watch positions and
-     history stay.
+   - **Replace my library**: makes the library a copy of that list. Shows not on it are removed (Nagare asks first).
+     Watch positions and history stay.
 3. Leave **Keep importing every few hours** on to follow the list: Nagare re-imports it (as a merge) with each
    background sync, so progress you make on the website or another app shows up here.
 4. Tap **Import**.
@@ -95,9 +95,15 @@ Logged in, **Download list** on the account card offers:
 - **Replace:** the library becomes an exact copy of your AniList list. Unsent changes are dropped and shows that
   aren't on AniList are removed. Use it when the two have drifted apart and AniList is right.
 
+Before a list replaces the library, Nagare keeps a copy of it as it was: **Settings → Backup and history → Automatic
+copies…** goes back to it.
+
 ## How syncing works
 
 - Every change (an episode finished, a status or score set) is saved on the device first and queued.
+- A show you remove on AniList is removed in Nagare with the next sync. When a third of the library (or all of a list)
+  is gone at once, Nagare keeps the shows and says so on the AniList page, as that can be a mistake: to remove them here
+  too, use **Download list → Replace**; to put them back on AniList, log out and in again.
 - The queue goes to AniList a few seconds after a change, when online, and every few hours in the background.
 - Each sync also pulls your AniList list and merges it entry by entry:
   - changes made on the website or other devices win;

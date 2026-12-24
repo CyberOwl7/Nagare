@@ -48,7 +48,7 @@ class BackedUpPreferences private constructor(
         ): BackedUpPreferences {
             val store = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler {
-                    val (copy, preferences) = backups.copies().firstNotNullOfOrNull { copy -> read(copy)?.let { copy to it } } ?: (null to emptyPreferences())
+                    val (copy, preferences) = backups.copies().firstNotNullOfOrNull { copy -> readCopy(copy)?.let { copy to it } } ?: (null to emptyPreferences())
                     recovered(copy?.lastModified())
                     preferences
                 },
@@ -64,18 +64,20 @@ class BackedUpPreferences private constructor(
         private fun putBack(backups: FileBackups, recovered: (Long?) -> Unit) {
             val copies = backups.copies().ifEmpty { return }
             if (copies.first().length() == 0L) return
-            val copy = copies.firstOrNull { read(it) != null } ?: return
+            val copy = copies.firstOrNull { readCopy(it) != null } ?: return
             val madeAt = copy.lastModified()
             runCatching { backups.file.writeWhole(copy.readBytes()) }.onSuccess { recovered(madeAt) }
         }
 
-        /** What [copy] holds, or null when it's damaged too. Read by a store of its own, from a file of its own. */
-        private fun read(copy: File): Preferences? {
+        private fun readCopy(copy: File): Preferences? = read(copy) { it.data.first() }
+
+        /** What [use] makes of [copy], or null when it's damaged too. Read by a store of its own, from a file of its own. */
+        internal fun <T : Any> read(copy: File, use: suspend (DataStore<Preferences>) -> T): T? {
             val job = SupervisorJob()
             val tmp = File.createTempFile("reading", ".preferences_pb", copy.parentFile)
             return try {
                 copy.copyTo(tmp, overwrite = true)
-                runBlocking { PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { tmp }.data.first() }
+                runBlocking { use(PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { tmp }) }
             } catch (_: Exception) {
                 null
             } finally {

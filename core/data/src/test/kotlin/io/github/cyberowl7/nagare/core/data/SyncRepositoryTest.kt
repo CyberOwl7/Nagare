@@ -5,10 +5,12 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.db.PendingSyncEntity
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
@@ -65,8 +67,12 @@ class SyncRepositoryTest {
     private var failAuth = false
     /** A media id whose saves AniList refuses (a validation error), as it would every time. */
     private var refuse: Int? = null
+    /** What AniList answers a list request with, instead of [remote]'s list. */
+    private var listAnswer: String? = null
     /** AniList answers saves with a server error, as during an outage. */
     private var savesDown = false
+    /** Called before a list replaces the library. */
+    private var safetyCopy: suspend () -> Unit = {}
     /** The scoreRaw each save sent, oldest first (null when it sent none). */
     private val sentScores = mutableListOf<Int?>()
 
@@ -98,6 +104,7 @@ class SyncRepositoryTest {
                         remote[mediaId.toInt()] = Triple(id, status, progress.toInt())
                         MockResponse(body = """{"data":{"SaveMediaListEntry":${entryJson(mediaId.toInt())}}}""")
                     }
+                    "MediaListCollection" in body && listAnswer != null -> MockResponse(body = listAnswer!!)
                     "MediaListCollection" in body -> MockResponse(
                         body = """{"data":{"MediaListCollection":{"lists":[{"entries":[${remote.keys.joinToString(",") { entryJson(it) }}]}]}}}""",
                     )
@@ -124,7 +131,7 @@ class SyncRepositoryTest {
         val aniList = AniListClient(OkHttpClient(), { accounts.token() }, server.url("/"))
         val catalog = CatalogRepository(aniList, db.animeDao())
         library = LibraryRepository(db, db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, HistoryRepository(db.watchEventDao(), catalog, aniList, accounts)) { syncRequests++ }
-        sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog) { syncRequests++ }
+        sync = SyncRepository(aniList, db, accounts, db.libraryDao(), db.syncDao(), catalog, { safetyCopy() }) { syncRequests++ }
         accountRepo = AccountRepository(accounts, aniList, settings, { syncRequests++ }, { sync }, "1234")
         activity = ActivityRepository(db.libraryDao(), db.progressDao(), db.animeDao(), catalog, aniList, settings, scope)
     }
@@ -600,5 +607,116 @@ class SyncRepositoryTest {
         assertThat(entry.remoteId).isNull()
         assertThat(db.syncDao().pending()).isEmpty()
     }
-}
 
+    /** [count] shows on both sides, as after a sync. */
+    private suspend fun synced(count: Int) = (1..count).forEach {
+        db.libraryDao().upsert(LibraryEntryEntity(it, "CURRENT", 2, null, 1, remoteId = 100L + it, everSynced = true))
+        remote[it] = Triple(100L + it, "CURRENT", 2)
+    }
+
+    private suspend fun libraryIds() = db.libraryDao().getAll().map { it.anilistId }
+
+    @Test
+    fun `an answer with parts missing removes nothing`() = runBlocking<Unit> {
+        login()
+        synced(4)
+        val first = entryJson(1)
+        for (answer in listOf(
+            """{"data":{"MediaListCollection":{"lists":[{"entries":[$first]},{"entries":null}]}}}""",
+            """{"data":{"MediaListCollection":{"lists":[{"entries":[$first]},null]}}}""",
+            """{"data":{"MediaListCollection":{"lists":[{"entries":[$first,null]}]}}}""",
+            """{"errors":[{"message":"Internal Server Error","status":500}],"data":{"MediaListCollection":{"lists":[{"entries":[$first]}]}}}""",
+        )) {
+            listAnswer = answer
+            runCatching { sync.sync() }
+            assertWithMessage(answer).that(libraryIds()).containsExactly(1, 2, 3, 4)
+            runCatching { sync.downloadFromAniList(ListImport.Mode.REPLACE) }
+            assertWithMessage(answer).that(libraryIds()).containsExactly(1, 2, 3, 4)
+        }
+    }
+
+    @Test
+    fun `a show AniList sends in a form Nagare can't read stays in the library`() = runBlocking<Unit> {
+        login()
+        synced(4)
+        val unread = """{"id":102,"mediaId":2,"status":"CURRENT","progress":2,"media":null}"""
+        val unknownStatus = """{"id":103,"mediaId":3,"status":"SOMEDAY","progress":2,"media":${media(3)}}"""
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${entryJson(1)},$unread,$unknownStatus]}]}}}"""
+        sync.sync()
+        assertThat(libraryIds()).containsExactly(1, 2, 3) // 4 is gone from AniList
+        sync.downloadFromAniList(ListImport.Mode.REPLACE)
+        assertThat(libraryIds()).containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `a list that lost most of its shows at once doesn't empty the library`() = runBlocking<Unit> {
+        login()
+        synced(30)
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[]}}}"""
+        sync.sync()
+        assertThat(libraryIds()).hasSize(30)
+        assertThat(accounts.syncStatus.first().notice).contains("30 shows")
+        assertThat(accounts.syncStatus.first().lastError).isNull()
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${(1..15).joinToString(",") { entryJson(it) }}]}]}}}"""
+        sync.sync()
+        assertThat(libraryIds()).hasSize(30)
+        // Nor after an answer that says nothing about them, or once most of them are back there.
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${entryJson(1)}]},null]}}}"""
+        sync.sync()
+        assertThat(accounts.syncStatus.first().notice).isNotNull()
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${(1..28).joinToString(",") { entryJson(it) }}]}]}}}"""
+        sync.sync()
+        assertThat(libraryIds()).hasSize(30)
+        assertThat(accounts.syncStatus.first().notice).contains("2 shows")
+        // Asked for by hand, it does.
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${(1..15).joinToString(",") { entryJson(it) }}]}]}}}"""
+        sync.downloadFromAniList(ListImport.Mode.REPLACE)
+        assertThat(libraryIds()).hasSize(15)
+        assertThat(accounts.syncStatus.first().notice).isNull()
+        // A few at a time are removals made on the website.
+        listAnswer = """{"data":{"MediaListCollection":{"lists":[{"entries":[${(1..12).joinToString(",") { entryJson(it) }}]}]}}}"""
+        sync.sync()
+        assertThat(libraryIds()).hasSize(12)
+        assertThat(accounts.syncStatus.first().notice).isNull()
+    }
+
+    @Test
+    fun `nothing is replaced without a copy of the library`() = runBlocking<Unit> {
+        login()
+        synced(2)
+        remote.remove(2)
+        var copied = emptyList<Int>()
+        safetyCopy = { throw IOException("No space left on device") }
+        for (replace in listOf<suspend () -> Unit>({ sync.downloadFromAniList(ListImport.Mode.REPLACE) }, { sync.importFrom("Someone", ListImport.Mode.REPLACE) })) {
+            assertThat(runCatching { replace() }.exceptionOrNull()).hasMessageThat().contains("nothing was replaced (No space left on device)")
+            assertThat(libraryIds()).containsExactly(1, 2)
+        }
+        safetyCopy = { copied = libraryIds() }
+        sync.downloadFromAniList(ListImport.Mode.REPLACE)
+        assertThat(copied).containsExactly(1, 2)
+        assertThat(libraryIds()).containsExactly(1)
+    }
+
+    @Test
+    fun `logging in without knowing the last account merges a library that was synced`() = runBlocking<Unit> {
+        // As after Android moved Nagare to a new phone: the library came along, the login didn't.
+        synced(2)
+        remote.clear()
+        remote[1] = Triple(500, "COMPLETED", 12)
+        db.syncDao().upsert(PendingSyncEntity(1, PendingSyncEntity.SAVE, 1)) // sent long ago, from the old phone
+        accountRepo.loginWithToken("b".repeat(40))
+        sync.sync()
+        assertThat(libraryIds()).containsExactly(1, 2)
+        assertThat(remote[1]).isEqualTo(Triple(500L, "COMPLETED", 12))
+        assertThat(db.libraryDao().get(1)!!.progress).isEqualTo(12)
+        assertThat(remote[2]?.third).isEqualTo(2)
+    }
+
+    @Test
+    fun `a position saved while the clock was wrong doesn't block later ones`() = runBlocking<Unit> {
+        val nextYear = System.currentTimeMillis() + 365L * 24 * 3_600_000
+        library.savePlayback(show, 1, positionMs = 600_000, durationMs = 1_440_000, streamKey = null, at = nextYear)
+        library.savePlayback(show, 1, positionMs = 900_000, durationMs = 1_440_000, streamKey = null)
+        assertThat(library.progressFor(1, 1)!!.positionMs).isEqualTo(900_000)
+    }
+}

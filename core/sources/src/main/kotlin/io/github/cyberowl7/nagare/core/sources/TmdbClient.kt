@@ -2,8 +2,10 @@ package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.model.IdMapping
 import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.MAX_BODY_BYTES
 import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -58,7 +60,7 @@ class TmdbClient(
             .build()
         val root = http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} from TMDB")
-            json.parseToJsonElement(response.body.string()).jsonObject
+            json.parseToJsonElement(response.limitedString(MAX_BODY_BYTES)).jsonObject
         }
         return listOf("tv_results", "movie_results").firstNotNullOfOrNull { list ->
             (root[list] as? JsonArray)?.firstOrNull()?.jsonObject?.backdrop()

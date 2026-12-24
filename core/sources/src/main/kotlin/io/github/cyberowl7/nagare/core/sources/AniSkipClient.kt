@@ -3,8 +3,10 @@ package io.github.cyberowl7.nagare.core.sources
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.MAX_BODY_BYTES
 import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.double
 import io.github.cyberowl7.nagare.core.net.obj
 import io.github.cyberowl7.nagare.core.net.string
@@ -43,7 +45,7 @@ class AniSkipClient(
             // 404 is AniSkip's "no skip times for this episode".
             if (response.code == 404) return@await emptyList()
             if (!response.isSuccessful) throw HttpException(response.code, "AniSkip: HTTP ${response.code}")
-            parse(response.body.string())
+            parse(response.limitedString(MAX_BODY_BYTES))
         }
         cache[key] = segments
         return segments

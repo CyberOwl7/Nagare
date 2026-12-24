@@ -1,8 +1,10 @@
 package io.github.cyberowl7.nagare.core.sources
 
 import io.github.cyberowl7.nagare.core.net.HttpException
+import io.github.cyberowl7.nagare.core.net.MAX_BODY_BYTES
 import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
+import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.bool
 import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
@@ -44,7 +46,7 @@ class GitHubReleaseClient(
         return http.newCall(request).await { response ->
             if (response.code == 404) return@await null
             if (!response.isSuccessful) throw HttpException(response.code, "GitHub: HTTP ${response.code}")
-            parse(response.body.string())
+            parse(response.limitedString(MAX_BODY_BYTES))
         }
     }
 

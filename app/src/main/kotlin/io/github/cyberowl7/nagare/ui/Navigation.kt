@@ -33,6 +33,7 @@ import io.github.cyberowl7.nagare.ui.settings.SettingsLinks
 import io.github.cyberowl7.nagare.ui.settings.SettingsPage
 import io.github.cyberowl7.nagare.ui.settings.SettingsPageScreen
 import io.github.cyberowl7.nagare.ui.settings.SettingsScreen
+import io.github.cyberowl7.nagare.ui.settings.SourceSetupScreen
 import kotlinx.serialization.Serializable
 
 @Serializable object HomeRoute
@@ -42,6 +43,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class SettingsPageRoute(val page: String, val section: String? = null)
 @Serializable object ScheduleRoute
 @Serializable data class AddonsRoute(val installUrl: String? = null)
+
+/** What Nagare needs before anything plays, and adding it: on a first launch, and wherever a source is missing. */
+@Serializable object SourceSetupRoute
 @Serializable object AniListRoute
 @Serializable object NetworksRoute
 @Serializable object AniListLoginRoute
@@ -86,7 +90,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
             browse = { kind, genre -> nav.go(BrowseRoute(kind.name, genre)) },
             openSettings = openSettings,
             openSchedule = { nav.go(ScheduleRoute) },
-            addSources = { nav.go(AddonsRoute()) },
+            addSources = { nav.go(SourceSetupRoute) },
             openAniList = { nav.go(AniListRoute) },
             openDownloads = { nav.go(DownloadsRoute) },
         )
@@ -137,6 +141,11 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
         composable<DownloadsRoute> { Page({ nav.back() }) { DownloadsScreen(onBack = { nav.back() }, onPlay = play) } }
         composable<NetworksRoute> { Page({ nav.back() }) { NetworksScreen(onBack = { nav.back() }) } }
         composable<AddonsRoute> { Page({ nav.back() }) { AddonsScreen(onBack = { nav.back() }) } }
+        composable<SourceSetupRoute> {
+            Page({ nav.back() }) {
+                SourceSetupScreen(onDone = { nav.back() }, onRestoreBackup = { nav.go(SettingsPageRoute(SettingsPage.BACKUP.name)) })
+            }
+        }
         composable<AniListRoute> { Page({ nav.back() }) { AniListScreen(onBack = { nav.back() }, onOpenLogin = { nav.go(AniListLoginRoute) }) } }
         composable<AniListLoginRoute> { Page({ nav.back() }) { AniListLoginScreen(onDone = { nav.back() }) } }
         composable<DetailsRoute> {
@@ -144,7 +153,7 @@ fun NagareNavHost(nav: NavHostController, settings: AppSettings, continueShow: U
             Page({ nav.back() }) {
                 DetailsScreen(
                     onBack = { nav.back() },
-                    onAddSources = { nav.go(AddonsRoute()) },
+                    onAddSources = { nav.go(SourceSetupRoute) },
                     onOpen = openDetails,
                     onGenre = { nav.go(BrowseRoute(BrowseKind.GENRE.name, it)) },
                     // Switching seasons replaces the page instead of stacking one page per season.

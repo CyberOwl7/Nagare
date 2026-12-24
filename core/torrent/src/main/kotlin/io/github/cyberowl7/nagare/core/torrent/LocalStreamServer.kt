@@ -15,7 +15,10 @@ import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Minimal HTTP/1.1 server on the loopback interface that serves registered [RangeSource]s with byte-range
@@ -39,7 +42,10 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
         val socket = ServerSocket(0, 50, bindAddress)
         server = socket
         port = socket.localPort
-        val executor = Executors.newCachedThreadPool { r -> Thread(r, "nagare-http").apply { isDaemon = true } }
+        // A thread for each connection, and one that accepts them. Limited, as any app on the phone can connect.
+        val executor = ThreadPoolExecutor(0, MAX_CONNECTIONS + 1, 60, TimeUnit.SECONDS, SynchronousQueue()) { r ->
+            Thread(r, "nagare-http").apply { isDaemon = true }
+        }
         pool = executor
         executor.execute {
             while (!socket.isClosed) {
@@ -56,7 +62,11 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                     }
                     continue
                 }
-                executor.execute { handle(client) }
+                try {
+                    executor.execute { handle(client) }
+                } catch (_: RejectedExecutionException) { // too many, or stopped
+                    runCatching { client.close() }
+                }
             }
         }
     }
@@ -95,6 +105,7 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
                 while (true) {
                     val line = readLine(input) ?: return
                     if (line.isEmpty()) break
+                    if (headers.size >= MAX_HEADERS) throw IOException("Too many headers")
                     val i = line.indexOf(':')
                     if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
                 }
@@ -194,6 +205,10 @@ class LocalStreamServer(private val bindAddress: InetAddress = IPV4_LOOPBACK) {
     }
 
     companion object {
+        /** Far more than the player and the readers next to it open at once. */
+        private const val MAX_CONNECTIONS = 64
+        private const val MAX_HEADERS = 64
+
         /** Sent by a side reader (chapters) of a stream the player is playing: see [RangeSource.peek]. */
         const val PASSIVE_HEADER = "X-Nagare-Passive"
 

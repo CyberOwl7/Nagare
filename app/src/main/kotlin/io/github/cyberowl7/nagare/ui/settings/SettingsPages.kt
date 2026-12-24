@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -640,7 +642,7 @@ private fun UpdateRow(vm: SettingsViewModel) {
     }
 }
 
-/** Settings → Data: a full backup to a file, a restore from one, and undoing the last restore. */
+/** Settings → Data: a full backup to a file, a restore from one or from an automatic copy, and undoing the last restore. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackupRows(vm: SettingsViewModel) {
@@ -650,6 +652,8 @@ private fun BackupRows(vm: SettingsViewModel) {
     val ready by vm.restoreReady.collectAsStateWithLifecycle()
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }
     var confirmUndo by remember { mutableStateOf(false) }
+    var chooseCopy by remember { mutableStateOf(false) }
+    val copies by vm.databaseCopies.collectAsStateWithLifecycle(emptyList())
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let(vm::exportBackup) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmRestore = uri }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -658,15 +662,16 @@ private fun BackupRows(vm: SettingsViewModel) {
                 "Not the AniList login (it stays on this phone). Any later Nagare restores it. Keep the file to yourself: " +
                 "addon addresses can have your debrid key in them.",
         )
-        val automatic by vm.autoBackupAt.collectAsStateWithLifecycle(null)
         QuietText(
-            "Nagare also keeps automatic copies on this phone, and goes back to them by itself if its data gets damaged." +
-                automatic?.let { " Last one: ${LocalFormats.current.dateTime(it)}." }.orEmpty(),
+            "Nagare also keeps automatic copies on this phone, and goes back to them by itself if its data gets damaged. " +
+                "You can go back to one too, say when shows went missing." +
+                copies.firstOrNull()?.let { " Last one: ${LocalFormats.current.dateTime(it.madeAt)}." }.orEmpty(),
             Modifier.padding(top = 4.dp),
         )
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !busy, onClick = { save.launch("nagare-backup-${LocalDate.now()}.zip") }) { Text("Back up") }
             OutlinedButton(enabled = !busy, onClick = { open.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Restore…") }
+            if (copies.isNotEmpty()) OutlinedButton(enabled = !busy, onClick = { chooseCopy = true }) { Text("Automatic copies…") }
             if (canUndo) OutlinedButton(enabled = !busy, onClick = { confirmUndo = true }) { Text("Undo last restore") }
         }
     }
@@ -677,6 +682,25 @@ private fun BackupRows(vm: SettingsViewModel) {
             text = { Text("It replaces the library, history, addons and settings here. What's here now is kept until the next restore, so this can be undone.") },
             confirmButton = { TextButton(onClick = { confirmRestore = null; vm.restoreBackup(uri) }) { Text("Restore") } },
             dismissButton = { TextButton(onClick = { confirmRestore = null }) { Text("Cancel") } },
+        )
+    }
+    if (chooseCopy) {
+        SlideAlertDialog(
+            onDismissRequest = { chooseCopy = false },
+            title = { Text("Go back to a copy") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("It replaces the library, history and addons here; the settings stay. What's here now is kept until the next restore, so this can be undone.")
+                    for (copy in copies) {
+                        SettingRow(
+                            LocalFormats.current.dateTime(copy.madeAt),
+                            (if (copy.shows == 1) "1 show" else "${copy.shows} shows") + if (copy.beforeReplace) ", before a list replaced the library" else "",
+                            Modifier.clickable { chooseCopy = false; vm.restoreCopy(copy) },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseCopy = false }) { Text("Cancel") } },
         )
     }
     if (confirmUndo) {

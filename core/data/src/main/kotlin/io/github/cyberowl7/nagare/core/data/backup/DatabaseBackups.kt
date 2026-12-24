@@ -11,6 +11,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+/** A copy of the database ([file]) from [madeAt], with [shows] in its library. */
+data class DatabaseCopy(val file: File, val madeAt: Long, val shows: Int, val beforeReplace: Boolean)
+
+/** Makes a copy of the library to go back to, before most of it may be replaced. Throws when it can't. */
+fun interface SafetyCopy {
+    suspend fun make()
+}
+
 /**
  * Automatic copies of the database, each checked whole, and the way back to them. By itself, Android deletes a damaged
  * database, and Room starts an empty one.
@@ -22,6 +30,9 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
     private val live = context.getDatabasePath(BackupManager.DB_NAME)
     private val copies = FileBackups(live, dir)
 
+    /** The copies made before a list replaced the library. On their own: the others make way for newer ones in time. */
+    private val beforeReplace = FileBackups(File("${live.path}-before-replace"), dir)
+
     /** There while the database is known to be damaged. */
     private val marker = File(dir, "database-damaged")
 
@@ -32,6 +43,17 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
 
     /** When the newest copy was made. */
     fun newestCopyAt(): Long? = copies.copies().firstOrNull()?.lastModified()
+
+    /** Every copy there is, newest first, with what's in it: for the user to go back to one. */
+    @Synchronized
+    fun all(): List<DatabaseCopy> =
+        (copies.copies().map { it to false } + beforeReplace.copies().map { it to true }).mapNotNull { (file, replaced) ->
+            runCatching { DatabaseCopy(file, file.lastModified(), DatabaseFiles.showsIn(file), beforeReplace = replaced) }.getOrNull()
+        }.sortedByDescending { it.madeAt }
+
+    /** Copies the database before a list replaces the library. Throws when that fails: then nothing may be replaced. */
+    @Synchronized
+    fun keepBeforeReplace(db: NagareDatabase) = copy(db, beforeReplace)
 
     /** Copies the database, unless it hasn't changed since the newest copy, or that one is younger than [minAgeMs]. */
     @Synchronized
@@ -47,7 +69,7 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
         // Twice before it's believed: the copy itself may have gone wrong.
         repeat(2) {
             try {
-                return copy(db)
+                return copy(db, copies)
             } catch (e: BackupException) {
                 Log.w(TAG, "The database's copy is damaged", e)
             }
@@ -56,7 +78,7 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
         if (newest != null) markDamaged()
     }
 
-    private fun copy(db: NagareDatabase) = copies.keep { target ->
+    private fun copy(db: NagareDatabase, to: FileBackups) = to.keep { target ->
         try {
             DatabaseFiles.snapshot(db, live, target)
         } finally {
@@ -72,8 +94,12 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
         keep(db)
     }
 
+    /** A restore replaced the database. What was there is kept for an undo, so that needs no copy; older ones stay. */
+    fun forgetNewest() = copies.forgetNewest()
+
     fun forget() {
         copies.forget()
+        beforeReplace.forget()
         File(dir, DAMAGED).deleteRecursively()
     }
 
@@ -100,7 +126,7 @@ class DatabaseBackups internal constructor(context: Context, private val dir: Fi
             return
         }
         val next = File(live.path + ".next")
-        val copy = copies.copies().firstOrNull { copy ->
+        val copy = (copies.copies() + beforeReplace.copies()).firstOrNull { copy ->
             try {
                 DatabaseFiles.sideFiles(next).forEach { it.delete() } // of a copy that failed before
                 copy.copyTo(next, overwrite = true)

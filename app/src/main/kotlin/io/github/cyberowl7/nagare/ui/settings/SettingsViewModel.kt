@@ -25,6 +25,8 @@ import io.github.cyberowl7.nagare.core.data.backup.AutoBackupRunner
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.backup.BackupException
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
+import io.github.cyberowl7.nagare.core.data.backup.DatabaseCopy
+import io.github.cyberowl7.nagare.core.data.backup.SourceList
 import java.io.IOException
 import coil3.SingletonImageLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -145,15 +147,15 @@ class SettingsViewModel @Inject constructor(
     private val _canUndoRestore = MutableStateFlow(backups.canUndo())
     val canUndoRestore: StateFlow<Boolean> = _canUndoRestore.asStateFlow()
 
-    /** When the last automatic copy of the database was made; null when there's none yet. */
-    val autoBackupAt: Flow<Long?> = flow { emit(autoBackups.database.newestCopyAt()) }.flowOn(Dispatchers.IO)
+    /** The automatic copies of the database, newest first. */
+    val databaseCopies: Flow<List<DatabaseCopy>> = flow { emit(autoBackups.database.all()) }.flowOn(Dispatchers.IO)
 
     private val _backupBusy = MutableStateFlow(false)
     val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
 
     fun exportBackup(uri: Uri) = backupJob {
-        val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file")
-        out.use { backups.export(it, "${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})") }
+        val files = context.contentResolver
+        backups.exportTo("${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})", { files.openOutputStream(uri, "wt") }, { files.openInputStream(uri) })
         _messages.value = "Backup saved"
     }
 
@@ -163,6 +165,12 @@ class SettingsViewModel @Inject constructor(
         val made = if (manifest.createdAt > 0) AppFormats.from(repo.current(), context).dateTime(manifest.createdAt) else "an unknown date"
         _restoreReady.value = "The backup from $made (Nagare ${manifest.appVersion.ifBlank { "?" }}) is checked. " +
             "Nagare restarts to put it in place; what's here now is kept, so the restore can be undone."
+    }
+
+    fun restoreCopy(copy: DatabaseCopy) = backupJob {
+        backups.stageCopy(copy)
+        _restoreReady.value = "The copy from ${AppFormats.from(repo.current(), context).dateTime(copy.madeAt)} is checked. " +
+            "Nagare restarts to put it in place; what's here now is kept, so this can be undone."
     }
 
     fun undoRestore() = backupJob {
@@ -208,29 +216,73 @@ class SettingsViewModel @Inject constructor(
 /** Bytes on disk per cache, as the Settings page shows them. */
 data class DiskUsage(val episodes: Long = 0, val images: Long = 0, val debugLog: Long = 0)
 
-data class AddonsState(val addons: List<Addon> = emptyList(), val adding: Boolean = false, val error: String? = null)
+data class AddonsState(
+    val addons: List<Addon> = emptyList(),
+    /** An addon is being checked, or a list of them read or written. */
+    val adding: Boolean = false,
+    /** Why the link in the field couldn't be added. */
+    val error: String? = null,
+    /** How the last add, import or export went. */
+    val notice: SourceNotice? = null,
+    /** False until the stored addons arrive. */
+    val loaded: Boolean = false,
+) {
+    /** Episodes can play: an addon that's on gives streams for them. */
+    val ready: Boolean get() = addons.any { it.enabled && it.providesAnime }
+}
 
 @HiltViewModel
 class AddonsViewModel @Inject constructor(
     private val repo: AddonRepository,
+    @param:ApplicationContext private val context: Context,
     savedState: androidx.lifecycle.SavedStateHandle,
 ) : ViewModel() {
     private val local = MutableStateFlow(AddonsState())
-    val state: StateFlow<AddonsState> = combine(local, repo.addons) { l, list -> l.copy(addons = list) }
+    val state: StateFlow<AddonsState> = combine(local, repo.addons) { l, list -> l.copy(addons = list, loaded = true) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AddonsState())
 
     /** Prefilled from a stremio:// link the user opened. */
     val initialUrl: String = savedState.get<String>("installUrl").orEmpty()
 
     fun add(url: String, onDone: () -> Unit) {
-        if (url.isBlank()) return
-        local.value = local.value.copy(adding = true, error = null)
+        if (url.isBlank() || local.value.adding) return
+        local.value = local.value.copy(adding = true, error = null, notice = null)
         viewModelScope.launch {
             local.value = attempt {
-                repo.add(url)
+                val addon = repo.add(url)
                 onDone()
-                local.value.copy(adding = false)
+                local.value.copy(adding = false, notice = SourceNotice.added(addon))
             }.getOrElse { local.value.copy(adding = false, error = it.message ?: "Couldn't add this addon") }
+        }
+    }
+
+    /** Saves the sources to the file at [uri], for [import] on another install. */
+    fun export(uri: Uri) = fileJob("Couldn't save the list") {
+        val text = repo.export()
+        withContext(Dispatchers.IO) {
+            val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file")
+            out.use { it.write(text.encodeToByteArray()) }
+        }
+        SourceNotice("Your sources are saved. Keep the file to yourself: links can have your debrid key in them.")
+    }
+
+    fun import(uri: Uri) = fileJob("Couldn't read the list") {
+        val bytes = withContext(Dispatchers.IO) {
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open the file")
+            // One byte over the limit is enough to know the file is too large.
+            input.use { it.buffered().readUpTo(SourceList.MAX_BYTES + 1) }
+        }
+        SourceNotice.imported(repo.import(SourceList.read(bytes)))
+    }
+
+    private fun fileJob(failed: String, block: suspend () -> SourceNotice) {
+        if (local.value.adding) return
+        local.value = local.value.copy(adding = true, error = null, notice = null)
+        viewModelScope.launch {
+            val notice = attempt { block() }.getOrElse { e ->
+                SourceNotice((e as? BackupException)?.message ?: "$failed: ${e.message ?: e.javaClass.simpleName}", problem = true)
+            }
+            local.value = local.value.copy(adding = false, notice = notice)
         }
     }
 

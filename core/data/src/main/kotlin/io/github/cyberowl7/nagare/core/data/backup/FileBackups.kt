@@ -8,8 +8,9 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
- * Automatic copies of [file] in [dir], to go back to when it turns out damaged: the newest, and (with [keepOlder]) an
- * older one, renewed once a day at most, in case the newest can't be read either.
+ * Automatic copies of [file] in [dir], to go back to when it turns out damaged: the newest, and (with [keepOlder]) two
+ * older ones, renewed once a day and once a week at most. They're for when the newest can't be read either, and for
+ * what's only noticed later: a good copy of a library that something emptied is no help.
  */
 class FileBackups(
     val file: File,
@@ -19,9 +20,10 @@ class FileBackups(
 ) {
     private val newest = File(dir, file.name + ".newest")
     private val older = File(dir, file.name + ".older")
+    private val oldest = File(dir, file.name + ".oldest")
 
     /** The copies there are, newest first. Each one's last-modified time is when it was made. */
-    fun copies(): List<File> = listOf(newest, older).filter { it.isFile }
+    fun copies(): List<File> = listOf(newest, older, oldest).filter { it.isFile }
 
     /** Copies [file] as it is now; nothing to do when the newest copy is the same. Only call it with a file known to be good. */
     @Synchronized
@@ -42,11 +44,20 @@ class FileBackups(
             write(tmp)
             tmp.syncToDisk()
             tmp.setLastModified(madeAt)
-            if (keepOlder && newest.isFile && madeAt - older.lastModified() !in 0 until OLDER_MS) newest.moveOver(older)
+            if (keepOlder && newest.isFile && madeAt - older.lastModified() !in 0 until OLDER_MS) {
+                if (older.isFile && madeAt - oldest.lastModified() !in 0 until OLDEST_MS) older.moveOver(oldest)
+                newest.moveOver(older)
+            }
             tmp.moveOver(newest)
         } finally {
             tmp.delete()
         }
+    }
+
+    /** Deletes the newest copy: the file holds something else now, but the older ones may still be wanted. */
+    @Synchronized
+    fun forgetNewest() {
+        newest.delete()
     }
 
     /** Deletes the copies: what they hold isn't to come back. */
@@ -56,6 +67,9 @@ class FileBackups(
     private companion object {
         /** Past this age, the older copy makes way for the one that was the newest. */
         const val OLDER_MS = 24 * 60 * 60_000L
+
+        /** The same for the oldest copy, which makes way for the older one. */
+        const val OLDEST_MS = 7 * OLDER_MS
     }
 }
 

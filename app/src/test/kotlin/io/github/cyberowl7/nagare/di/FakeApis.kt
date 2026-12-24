@@ -82,6 +82,8 @@ object FakeApis {
     val interceptor = Interceptor { chain ->
         val request = chain.request()
         val body = when (request.url.host) {
+            // A stream addon, to add as a source.
+            "addon.test" -> """{"id":"test.addon","name":"Test Addon","version":"1.0.0","types":["series"],"resources":["stream"],"idPrefixes":["kitsu:"]}"""
             "graphql.anilist.co" -> {
                 val sent = Buffer().also { request.body?.writeTo(it) }.readUtf8()
                 val root = json.parseToJsonElement(sent).jsonObject

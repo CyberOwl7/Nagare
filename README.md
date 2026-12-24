@@ -141,8 +141,10 @@ they download, and for keeping track of what you've watched, locally and on AniL
 
 1. Install the APK for your device from the [Releases](../../releases) page. Only `arm64-v8a` is built, which fits nearly all
    phones (not 32-bit or x86 devices).
-2. **Add a stream source:** the gear icon → Stream sources, then paste a Stremio addon manifest URL
-   (`https://…/manifest.json`).
+2. **Add a stream source** (required: no episode plays without one). Nagare comes with none, so find a
+   Stremio-compatible addon that has anime and paste its manifest URL (`https://…/manifest.json`) on the page the
+   first launch opens, or later in the gear icon → Streams → Stremio addons. **Save my sources** there writes the
+   list to a file, and **Import my sources** brings it back after a reinstall.
 3. **Optional: connect AniList** (the gear icon → AniList). The [AniList guide](docs/guides/anilist.md) walks
    through each option:
    - **Log in with AniList** if your build includes a client ID (the APKs on the Releases page do).
@@ -173,6 +175,7 @@ on Linux and macOS (they need [`pwsh`](https://aka.ms/powershell)).
 | | `run.ps1 new-key` | One-time: creates the release signing key (never replaces one) and prints the GitHub secrets to set. |
 | | `scripts/build-libtorrent4j.sh [abi ...]` | Linux x86_64 only, rarely needed: rebuilds libtorrent4j's Android native libraries with thread-safe OpenSSL into `core/torrent/src/main/jniLibs` (committed; upstream's crash the fast disk engine). Run it when the libtorrent4j version changes; its tag must match. About 20-30 minutes per ABI. |
 | | `scripts/build-ffmpeg-decoder.sh [abi ...]` | Linux x86_64 only, rarely needed: rebuilds the FFmpeg audio decoder's native libraries into `app/src/main/jniLibs` (committed; newer than the ones in the Jellyfin decoder, and without their crash on audio that changes its channels). Run it when the media3 version changes; its tag must match. A few minutes for all four ABIs. |
+| | `scripts/build-libass.sh [abi ...]` | Linux x86_64 only, rarely needed: rebuilds the subtitle library (libass with its font libraries) into `app/src/main/jniLibs` (committed; newer than the one in ass-media). Run it when one of them has a security fix: its versions are at the top of the script. A few minutes per ABI. |
 
 **Prerequisites**, checked up front with a clear message:
 - JDK 17+ (21 recommended). On Windows a missing one is installed with winget (Temurin 21), unless a JDK or Android

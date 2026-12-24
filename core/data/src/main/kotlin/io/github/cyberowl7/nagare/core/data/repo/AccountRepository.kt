@@ -86,7 +86,12 @@ class AccountRepository @Inject constructor(
         }
         // Another account: entries still marked as synced with the old one would look removed on the website and be
         // deleted locally, and its queued changes would go to this account. Log out first, as the user would.
-        if (store.storedUserId().let { it != null && it != viewer.id }) sync.get().logout()
+        // Without a record of who it was, it may have been another: the same, but for what's waiting to be sent.
+        when (store.storedUserId()) {
+            viewer.id -> Unit
+            null -> sync.get().forgetLastAccount()
+            else -> sync.get().logout()
+        }
         store.save(token.accessToken, token.expiresAtEpochMs, viewer.id, viewer.name, viewer.avatarUrl)
         syncRequester.requestSync()
         return Account(viewer.id, viewer.name, viewer.avatarUrl, token.expiresAtEpochMs)

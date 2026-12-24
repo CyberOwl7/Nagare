@@ -145,6 +145,7 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
             state.status.lastError?.takeIf { state.status.lastErrorAt > state.status.lastSuccessAt }?.let {
                 QuietText("Last attempt failed: $it", color = MaterialTheme.colorScheme.error)
             }
+            state.status.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (account?.needsReauth == true) {
                 Text(
                     "AniList rejected the saved login (tokens last a year, and can be revoked on the website). " +
@@ -175,7 +176,8 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
                 Text(
                     "Merge: brings in AniList's changes and sends yours, like a normal sync.\n\n" +
                         "Replace: makes this device's library an exact copy of AniList. Changes not yet sent are dropped, " +
-                        "and shows that aren't on your AniList list are removed. Watch positions stay.",
+                        "and shows that aren't on your AniList list are removed. Watch positions stay, and a copy of the " +
+                        "library as it was goes to Settings, Backup and history, Automatic copies.",
                 )
             },
             confirmButton = {
@@ -345,11 +347,28 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
         if (!state.loggedIn) {
             SwitchRow("Keep importing every few hours", follow) { follow = it }
         }
+        var confirmReplace by remember { mutableStateOf(false) }
+        fun import(mode: ListImport.Mode) = vm.import(user, mode, follow && !state.loggedIn)
         Button(
-            onClick = { vm.import(user, if (replace) ListImport.Mode.REPLACE else ListImport.Mode.MERGE, follow && !state.loggedIn) },
+            onClick = { if (replace) confirmReplace = true else import(ListImport.Mode.MERGE) },
             enabled = user.isNotBlank() && state.busy == null,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) { Text("Import") }
+        if (confirmReplace) {
+            SlideAlertDialog(
+                onDismissRequest = { confirmReplace = false },
+                title = { Text("Replace your library?") },
+                text = {
+                    Text(
+                        "It becomes a copy of ${user.trim()}'s list, and shows that aren't on it are removed" +
+                            (if (state.loggedIn) ", from your AniList account too. " else ". ") +
+                            "A copy of the library as it is now goes to Settings, Backup and history, Automatic copies.",
+                    )
+                },
+                confirmButton = { TextButton(onClick = { confirmReplace = false; import(ListImport.Mode.REPLACE) }) { Text("Replace") } },
+                dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
+            )
+        }
     }
 }
 
