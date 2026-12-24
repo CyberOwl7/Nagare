@@ -577,7 +577,8 @@ private fun LazyListScope.aboutPage(vm: SettingsViewModel, s: AppSettings, disk:
     item(key = "About") {
         SectionCard("Nagare") {
             CardNote(
-                "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID}) · GPL-3.0\n" +
+                "Nagare ${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})\n" +
+                    "Copyright (C) 2026 CyberOwl7. Free software under the GNU GPL, version 3 or later, with no warranty.\n" +
                     "Nagare doesn't host or index any content. It plays streams from the sources you add; " +
                     "make sure you're allowed to access what you stream where you live.\n" +
                     "This product uses the TMDB API but is not endorsed or certified by TMDB.",

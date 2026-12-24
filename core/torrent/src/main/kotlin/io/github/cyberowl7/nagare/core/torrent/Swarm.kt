@@ -7,11 +7,10 @@ package io.github.cyberowl7.nagare.core.torrent
 object Swarm {
     /**
      * Open trackers announced to alongside the ones the addon sent. Addons often send only one or two; more
-     * trackers find more of the swarm in the first seconds, before DHT and peer exchange catch up. The anime
-     * trackers (nyaa, moeking) are included: most anime releases start there.
+     * trackers find more of the swarm in the first seconds, before DHT and peer exchange catch up. General
+     * trackers, not a torrent site's own (owner): an addon or magnet link that names one still gets it.
      */
     val PUBLIC_TRACKERS = listOf(
-        "http://nyaa.tracker.wf:7777/announce",
         "udp://tracker.opentrackr.org:1337/announce",
         "http://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",

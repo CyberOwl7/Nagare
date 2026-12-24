@@ -1,6 +1,7 @@
-Nagare is free software under the GNU General Public License 3.0 (LICENSE). It contains the software below, each part
-under its own licence. The source of Nagare, with the scripts that build its native libraries, is at
-https://github.com/CyberOwl7/Nagare.
+Nagare is Copyright (C) 2026 CyberOwl7 and free software under the GNU General Public License, version 3 or (at your
+option) any later version (LICENSE), with no warranty. It contains the software below, each part under its own licence,
+and as a whole is under version 3, as the Jellyfin decoder is. The source of Nagare, with the scripts that build its
+native libraries, is at https://github.com/CyberOwl7/Nagare.
 
 ================================================================================
 FFmpeg 8.1.4 (audio decoders), LGPL-2.1-or-later
