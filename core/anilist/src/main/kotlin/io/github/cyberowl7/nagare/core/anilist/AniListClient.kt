@@ -18,6 +18,7 @@ import io.github.cyberowl7.nagare.core.net.await
 import io.github.cyberowl7.nagare.core.net.bool
 import io.github.cyberowl7.nagare.core.net.double
 import io.github.cyberowl7.nagare.core.net.int
+import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.long
 import io.github.cyberowl7.nagare.core.net.obj
 import io.github.cyberowl7.nagare.core.net.string
@@ -89,8 +90,15 @@ data class Viewer(val id: Int, val name: String, val avatarUrl: String?)
 /** A list entry as stored on AniList, with the media it belongs to. */
 data class RemoteListEntry(val remoteId: Long, val entry: LibraryEntry, val anime: Anime)
 
+/**
+ * An anime list as AniList sent it. Shows that aren't on it any more are removed from the library, so what's only
+ * missing from the answer has to be told apart: [unread] are the shows whose entry couldn't be read, and unless it's
+ * [whole], any other may be missing too.
+ */
+data class AnimeList(val entries: List<RemoteListEntry>, val unread: Set<Int> = emptySet(), val whole: Boolean = true)
+
 /** Someone's anime list, read by user name. */
-data class UserAnimeList(val user: Viewer, val entries: List<RemoteListEntry>)
+data class UserAnimeList(val user: Viewer, val list: AnimeList)
 
 enum class Season {
     WINTER, SPRING, SUMMER, FALL;
@@ -396,10 +404,10 @@ class AniListClient(
      * a private list needs that user's own login.
      */
     suspend fun animeListOf(userName: String): UserAnimeList {
-        val data = try {
-            query(
+        val answer = try {
+            ask(
                 "query (\$name: String) { MediaListCollection(userName: \$name, type: ANIME) { user { id name avatar { medium } } " +
-                    "lists { entries { id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } } } $MEDIA_FRAGMENT",
+                    "$LIST_FIELDS } } $MEDIA_FRAGMENT",
                 vars { put("name", userName.trim()) },
             )
         } catch (e: AniListAuthException) {
@@ -417,35 +425,39 @@ class AniListClient(
                 },
             )
         }
-        val collection = data.obj("MediaListCollection") ?: throw AniListException("There's no AniList user called $userName")
+        val collection = answer.data.obj("MediaListCollection") ?: throw AniListException("There's no AniList user called $userName")
         val user = collection.obj("user")?.let(::parseUser) ?: Viewer(-1, userName, null)
-        val entries = listsOf(collection)
-            .flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
-            .mapNotNull { parseListEntry(it.jsonObject) }
-            .distinctBy { it.remoteId }
-        return UserAnimeList(user, entries)
+        return UserAnimeList(user, parseList(collection, answer.whole))
     }
 
     private fun parseUser(v: JsonObject) = Viewer(v.int("id")!!, v.string("name") ?: "?", v.obj("avatar")?.string("medium"))
 
     /**
-     * A list collection's lists. An answer without them is a failure, never an empty list (that one has `lists: []`):
-     * a sync would take every show for removed on AniList, and delete it here.
+     * The entries of a list collection, across custom lists, de-duplicated. An answer without lists is a failure, never
+     * an empty list (that one has `lists: []`): a sync would take every show for removed on AniList, and delete it here.
      */
-    private fun listsOf(collection: JsonObject?): JsonArray =
-        collection?.get("lists") as? JsonArray ?: throw AniListException("AniList's answer had no list in it. Try again later.")
+    private fun parseList(collection: JsonObject?, wholeAnswer: Boolean): AnimeList {
+        val lists = collection?.get("lists") as? JsonArray ?: throw AniListException("AniList's answer had no list in it. Try again later.")
+        // Anything null in it is something AniList couldn't get hold of, not something that isn't there.
+        var whole = wholeAnswer
+        val unread = mutableSetOf<Int>()
+        val entries = lists.flatMap { list -> (list as? JsonObject)?.get("entries") as? JsonArray ?: JsonArray(emptyList()).also { whole = false } }
+            .mapNotNull { item ->
+                val entry = item as? JsonObject
+                entry?.let(::parseListEntry).also { if (it == null) entry?.int("mediaId")?.let(unread::add) ?: run { whole = false } }
+            }
+            .distinctBy { it.remoteId }
+        return AnimeList(entries, unread, whole)
+    }
 
-    /** All anime list entries of [userId], across custom lists, de-duplicated. */
-    suspend fun animeList(userId: Int): List<RemoteListEntry> {
-        val data = query(
-            "query (\$userId: Int) { MediaListCollection(userId: \$userId, type: ANIME) { lists { entries { " +
-                "id status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } } } } $MEDIA_FRAGMENT",
+    /** [userId]'s anime list. */
+    suspend fun animeList(userId: Int): AnimeList {
+        val answer = ask(
+            "query (\$userId: Int) { MediaListCollection(userId: \$userId, type: ANIME) { $LIST_FIELDS } } $MEDIA_FRAGMENT",
             vars { put("userId", userId) },
             auth = true,
         )
-        return listsOf(data.obj("MediaListCollection")).flatMap { (it.jsonObject["entries"] as? JsonArray).orEmpty() }
-            .mapNotNull { parseListEntry(it.jsonObject) }
-            .distinctBy { it.remoteId }
+        return parseList(answer.data.obj("MediaListCollection"), answer.whole)
     }
 
     /** [userId]'s latest anime list activities, newest first (what AniList's own history shows). */
@@ -624,7 +636,13 @@ class AniListClient(
     /** AniList couldn't finish the query this time: smaller ones may still get through. */
     private fun isTooMuch(e: IOException) = e is SocketTimeoutException || e is AniListException && e.status in 500..599
 
-    internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): JsonObject {
+    internal suspend fun query(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): JsonObject =
+        ask(query, variables, auth, token).data
+
+    /** The [data] of an answer; it isn't [whole] when AniList reported an error with it, so parts of it may be missing. */
+    private class Answer(val data: JsonObject, val whole: Boolean)
+
+    private suspend fun ask(query: String, variables: JsonObject, auth: Boolean = false, token: String? = null): Answer {
         val stored = if (token == null) tokenProvider() else null
         val sent = token ?: stored
         if (auth && sent == null) throw AniListAuthException("Not logged in")
@@ -638,7 +656,7 @@ class AniListClient(
         }
     }
 
-    private suspend fun send(query: String, variables: JsonObject, token: String?): JsonObject {
+    private suspend fun send(query: String, variables: JsonObject, token: String?): Answer {
         val body = buildJsonObject {
             put("query", query)
             put("variables", variables)
@@ -654,8 +672,8 @@ class AniListClient(
         return if (inBackground()) backgroundSlots.withPermit { fetch() } else fetch()
     }
 
-    private fun parseResponse(response: Response): JsonObject {
-        val text = response.body.string()
+    private fun parseResponse(response: Response): Answer {
+        val text = response.limitedString(MAX_ANSWER_BYTES)
         if (response.code == 429) {
             throw AniListRateLimitException(response.header("Retry-After")?.toLongOrNull() ?: 60)
         }
@@ -670,11 +688,12 @@ class AniListClient(
         }
         if (!response.isSuccessful || root == null) throw AniListException(message ?: "AniList error ${response.code}", status)
         if (message != null && root["data"].isNullish()) throw AniListException(message, status)
-        return root.obj("data") ?: throw AniListException(message ?: "Empty response", status)
+        val data = root.obj("data") ?: throw AniListException(message ?: "Empty response", status)
+        return Answer(data, whole = errors.isNullOrEmpty())
     }
 
     internal fun parseListEntry(o: JsonObject): RemoteListEntry? {
-        val anime = o.obj("media")?.let(::parseMedia) ?: return null
+        val anime = o.obj("media")?.takeIf { it.int("id") != null }?.let(::parseMedia) ?: return null
         val status = ListStatus.parse(o.string("status")) ?: return null
         return RemoteListEntry(
             remoteId = o.long("id") ?: return null,
@@ -736,6 +755,13 @@ class AniListClient(
 
         /** Pages of 50 shows asked for in one library refresh request. */
         internal const val CHUNKS_PER_REQUEST = 4
+
+        /** Most an answer may be. The longest is a whole list, about 2 KB a show. */
+        private const val MAX_ANSWER_BYTES = 64L shl 20
+
+        /** What's asked of a list collection. The show's id is there twice: `media` can be missing, or in a form Nagare can't read. */
+        private const val LIST_FIELDS =
+            "lists { entries { id mediaId status progress score(format: POINT_10_DECIMAL) updatedAt media { ...media } } }"
 
         internal const val MEDIA_FRAGMENT = "fragment media on Media { id idMal title { romaji english native } " +
             "coverImage { extraLarge large color } bannerImage description(asHtml: false) format status episodes " +

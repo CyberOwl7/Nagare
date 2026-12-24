@@ -38,6 +38,8 @@ data class SyncStatus(
     val lastErrorAt: Long = 0,
     /** A public AniList profile whose list is imported regularly while not logged in. */
     val followedUser: String? = null,
+    /** Something about the last sync the user should know, although it went through. */
+    val notice: String? = null,
 )
 
 /** Encrypts small secrets at rest. */
@@ -132,6 +134,7 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         val lastSuccess = longPreferencesKey("sync_last_success")
         val lastError = stringPreferencesKey("sync_last_error")
         val lastErrorAt = longPreferencesKey("sync_last_error_at")
+        val syncNotice = stringPreferencesKey("sync_notice")
         val followedUser = stringPreferencesKey("anilist_followed_user")
         val loginStartedAt = longPreferencesKey("anilist_login_started_at")
     }
@@ -143,11 +146,12 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
     }
 
     val syncStatus: Flow<SyncStatus> = store.data.map { p ->
-        SyncStatus(p[K.lastSuccess] ?: 0, p[K.lastError], p[K.lastErrorAt] ?: 0, p[K.followedUser])
+        SyncStatus(p[K.lastSuccess] ?: 0, p[K.lastError], p[K.lastErrorAt] ?: 0, p[K.followedUser], p[K.syncNotice])
     }
 
-    suspend fun recordSuccess(now: Long = System.currentTimeMillis()) = store.edit {
+    suspend fun recordSuccess(notice: String? = null, now: Long = System.currentTimeMillis()) = store.edit {
         it[K.lastSuccess] = now
+        if (notice != null) it[K.syncNotice] = notice else it.remove(K.syncNotice)
         it.remove(K.lastError)
         it.remove(K.lastErrorAt)
     }
@@ -200,6 +204,6 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
     }
 
     suspend fun clear() = store.edit { p ->
-        listOf(K.token, K.userId, K.name, K.avatar, K.expires, K.reauth, K.lastSuccess, K.lastError, K.lastErrorAt).forEach { p.remove(it) }
+        listOf(K.token, K.userId, K.name, K.avatar, K.expires, K.reauth, K.lastSuccess, K.lastError, K.lastErrorAt, K.syncNotice).forEach { p.remove(it) }
     }
 }

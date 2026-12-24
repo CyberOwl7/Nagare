@@ -85,6 +85,9 @@ android {
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*", "/META-INF/NOTICE*")
         jniLibs.useLegacyPackaging = false
+        // The app's own libass.so (src/main/jniLibs, from scripts/build-libass.sh) wins over the one ass-media brings: that
+        // has older versions of libass and FreeType, which write past their memory on crafted subtitles and fonts, and
+        // both come with whatever is played. libass's C interface is the same, so ass-kt's libasskt.so works with either.
         // Nagare's own libtorrent4j build keeps its symbol table so native crash reports name the functions; AGP would
         // otherwise strip it, but only on machines with an NDK installed.
         jniLibs.keepDebugSymbols += "**/libtorrent4j.so"
@@ -97,50 +100,6 @@ android {
         warningsAsErrors = false
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
     }
-}
-
-/** Takes one native library out of an AAR, for every ABI, laid out as a jniLibs folder. */
-abstract class LibraryFromAar @Inject constructor(
-    private val archives: ArchiveOperations,
-    private val fs: FileSystemOperations,
-) : DefaultTask() {
-    @get:InputFiles abstract val aar: ConfigurableFileCollection
-
-    @get:Input abstract val library: Property<String>
-
-    @get:OutputDirectory abstract val outputDir: DirectoryProperty
-
-    @TaskAction
-    fun extract() {
-        fs.sync {
-            from(archives.zipTree(aar.singleFile)) {
-                include("jni/*/${library.get()}")
-                eachFile { path = path.removePrefix("jni/") }
-                includeEmptyDirs = false
-            }
-            into(outputDir)
-        }
-    }
-}
-
-// libass 0.17.5, from ass-kt's next version. The 0.17.4 that ass-media 0.5.1 brings writes past its memory on a crafted
-// subtitle file (CVE-2026-61627), and subtitles come with whatever is played. ass-media's own next version needs a
-// newer Media3 than the FFmpeg decoder has a build for. libass's C interface is the same in both (its headers differ in
-// the version number only), so ass-kt 0.5.1's libasskt.so works with either. The app's own native libraries win over a
-// dependency's. Once ass-media brings libass 0.17.5 or newer, this goes.
-val libassAar: Configuration = configurations.create("libassAar") {
-    isCanBeConsumed = false
-    isTransitive = false
-    attributes {
-        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
-        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
-    }
-}
-dependencies { libassAar(libs.ass.kt.libass) }
-
-val extractLibass = tasks.register<LibraryFromAar>("extractLibass") {
-    aar.from(libassAar)
-    library.set("libass.so")
 }
 
 /** Puts the licence files from the repository's root into the APK, for Settings → About → Licences. */
@@ -166,7 +125,6 @@ val licenceAssets = tasks.register<FilesAsAssets>("licenceAssets") {
 
 androidComponents {
     onVariants { variant ->
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(extractLibass, LibraryFromAar::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(licenceAssets, FilesAsAssets::outputDir)
     }
 }

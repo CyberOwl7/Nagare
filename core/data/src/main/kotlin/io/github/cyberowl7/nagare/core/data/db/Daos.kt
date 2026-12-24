@@ -235,6 +235,31 @@ interface SyncDao {
 
     @Query("DELETE FROM pending_sync")
     suspend fun clear()
+
+    /**
+     * After [LibraryDao.forgetRemote]: makes this fit for another account's list, or for a later state of the same one.
+     * A change waiting is merged like the entries, a removal waiting is dropped (at worst the show comes back from the
+     * tracker), as is what another account refused; what was changed off the tracker stays marked so.
+     */
+    @Transaction
+    suspend fun forgetRemote() {
+        forgetWaitingRemote()
+        settleRemovedOffTracker()
+        dropUnsent()
+        forgetRemoteIds()
+    }
+
+    @Query("UPDATE pending_sync SET waiting_everSynced = 0, waiting_remoteId = NULL WHERE waiting_everSynced IS NOT NULL")
+    suspend fun forgetWaitingRemote()
+
+    @Query("UPDATE pending_sync SET operation = '${PendingSyncEntity.LOCAL}', thenLocal = 0 WHERE operation = '${PendingSyncEntity.DELETE}' AND thenLocal = 1")
+    suspend fun settleRemovedOffTracker()
+
+    @Query("DELETE FROM pending_sync WHERE operation IN ('${PendingSyncEntity.DELETE}', '${PendingSyncEntity.REJECTED}')")
+    suspend fun dropUnsent()
+
+    @Query("UPDATE pending_sync SET remoteId = NULL")
+    suspend fun forgetRemoteIds()
 }
 
 @Dao

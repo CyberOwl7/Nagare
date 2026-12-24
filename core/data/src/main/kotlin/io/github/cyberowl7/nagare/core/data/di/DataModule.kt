@@ -16,6 +16,7 @@ import io.github.cyberowl7.nagare.core.data.AccountStore
 import io.github.cyberowl7.nagare.core.data.KeystoreSecretCipher
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.core.data.backup.BackupManager
+import io.github.cyberowl7.nagare.core.data.backup.SafetyCopy
 import io.github.cyberowl7.nagare.core.data.db.AddonDao
 import io.github.cyberowl7.nagare.core.data.db.AnimeDao
 import io.github.cyberowl7.nagare.core.data.db.EpisodeDao
@@ -40,6 +41,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import javax.inject.Qualifier
@@ -66,6 +68,11 @@ object DataModule {
         Room.databaseBuilder(context, NagareDatabase::class.java, BackupManager.DB_NAME)
             .openHelperFactory(backups.database.openHelperFactory())
             .build()
+
+    @Provides
+    fun safetyCopy(db: NagareDatabase, backups: AutoBackups) = SafetyCopy {
+        withContext(Dispatchers.IO) { backups.database.keepBeforeReplace(db) }
+    }
 
     @Provides fun animeDao(db: NagareDatabase): AnimeDao = db.animeDao()
     @Provides fun episodeDao(db: NagareDatabase): EpisodeDao = db.episodeDao()

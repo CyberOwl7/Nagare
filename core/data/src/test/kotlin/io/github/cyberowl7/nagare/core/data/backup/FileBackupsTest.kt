@@ -31,7 +31,7 @@ class FileBackupsTest {
     }
 
     @Test
-    fun `the newest state is kept, and an older one renewed once a day`() {
+    fun `the newest state is kept, with one renewed once a day and one renewed once a week`() {
         backups.keep()
         assertThat(texts()).isEmpty() // nothing to copy yet
         change("1")
@@ -40,15 +40,22 @@ class FileBackupsTest {
         change("3")
         assertThat(texts()).containsExactly("3", "1").inOrder()
         change("4", laterMs = 2 * day)
-        assertThat(texts()).containsExactly("4", "3").inOrder()
+        assertThat(texts()).containsExactly("4", "3", "1").inOrder()
         change("5")
         change("5b")
-        assertThat(texts()).containsExactly("5b", "4").inOrder()
+        assertThat(texts()).containsExactly("5b", "4", "1").inOrder()
         assertThat(backups.copies().first().lastModified()).isEqualTo(now)
         // The same again isn't copied: the copy keeps its age.
         val madeAt = now
         change("5b")
         assertThat(backups.copies().first().lastModified()).isEqualTo(madeAt)
+        // However often it changes, there's one that's days old.
+        for (hour in 1..24 * 30) {
+            change("$hour", laterMs = day / 24)
+            val ages = backups.copies().map { (now - it.lastModified()) / day.toDouble() }
+            assertThat(ages).hasSize(3)
+            if (hour > 24 * 10) assertThat(ages.last()).isAtLeast(1.0)
+        }
     }
 
     @Test

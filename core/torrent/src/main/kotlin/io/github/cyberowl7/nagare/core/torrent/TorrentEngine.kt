@@ -60,6 +60,7 @@ import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -531,7 +532,7 @@ class TorrentEngine(
         // Only the chosen file is downloaded, in order; its first and last pieces first (container headers and indexes).
         val priorities = onlyFile(storage.numFiles(), file.index)
         handle.clearPieceDeadlines() // a reclaimed handle still has the previous reader's deadlines
-        handle.prioritizeFiles(priorities)
+        wantFiles(handle, dir, priorities)
         awaitFilePriorities(handle, priorities)
         // Every piece of it: libtorrent rewrites piece priorities only when file priorities change, and a preload of
         // this file wanted only its start.
@@ -824,7 +825,7 @@ class TorrentEngine(
             }
             synchronized(claimLock) {
                 if (!owns(hash, download)) return@withContext false
-                handle.prioritizeFiles(onlyFile(info.files().numFiles(), file.index))
+                wantFiles(handle, dir, onlyFile(info.files().numFiles(), file.index))
                 handle.prioritizePieces(wholeFile(info, file.index)) // a preload of this file wanted only its start
                 handle.setDownloadLimit(0) // a held-back preload's
                 handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
@@ -946,7 +947,7 @@ class TorrentEngine(
                 val files = onlyFile(storage.numFiles(), file.index)
                 synchronized(claimLock) {
                     if (!owns(hash, preload)) return@launch
-                    handle.prioritizeFiles(files)
+                    wantFiles(handle, File(saveDir, hash), files)
                 }
                 awaitFilePriorities(handle, files)
                 synchronized(claimLock) {
@@ -1249,6 +1250,27 @@ class TorrentEngine(
     private fun findHandle(hash: String): TorrentHandle? {
         val running = sessionOrNull?.takeIf { it.isRunning } ?: return null // a stopped session can't be asked
         return runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { running.find(it) }?.takeIf { it.isValid }
+    }
+
+    /**
+     * Downloads only the files that [priorities] want of the torrent in [dir]. What was fetched of a file while it was
+     * skipped (a batch's next episode) is in libtorrent's part file, and moves into the file now, by whole pieces. With
+     * the last one in there only half fetched, that read past the part file's end and failed: the file stayed skipped,
+     * the torrent stopped, and the stream read zeros or nothing. So the part file is made to end a few pieces later,
+     * which takes no space. What's missing of a half-fetched piece is still fetched, into the file.
+     */
+    private fun wantFiles(handle: TorrentHandle, dir: File, priorities: Array<Priority>) {
+        val margin = 4L * (handle.torrentFile()?.pieceLength() ?: 0)
+        dir.listFiles { f -> f.name.startsWith(".") && f.name.endsWith(".parts") }?.forEach { parts ->
+            runCatching {
+                RandomAccessFile(parts, "rw").use { f ->
+                    // Written, not setLength: libtorrent may be adding to it, and that could cut off what it adds.
+                    f.seek(f.length() + margin)
+                    f.write(0)
+                }
+            }.onFailure { DebugLog.log("torrent") { "couldn't extend the part file: ${it.message}" } }
+        }
+        handle.prioritizeFiles(priorities)
     }
 
     /**

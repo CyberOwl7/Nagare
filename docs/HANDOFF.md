@@ -28,13 +28,13 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   prompt, phone install, the Wi-Fi send prompt, creating a missing release key, release-key password prompts, the
   winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
   push or upload).
-- **Possibly flaky:** `reopening a torrent right after closing it reuses it` timed out once in a full run.
-  `streams with the threaded disk engine, which maps no file into memory` read zeros once in 6 runs of
+- **Possibly flaky:** `streams with the threaded disk engine, which maps no file into memory` read zeros once in 6 runs of
   core:torrent's tests on Linux (2026-12-10), and one of those runs' test JVM died of SIGSEGV; the desktop tests
   use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
-- **Native libraries rebuilt (2026-12-23), untested on a device:** libtorrent4j has OpenSSL 3.5.10, and the app's own
-  `libffmpegJNI.so` (FFmpeg 8.1.4, all four ABIs) replaces the one in Jellyfin's AAR. To check on a phone: a torrent
-  starts, and AC-3, E-AC-3, DTS and TrueHD play. To update: the version pins in `scripts/build-libtorrent4j.sh` and
+- **Native libraries rebuilt (2026-12-23 and 24), untested on a device:** libtorrent4j has OpenSSL 3.5.10, `libass.so` is
+  the app's own build (see Gotchas), and so is `libffmpegJNI.so` (FFmpeg 8.1.4, all four ABIs), in place of the one in
+  Jellyfin's AAR. To check on a phone: a torrent starts, AC-3, E-AC-3, DTS and TrueHD play, and styled subtitles show.
+  To update: the version pins in `scripts/build-libtorrent4j.sh` and
   `scripts/build-ffmpeg-decoder.sh`, then run them on Linux for all four ABIs. They need dl.google.com (NDK), which the
   project's "Default" cloud environment allows.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
@@ -238,6 +238,14 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 - A running sync is never replaced; requests during one add a single follow-up (`SyncScheduler` counts overlapping
   syncs). The pull merges in one transaction; local saves keep the row's sync columns (`LibraryDao.saveKeepingSync`).
   The REPLACE download and the list import each write in one transaction.
+- **What may delete from the library in a sync:** only a show missing from a *whole* answer (`AnimeList.whole`, and not in
+  `unread`), and not when many go at once (`SyncMerge.looksLikeLoss`): then they stay, with `SyncStatus.notice`, until the
+  user replaces the library or logs in again. A REPLACE makes a `SafetyCopy` first, and does nothing without one.
+- **`everSynced` is only true for the account and list of the last sync.** Whatever brings a library in from elsewhere (a
+  restore, an undo, an automatic copy, a login with no record of the last account) must forget it
+  (`LibraryDao.forgetRemote` and `SyncDao.forgetRemote`), or the next sync deletes what AniList doesn't have.
+- Backups are checked by opening them as the next start would (`DatabaseFiles.prepareRestore`, `BackupManager.checkStores`):
+  one Nagare can't start with would close it at every start, before any way to undo. New backed-up stores belong there.
 - `AniListClient.byIds` fetches pages of 50, at most 4 at a time (AniList's burst limit). Settings push torrent
   settings to the engine only when `TorrentSettings` changed, and trim the cache only when its limit went down.
 
@@ -245,11 +253,15 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 
 - **libtorrent4j:** never keep handles or `InfoHash.getV1()` from alerts; they point into freed alert memory
   (SIGSEGV, garbage). Look the handle up from the session and use `getBest()`.
+- **Wanting a file libtorrent skipped so far** goes through `TorrentEngine.wantFiles`, never `prioritizeFiles` itself: a
+  half-fetched piece at the end of the part file made that fail, and the stream read zeros.
 - **Media3 is pinned to 1.8.0** for ass-media 0.5.1 and `org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1`
   (ass-media 0.6.0-rc01 targets Media3 1.11). **`compileSdk` 37.2** because current AndroidX needs it.
-- **`libass.so` isn't ass-media's own:** `extractLibass` (`app/build.gradle.kts`) puts 0.17.5, from ass-kt 0.6.0-rc01, in
-  place of 0.17.4 (CVE-2026-61627). The build warns about the two copies and takes the app's; a later Android Gradle
-  Plugin may refuse. Drop it once ass-media itself brings 0.17.5 or newer.
+- **`libass.so` isn't ass-media's own:** `scripts/build-libass.sh` builds libass 0.17.5 with FreeType 2.15.0 into
+  `app/src/main/jniLibs`, in place of ass-media 0.5.1's libass 0.17.4 (CVE-2026-61627) and FreeType 2.14.3 (heap overflows
+  through a font's own hinting programs, which run on fonts embedded in a video; no ass-kt release has the fix yet). The
+  build warns about the two copies and takes the app's; a later Android Gradle Plugin may refuse. Go back to ass-media's
+  once it brings both versions or newer.
 - **MainActivity is exported, so its intent can be any app's:** `onCreate` strips it after reading it; anything new read
   from an intent goes through `handleIntent`.
 - **Updating Gradle:** the wrapper checks `distributionSha256Sum`, so change it together with the version

@@ -186,6 +186,31 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `an episode whose pieces were half fetched for another one plays`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        // Slow until the other episode is skipped, or it's all there by then.
+        val seeding = seeder!!.find(seeded.info.infoHash())!!
+        seeding.setUploadLimit(20_000)
+        val first = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)
+        seeding.setUploadLimit(0)
+        assertSameBytes(readAll(first.url), seeded.ep2.readBytes())
+        // A piece of the episode that's skipped goes to libtorrent's part file. Cut short, it's as half-fetched ones are.
+        first.handle.piecePriority(3, org.libtorrent4j.Priority.TOP_PRIORITY)
+        withTimeout(20_000) { while (!first.handle.havePiece(3)) kotlinx.coroutines.delay(50) }
+        val parts = File(cache, source.infoHash).listFiles()!!.single { it.name.endsWith(".parts") }
+        java.io.RandomAccessFile(parts, "rw").use { it.setLength(it.length() - 1) }
+
+        e.close(first)
+        val second = e.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)
+        val expected = seeded.ep1.readBytes().also { it[4 * 64 * 1024 - 1] = 0 } // what was cut
+        assertSameBytes(readAll(second.url), expected)
+        e.close(second)
+    }
+
+    @Test
     fun `closing an old stream again leaves the reopened torrent alone`() = runBlocking {
         val seeded = seedBatch()
         val cache = tmp.newFolder("cache")

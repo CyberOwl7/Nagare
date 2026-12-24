@@ -4,8 +4,10 @@ import io.github.cyberowl7.nagare.core.anilist.AniListAuthException
 import io.github.cyberowl7.nagare.core.anilist.AniListClient
 import io.github.cyberowl7.nagare.core.anilist.AniListException
 import io.github.cyberowl7.nagare.core.anilist.AniListRateLimitException
+import io.github.cyberowl7.nagare.core.anilist.AnimeList
 import io.github.cyberowl7.nagare.core.anilist.RemoteListEntry
 import io.github.cyberowl7.nagare.core.data.AccountStore
+import io.github.cyberowl7.nagare.core.data.backup.SafetyCopy
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
@@ -25,7 +27,9 @@ import javax.inject.Singleton
 
 sealed interface SyncOutcome {
     data object NotLoggedIn : SyncOutcome
-    data class Done(val pushed: Int, val pulled: Int) : SyncOutcome
+
+    /** [kept]: shows gone from AniList's list that stayed here, as there were suspiciously many of them. */
+    data class Done(val pushed: Int, val pulled: Int, val kept: Int = 0) : SyncOutcome
 
     /** Not logged in, but a followed public list was imported. */
     data class Imported(val result: ImportResult) : SyncOutcome
@@ -51,6 +55,7 @@ class SyncRepository @Inject constructor(
     private val libraryDao: LibraryDao,
     private val syncDao: SyncDao,
     private val catalog: CatalogRepository,
+    private val safetyCopy: SafetyCopy,
     private val syncRequester: SyncRequester,
 ) {
     private val mutex = Mutex()
@@ -80,7 +85,7 @@ class SyncRepository @Inject constructor(
                 var pushed = push(rejected, holdNeverSynced = true)
                 val pulled = pull(account.userId)
                 pushed += push(rejected, holdNeverSynced = false)
-                SyncOutcome.Done(pushed, pulled)
+                SyncOutcome.Done(pushed, pulled.changed, pulled.kept)
             } catch (e: AniListAuthException) {
                 accounts.markNeedsReauth()
                 throw e
@@ -101,7 +106,8 @@ class SyncRepository @Inject constructor(
 
     /**
      * Downloads the logged-in account's AniList list. [ListImport.Mode.MERGE] is a normal sync; with
-     * [ListImport.Mode.REPLACE] the library becomes an exact copy of AniList and unsynced local edits are dropped.
+     * [ListImport.Mode.REPLACE] the library becomes an exact copy of AniList and unsynced local edits are dropped
+     * (a [SafetyCopy] is made first).
      */
     suspend fun downloadFromAniList(mode: ListImport.Mode): ImportResult {
         if (mode == ListImport.Mode.MERGE) {
@@ -124,28 +130,39 @@ class SyncRepository @Inject constructor(
                     accounts.markNeedsReauth()
                     throw e
                 }
-                catalog.cache(remote.map { it.anime })
+                prepareReplace(remote)
+                catalog.cache(remote.entries.map { it.anime })
                 // One transaction: one commit, and observers see the finished library rather than each step.
                 val plan = db.withTransaction {
-                    ListImport.plan(libraryDao.getAll().map { it.toModel() }, remote.map { it.entry }, ListImport.Mode.REPLACE).also { plan ->
+                    val local = libraryDao.getAll().map { it.toModel() }.filter { it.anilistId !in remote.unread }
+                    ListImport.plan(local, remote.entries.map { it.entry }, ListImport.Mode.REPLACE).also { plan ->
                         syncDao.clear()
                         plan.deletes.forEach { libraryDao.delete(it) }
                         // Every entry is now exactly AniList's, with its remote id.
-                        remote.forEach { libraryDao.upsert(LibraryEntryEntity.from(it.entry, it.remoteId, everSynced = true)) }
+                        remote.entries.forEach { libraryDao.upsert(LibraryEntryEntity.from(it.entry, it.remoteId, everSynced = true)) }
                     }
                 }
-                ImportResult(account.name, remote.size, plan.added, plan.updated, plan.deletes.size)
+                ImportResult(account.name, remote.entries.size, plan.added, plan.updated, plan.deletes.size)
             }
         }
     }
 
+    /** Before the library becomes a copy of [list]: what's missing from an answer with holes in it would be removed. */
+    private suspend fun prepareReplace(list: AnimeList) {
+        if (!list.whole) throw IOException("AniList sent only part of the list, so nothing was replaced. Try again later.")
+        attempt { safetyCopy.make() }.onFailure {
+            throw IOException("Couldn't keep a copy of your library first, so nothing was replaced (${it.message})", it)
+        }
+    }
+
     private suspend fun importLocked(userName: String, mode: ListImport.Mode, loggedIn: Boolean): ImportResult {
-        val list = aniList.animeListOf(userName)
+        val (user, list) = aniList.animeListOf(userName)
+        if (mode == ListImport.Mode.REPLACE) prepareReplace(list)
         catalog.cache(list.entries.map { it.anime })
         val now = System.currentTimeMillis()
         // One transaction: one commit, and observers see the finished library rather than each row.
         val plan = db.withTransaction {
-            val local = libraryDao.getAll().associateBy { it.anilistId }
+            val local = libraryDao.getAll().filter { it.anilistId !in list.unread }.associateBy { it.anilistId }
             val plan = ListImport.plan(local.values.map { it.toModel() }, list.entries.map { it.entry }, mode)
             for (entry in plan.upserts) {
                 libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
@@ -168,7 +185,18 @@ class SyncRepository @Inject constructor(
             plan
         }
         if (loggedIn && plan.changed > 0) syncRequester.requestSync()
-        return ImportResult(list.user.name, list.entries.size, plan.added, plan.updated, plan.deletes.size)
+        return ImportResult(user.name, list.entries.size, plan.added, plan.updated, plan.deletes.size)
+    }
+
+    /**
+     * Before a login that isn't known to be the last one's account (there's none on record): what's marked as synced was
+     * with whoever that was, on another phone maybe. It's merged with this account's list like after a first login.
+     */
+    suspend fun forgetLastAccount() = mutex.withLock {
+        db.withTransaction {
+            libraryDao.forgetRemote()
+            syncDao.forgetRemote()
+        }
     }
 
     /**
@@ -184,7 +212,7 @@ class SyncRepository @Inject constructor(
     /** Runs [block], recording success or the error message for the settings screen. */
     private suspend fun <T> recorded(block: suspend () -> T): T {
         return attempt { block() }
-            .onSuccess { if (it != SyncOutcome.NotLoggedIn) accounts.recordSuccess() }
+            .onSuccess { if (it != SyncOutcome.NotLoggedIn) accounts.recordSuccess((it as? SyncOutcome.Done)?.keptNotice()) }
             .getOrElse { e ->
                 accounts.recordFailure(describe(e))
                 throw e
@@ -255,20 +283,25 @@ class SyncRepository @Inject constructor(
         return count
     }
 
-    private suspend fun pull(userId: Int): Int {
+    private data class Pulled(val changed: Int, val kept: Int)
+
+    private suspend fun pull(userId: Int): Pulled {
         val remote = aniList.animeList(userId)
-        catalog.cache(remote.map { it.anime })
-        val remoteById = remote.associateBy { it.entry.anilistId }
+        catalog.cache(remote.entries.map { it.anime })
+        // Once shows were kept, they stay until the user decides, also when only a few of them are left.
+        val keeping = accounts.syncStatus.first().notice != null
         // One transaction: a local edit can't land between the snapshot and the writes (and be overwritten), and the
         // library's observers re-query once instead of once per entry.
-        return db.withTransaction { merge(remoteById) }
+        return db.withTransaction { merge(remote, keeping) }
     }
 
-    private suspend fun merge(remoteById: Map<Int, RemoteListEntry>): Int {
+    private suspend fun merge(remote: AnimeList, keeping: Boolean): Pulled {
+        val remoteById = remote.entries.associateBy { it.entry.anilistId }
         val locals = libraryDao.getAll().associateBy { it.anilistId }
         val pending = syncDao.pending().associateBy { it.anilistId }
         var changed = 0
-        for (id in remoteById.keys + locals.keys + pending.keys) {
+        val removed = mutableSetOf<Int>()
+        for (id in remoteById.keys + locals.keys + pending.keys - remote.unread) {
             val local = locals[id]
             val r = remoteById[id]
             val op = pending[id]
@@ -289,17 +322,22 @@ class SyncRepository @Inject constructor(
                 is SyncMerge.Result.KeepLocalAndPush -> if (op == null) {
                     syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.SAVE, System.currentTimeMillis()))
                 }
-                SyncMerge.Result.DeleteLocal -> {
-                    libraryDao.delete(id)
-                    op?.let { syncDao.complete(id, it.createdAt) }
-                    changed++
-                }
+                SyncMerge.Result.DeleteLocal -> removed += id
                 SyncMerge.Result.Unchanged -> if (local != null && r != null && (!local.everSynced || local.remoteId != r.remoteId)) {
                     libraryDao.upsert(local.copy(remoteId = r.remoteId, everSynced = true))
                 }
             }
         }
-        return changed
+        // Missing from an answer with holes in it isn't removed.
+        if (!remote.whole) return Pulled(changed, kept = if (keeping) removed.size else 0)
+        if (keeping || SyncMerge.looksLikeLoss(removed.size, locals.values.count { it.everSynced }, trackerEmpty = remote.entries.isEmpty())) {
+            return Pulled(changed, kept = removed.size)
+        }
+        for (id in removed) {
+            libraryDao.delete(id)
+            pending[id]?.let { syncDao.complete(id, it.createdAt) }
+        }
+        return Pulled(changed + removed.size, kept = 0)
     }
 
     /** A show with a change kept off AniList ([op]): both sides stay as they are, until they match again. */
@@ -331,10 +369,16 @@ private const val MAX_ATTEMPTS = 5
 
 /** What a sync did, in a line for a message. */
 fun SyncOutcome.message(): String = when (this) {
-    is SyncOutcome.Done -> "Synced: $pushed sent, $pulled updated from AniList"
+    is SyncOutcome.Done -> keptNotice() ?: "Synced: $pushed sent, $pulled updated from AniList"
     is SyncOutcome.Imported -> result.message()
     SyncOutcome.NotLoggedIn -> "Log in to AniList first"
 }
+
+/** What to know about shows a sync didn't remove; null when there are none. */
+fun SyncOutcome.Done.keptNotice(): String? = if (kept == 0) null else
+    (if (kept == 1) "1 show in your library isn't" else "$kept shows in your library aren't") + " on your AniList list any more. Many went " +
+        "at once, which can be a mistake, so Nagare kept them. To remove them here too, use Download list and Replace. To put " +
+        "them back on AniList, log out and in again."
 
 /** What an import or download changed, in a line for a message. */
 fun ImportResult.message(): String = when {

@@ -3,10 +3,15 @@ package io.github.cyberowl7.nagare.core.data.backup
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.cyberowl7.nagare.core.data.NetworkProfileStore
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import javax.inject.Inject
@@ -25,6 +30,31 @@ class BackupManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val db: NagareDatabase,
 ) {
+    /**
+     * Saves a full backup to where [output] writes, and reads it back from [input]: "saved" is only true of a backup
+     * that's there whole. It's made and tried in the cache first, so a failure up to then leaves a backup that's being
+     * replaced as it was. Throws when anything is wrong.
+     */
+    suspend fun exportTo(appVersion: String, output: () -> OutputStream?, input: () -> InputStream?): BackupManifest = withContext(Dispatchers.IO) {
+        val made = File(context.cacheDir, "backup-export.zip")
+        val unpacked = File(context.cacheDir, "backup-check")
+        try {
+            val manifest = made.outputStream().use { export(it, appVersion) }
+            made.inputStream().use { BackupArchive.read(it, unpacked, NagareDatabase.VERSION) }
+            (output() ?: throw IOException("Can't write to this file")).use { out -> made.inputStream().use { it.copyTo(out) } }
+            val saved = try {
+                (input() ?: throw IOException("Can't read this file")).use(BackupArchive::sha256)
+            } catch (e: IOException) {
+                throw BackupException("The backup was written, but couldn't be read back to check it (${e.message}). Save one somewhere else to be sure", e)
+            }
+            if (saved != BackupArchive.sha256(made)) throw BackupException("The backup didn't arrive whole. Save it again, or somewhere else")
+            manifest
+        } finally {
+            made.delete()
+            unpacked.deleteRecursively()
+        }
+    }
+
     /** Writes a full backup to [out]. */
     suspend fun export(out: OutputStream, appVersion: String) = withContext(Dispatchers.IO) {
         val work = File(context.cacheDir, "backup-export")
@@ -63,11 +93,47 @@ class BackupManager @Inject constructor(
             val dbFile = File(tmp, DB_NAME)
             if (!dbFile.isFile) throw BackupException("This backup has no library database")
             DatabaseFiles.check(dbFile, manifest.databaseVersion)
-            DatabaseFiles.settleOutbox(dbFile)
+            DatabaseFiles.prepareRestore(context, dbFile)
+            checkStores(tmp)
             commitStaging(tmp)
             manifest
         } finally {
             tmp.deleteRecursively()
+        }
+    }
+
+    /**
+     * Stages an automatic copy of the database ([DatabaseBackups.all]) for the next start, checked like a backup. It has
+     * only the database, so the settings are staged as they are: a restore leaves nothing of what was there before.
+     */
+    suspend fun stageCopy(copy: DatabaseCopy) = withContext(Dispatchers.IO) {
+        val tmp = File(context.filesDir, STAGING_TMP)
+        try {
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+            val dbFile = File(tmp, DB_NAME)
+            if (copy.file.lastModified() != copy.madeAt) throw BackupException("This copy has made way for a newer one")
+            copy.file.copyTo(dbFile)
+            DatabaseFiles.check(dbFile)
+            DatabaseFiles.prepareRestore(context, dbFile)
+            STORES.map { storeFile(context, it) }.filter { it.isFile }.forEach { it.copyTo(File(tmp, it.name)) }
+            commitStaging(tmp)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    /**
+     * Reads the settings in [dir] the way Nagare does at every start. Unlike a file with damage, one with a value of
+     * the wrong kind isn't replaced then: Nagare would close each time.
+     */
+    private fun checkStores(dir: File) {
+        for (store in STORES) {
+            val f = File(dir, "$store.preferences_pb")
+            if (!f.isFile) continue
+            BackedUpPreferences.read(f) {
+                if (store == "networks") NetworkProfileStore(it).profiles.first() else with(SettingsRepository(it)) { current() to showFlags.first() }
+            } ?: throw BackupException("This backup's settings can't be read ($store)")
         }
     }
 
@@ -78,8 +144,20 @@ class BackupManager @Inject constructor(
     suspend fun stageUndo() = withContext(Dispatchers.IO) {
         val previous = File(context.filesDir, PREVIOUS)
         val tmp = File(context.filesDir, STAGING_TMP)
-        tmp.deleteRecursively()
-        previous.copyRecursively(tmp, overwrite = true)
+        fun copy() {
+            tmp.deleteRecursively()
+            previous.copyRecursively(tmp, overwrite = true)
+        }
+        copy()
+        attempt {
+            val dbFile = File(tmp, DB_NAME)
+            DatabaseFiles.check(dbFile)
+            DatabaseFiles.prepareRestore(context, dbFile)
+        }.onFailure {
+            // It ran with this before, so it goes back as it was.
+            Log.w(TAG, "Couldn't check what the restore replaced", it)
+            copy()
+        }
         commitStaging(tmp)
     }
 
@@ -93,8 +171,9 @@ class BackupManager @Inject constructor(
     private fun commitStaging(tmp: File) {
         val staged = File(context.filesDir, STAGED)
         staged.deleteRecursively()
+        tmp.walk().filter { it.isFile }.forEach { it.syncToDisk() }
         // The staged folder appears whole or not at all: a half-written one is never applied.
-        if (!tmp.renameTo(staged)) throw java.io.IOException("Couldn't stage the restore")
+        if (!tmp.renameTo(staged)) throw IOException("Couldn't stage the restore")
     }
 
     companion object {
@@ -156,7 +235,7 @@ class BackupManager @Inject constructor(
                     replaced.moveOver(previous)
                 }
                 staged.deleteRecursively()
-                // The automatic copies are of the data it replaced; new ones are made once Nagare is up.
+                // The newest automatic copies are of the data it replaced; new ones are made once Nagare is up.
                 AutoBackups.forgetReplaced(context)
                 Log.i(TAG, "Restored a backup")
                 true

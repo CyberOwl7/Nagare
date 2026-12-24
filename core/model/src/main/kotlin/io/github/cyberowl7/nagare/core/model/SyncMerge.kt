@@ -50,6 +50,14 @@ object SyncMerge {
         return Result.UseRemote(remote)
     }
 
+    /**
+     * Whether [removed] of the [synced] entries gone from the tracker at once look like something went wrong there (an
+     * account emptied, a broken answer) rather than like shows removed on the website: a third of them, or all of a list
+     * that came back empty. Then they're better kept until the user has had a say.
+     */
+    fun looksLikeLoss(removed: Int, synced: Int, trackerEmpty: Boolean): Boolean =
+        removed >= 3 && trackerEmpty || removed >= 10 && removed * 3 >= synced
+
     /** Whether the two agree on everything a sync carries. */
     fun sameContent(a: LibraryEntry, b: LibraryEntry) =
         a.status == b.status && a.progress == b.progress && a.score == b.score
