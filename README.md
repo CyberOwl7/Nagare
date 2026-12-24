@@ -263,7 +263,14 @@ Several branches are often in flight at once, so:
 
 ## License
 
-[GPL-3.0](LICENSE). The software Nagare contains, and its licences, are in
+Copyright (C) 2026 CyberOwl7
+
+Nagare is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+The software Nagare contains, and its licences, are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); the app shows both under Settings → About → Licences. A new or updated
 dependency belongs there too.
 

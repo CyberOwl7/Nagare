@@ -73,7 +73,7 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 
 - Phone only, no Android TV. Kotlin + Compose. ExoPlayer with libass, chosen over mpv. Stream sources only via
   Stremio addons, none built in. AniList as catalog and first tracker. GitHub Releases for distribution.
-  GPL-3.0, required because the FFmpeg decoder is GPL.
+  GPL, version 3 or later (the owner's choice, 2026-12-24); GPL is required because the FFmpeg decoder is GPL-3.0.
 - UI: dark theme by default (light optional); tabs Activity, Discover, Library. Chosen without the owner's answer
   (change if asked): tab bar at the bottom (setting for top), metadata from AniList and ani.zip with optional TMDB
   via the user's own key, seasons grouped into one show page.
