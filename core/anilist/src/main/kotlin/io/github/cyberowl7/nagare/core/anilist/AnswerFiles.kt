@@ -23,7 +23,9 @@ class AnswerFiles(private val dir: File, private val maxBytes: Long = 16L shl 20
         val file = fileOf(key)
         if (!file.exists()) return null
         return runCatching {
-            val root = Json.parseToJsonElement(GZIPInputStream(file.inputStream()).use { it.readBytes().decodeToString() }).jsonObject
+            // The file is closed even when it isn't gzip (GZIPInputStream's constructor throws): Windows can't delete an open one.
+            val text = file.inputStream().use { GZIPInputStream(it).readBytes().decodeToString() }
+            val root = Json.parseToJsonElement(text).jsonObject
             root.getValue("at").jsonPrimitive.long to root.getValue("data").jsonObject
         }.onFailure { file.delete() }.getOrNull()
     }
