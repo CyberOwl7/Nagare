@@ -100,6 +100,7 @@ data class ActivityState(
     val thumbnails: Map<Int, String> = emptyMap(),
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
+    /** Some addon that's on gives streams; without one no episode plays. */
     val hasAddons: Boolean = true,
     val needsReauth: Boolean = false,
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
@@ -131,7 +132,7 @@ class ActivityViewModel @Inject constructor(
     val state: StateFlow<ActivityState> = combine(
         combine(feedWithThumbs, settings.showFlags) { (feed, thumbs), flags -> feed.without(flags.ignored) to thumbs },
         refreshing,
-        addons.addons.map { it.isNotEmpty() },
+        addons.addons.map { list -> list.any { it.enabled && it.providesAnime } },
         accounts.account.map { it?.needsReauth == true },
         settings.settings.map { Triple(it.titleLanguage, it.continueLimit, it.fastScrollbar) },
     ) { (feed, thumbs), busy, hasAddons, reauth, (lang, limit, scrollbar) ->
@@ -185,8 +186,8 @@ fun ActivityScreen(
             if (!state.hasAddons) {
                 item {
                     InfoCard(
-                        "Add a stream source",
-                        "Nagare finds streams through Stremio addons you choose. Paste an addon's manifest URL to start watching.",
+                        "Episodes can't play yet",
+                        "Nagare comes without streams. To watch, find a compatible Stremio addon and add its link.",
                         "Add source",
                         onAddSources,
                     )
