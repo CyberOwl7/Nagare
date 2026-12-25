@@ -78,7 +78,7 @@ class CatalogRepository @Inject constructor(
     /** The show page's data, reused for [DETAILS_TTL_MS] so moving between seasons is instant. */
     suspend fun details(id: Int, forceRefresh: Boolean = false): AnimeDetails {
         val now = System.currentTimeMillis()
-        if (!forceRefresh) kept(id) { now - it < DETAILS_TTL_MS }?.let { return it }
+        if (!forceRefresh) kept(id) { now - it in 0 until DETAILS_TTL_MS }?.let { return it }
         val fresh = aniList.details(id)
         if (details.size >= DETAILS_KEPT) details.values.removeIf { now - it.first >= DETAILS_TTL_MS }
         details[id] = now to fresh
@@ -98,11 +98,14 @@ class CatalogRepository @Inject constructor(
 
     /**
      * The seasons around [start], following AniList's prequel/sequel links. Each season costs a request the first time;
-     * after that its links are taken from the last answer for days, since they hardly ever change.
+     * after that its links are taken from the last answer for days, since they hardly ever change. One that can't be asked
+     * for (offline) is taken as it was last loaded: left out, it would take the seasons behind it along.
      */
     suspend fun seasons(start: AnimeDetails): SeasonChain = SeasonChain.build(start) { id ->
         val now = System.currentTimeMillis()
-        kept(id) { now - it < LINKS_TTL_MS }?.takeIf { it.anime.status == AiringStatus.FINISHED } ?: attempt { details(id) }.getOrNull()
+        kept(id) { now - it in 0 until LINKS_TTL_MS }?.takeIf { it.anime.status == AiringStatus.FINISHED }
+            ?: attempt { details(id) }.getOrNull()
+            ?: savedDetails(id)
     }
 
     /** When each show was last refreshed by [refreshAll], to skip asking again within [REFRESH_MIN_MS]. */

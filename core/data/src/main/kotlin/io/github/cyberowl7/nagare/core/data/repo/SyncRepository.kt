@@ -97,7 +97,7 @@ class SyncRepository @Inject constructor(
      * Imports the public anime list of [userName] into the library. Logged in, the changes are also queued for the
      * account (that's what copying a list means); logged out, entries stay local and merge by progress at login.
      */
-    suspend fun importFrom(userName: String, mode: ListImport.Mode): ImportResult = recorded {
+    suspend fun importFrom(userName: String, mode: ListImport.Mode): ImportResult = recorded(isImport = true) {
         mutex.withLock {
             val account = accounts.account.first()
             importLocked(userName, mode, loggedIn = account != null && !account.needsReauth)
@@ -209,10 +209,17 @@ class SyncRepository @Inject constructor(
         libraryDao.forgetRemote()
     }
 
-    /** Runs [block], recording success or the error message for the settings screen. */
-    private suspend fun <T> recorded(block: suspend () -> T): T {
+    /**
+     * Runs [block], recording success or the error message for the settings screen. The notice about shows a sync kept
+     * also makes the next sync keep them ([pull]), so importing someone's list ([isImport]) leaves it.
+     */
+    private suspend fun <T> recorded(isImport: Boolean = false, block: suspend () -> T): T {
         return attempt { block() }
-            .onSuccess { if (it != SyncOutcome.NotLoggedIn) accounts.recordSuccess((it as? SyncOutcome.Done)?.keptNotice()) }
+            .onSuccess {
+                if (it != SyncOutcome.NotLoggedIn) {
+                    accounts.recordSuccess((it as? SyncOutcome.Done)?.keptNotice(), keepNotice = isImport || it is SyncOutcome.Imported)
+                }
+            }
             .getOrElse { e ->
                 accounts.recordFailure(describe(e))
                 throw e

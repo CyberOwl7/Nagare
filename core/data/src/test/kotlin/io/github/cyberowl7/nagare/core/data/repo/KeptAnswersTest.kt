@@ -150,6 +150,52 @@ class KeptAnswersTest {
         assertThat(server.requestCount).isEqualTo(4)
     }
 
+    /** Answers for show 2 and its sequel 3, which is still airing. */
+    private fun answerTwoSeasons() {
+        fun media(id: Int, extra: String = "") =
+            """{"id":$id,"title":{"romaji":"S$id"},"format":"TV","status":"${if (id == 3) "RELEASING" else "FINISHED"}"$extra}"""
+        answer = { request ->
+            val id = Regex("\"id\":(\\d)").find(request.body!!.utf8())!!.groupValues[1].toInt()
+            val link = if (id == 2) """{"relationType":"SEQUEL","node":${media(3, ""","type":"ANIME"""")}}""" else ""
+            MockResponse(body = """{"data":{"Media":${media(id, ""","relations":{"edges":[$link]}""")}}}""")
+        }
+    }
+
+    /** As after a start of the app: only what's on disk is known. New answers are saved as of [savedAgo] ms ago. */
+    private fun startedCatalog(savedAgo: Long = 0) = CatalogRepository(
+        AniListClient(OkHttpClient(), { null }, server.url("/"), clock = { System.currentTimeMillis() - savedAgo }, saved = AnswerFiles(tmp.root)), db.animeDao(),
+    )
+
+    private fun awaitSaved(count: Int) {
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (tmp.root.list()!!.count { it.endsWith(".gz") } < count && System.nanoTime() < deadline) Thread.sleep(5)
+    }
+
+    @Test
+    fun `offline, a season still airing keeps its place`() = runBlocking<Unit> {
+        answerTwoSeasons()
+        val first = startedCatalog(savedAgo = DAY)
+        val seasons = first.seasons(first.details(2))
+        assertThat(seasons.seasons.map { it.id }).containsExactly(2, 3).inOrder()
+        awaitSaved(2)
+        answer = { MockResponse(code = 500) }
+        val again = startedCatalog()
+        assertThat(again.seasons(again.savedDetails(2)!!)).isEqualTo(seasons)
+    }
+
+    @Test
+    fun `what was saved while the clock was ahead is asked for again`() = runBlocking<Unit> {
+        answerTwoSeasons()
+        startedCatalog(savedAgo = -365 * DAY).details(2)
+        awaitSaved(1)
+        startedCatalog().details(2)
+        assertThat(server.requestCount).isEqualTo(2)
+
+        storeShow(ageMs = -365 * DAY)
+        answer = { zip("New") }
+        assertThat(metadata.metadata(1).episodes.single().title).isEqualTo("New")
+    }
+
     private companion object {
         const val DAY = 24 * 3_600_000L
     }
