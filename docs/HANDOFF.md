@@ -5,63 +5,78 @@ are in the README; per-branch notes go in [handoff/](handoff/README.md).
 
 ## Status and open items
 
-The owner uses the releases on a phone, but these paths haven't been checked there on purpose, and the build machine
-has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM tests cover the logic only.
+The owner uses the releases on a phone, but nothing below has been checked there on purpose. Robolectric, the desktop-JVM
+tests and rendered screens cover the logic and the layout only.
 
-- **Untested on a device:**
-  - playback: libass rendering, the FFmpeg audio renderer, PiP (including pause and auto-enter), the foreground
-    service, the external-player hand-off, player generation tagging, `onNewIntent`
-  - R8-minified release behaviour (keep rules are in place)
-  - real start-up times, preloading, Gigabit throughput, the slow-stream prompt's timing
-  - AniList: OAuth end to end (needs a registered client ID, `ANILIST_CLIENT_ID` / `nagare.anilistClientId`;
-    redirect `nagare://anilist-auth`), the real login page in the WebView (captcha, cookies), the login redirect
-    check, the real `MediaListCollection(userName:)` error text for private users (tests assume it contains
-    "Private")
-  - TMDB against the real API (MockWebServer only); season chains of real long-running shows (recap specials)
-  - UI: real artwork and backdrop gradients, pager swipe feel, pull-to-refresh, floating bars over content, the
-    Compact and Comfy scales, swipe-to-mark on the new `SwipeToDismissBox`, the cold-start navigation fix
-  - release notifications in the background (Doze can delay WorkManager)
-- **Scripts** (`scripts/run.ps1` and its `.cmd`/`.sh` entry points) haven't been run on Windows by hand. The
-  `windows-scripts` CI job (`Build Nagare.cmd debug`, 5.1 `run.ps1 test`) and the `check` job's pwsh parse check of
-  `run.ps1` describe the workflow, not a result: GitHub Actions hasn't run since 2026-11-26 and is now disabled, so
-  `run.ps1` has never been parsed or run by CI. Linux/macOS runs through pwsh are untested. The interactive parts haven't run anywhere: the Release/Debug
-  prompt, phone install, the Wi-Fi send prompt, creating a missing release key, release-key password prompts, the
-  winget JDK and GitHub CLI installs, and all of `Publish release.cmd` (version suggestion, resume after a failed
-  push or upload).
-- **Possibly flaky:** `streams with the threaded disk engine, which maps no file into memory` read zeros once in 6 runs of
-  core:torrent's tests on Linux (2026-12-10), and one of those runs' test JVM died of SIGSEGV; the desktop tests
-  use upstream libtorrent4j, whose OpenSSL isn't thread-safe (see `TorrentSettings.threadedDiskIo`).
-- **Native libraries rebuilt (2026-12-23 and 24), untested on a device:** libtorrent4j has OpenSSL 3.5.10, `libass.so` is
-  the app's own build (see Gotchas), and so is `libffmpegJNI.so` (FFmpeg 8.1.4, all four ABIs), in place of the one in
-  Jellyfin's AAR. To check on a phone: a torrent starts, AC-3, E-AC-3, DTS and TrueHD play, and styled subtitles show.
-  To update: the version pins in `scripts/build-libtorrent4j.sh` and
-  `scripts/build-ffmpeg-decoder.sh`, then run them on Linux for all four ABIs. They need dl.google.com (NDK), which the
-  project's "Default" cloud environment allows.
+- **Try first on a phone (new since 0.7.25):**
+  - the AniList login: logged out of AniList (log in, then Approve), logged in already, and Decline. "This login didn't
+    come from AniList's approval page" on a normal login means the page order differs from what `AniListLoginPages`
+    expects. Then a sync.
+  - the rebuilt native libraries: a torrent starts; AC-3, E-AC-3, DTS and TrueHD play; styled subtitles show in every ASS
+    mode, also with fonts embedded in the video
+  - Settings → Backup and history → Automatic copies and the restart after it, a backup to Google Drive (it's read back
+    now), the damaged-database dialogs, the login keyset's fallback (Robolectric has no Android Keystore)
+  - the media notification, lock screen and Bluetooth buttons (`PlaybackService` is no longer exported)
+  - the source setup page on a first launch: its file pickers, and the notification permission dialog over it
+  - debrid links: the remembered redirect and the next episode's preload (never tried with a real account)
+- **Other paths untested on a device:**
+  - playback: PiP (pause, auto-enter, seek step), the external-player hand-off, `onNewIntent`, audio focus, unplugging
+    headphones, the screen off (wake mode), background audio (progress, the next episode starting, its failure message),
+    stream recovery, the sleep timer's fade, track memory, pan, the player lock, swipeable prompts, volume boost and
+    night mode (5.1 tracks with the FFmpeg decoder)
+  - subtitles: the delay, a file loaded in libass overlay mode, lines already showing after a seek
+    (`MkvSubtitleCatchUp`)
+  - torrents: whole next-episode preloads (metered switch, disk check), the downloads' busy wait, stall and disk-space
+    failures, the shared streaming/media notification ID (with the media notification turned off mid-stream, a stale one
+    may stay until the stream stops), `PinningCacheEvictor`
+  - launcher shortcuts, both widgets and their refresh, release notifications in the background (Doze can delay WorkManager)
+  - UI: real artwork, animations (`DialogWindowEffect`: set before the first frame?), pager and swipe feel, tooltips' long
+    press next to the player's touch-and-hold, the Activity scroll bar. Android 14 leaves the player by back gesture with
+    the system animation (the override works from 15).
+  - R8-minified release behaviour, start-up and frame times, battery, Gigabit throughput
+  - live services: AniList's real error text for private users (tests assume it contains "Private"), the combined queries
+    (`feed`, `byIds`) and `airedBetween`; TMDB; season chains of real long-running shows
+- **AniList's `state`:** its docs don't mention it, so it isn't known whether a login gets it back. If a real one does,
+  require it, in the browser login too: there, a link without a `state` is still taken for 30 minutes.
+- **Scripts:** GitHub Actions hasn't run since 2026-11-26 and is disabled, so releases are built and published from the
+  owner's Windows PC. That PC has Windows PowerShell 5.1 only; Linux/macOS runs through pwsh are untested, as are most
+  interactive parts (phone install, Wi-Fi send, creating a missing release key, the winget installs, resuming a failed
+  release).
+- **Tests that fail only on Windows:** a file that's still open can't be deleted or renamed over there. Code that deletes or
+  renames files needs `gradlew.bat test --continue` on Windows before a release, or `publish` stops on it.
+- **Torrent tests that failed now and then** had two causes, both fixed: libtorrent replacing the JVM's signal handler
+  (see Gotchas) and a half-fetched piece in the part file (`TorrentEngine.wantFiles`). Look for a real bug before calling one
+  flaky.
+- **Native library updates:** the version pins are in `scripts/build-libtorrent4j.sh`, `scripts/build-ffmpeg-decoder.sh` and
+  `scripts/build-libass.sh`; run them on Linux for all four ABIs (they need dl.google.com for the NDK), then update
+  `THIRD-PARTY-NOTICES.txt`. Next: OpenSSL 3.5.11 (2026-12-22) with the next libtorrent4j rebuild; its two low-severity
+  fixes aren't reachable in Nagare.
+- **Media3 upgrade:** wait for a stable ass-media 0.6.0 and a matching Jellyfin decoder (on 2026-12-16: 0.6.0-rc01 and
+  1.9.0+1). Then check `CatchUpMatroskaExtractor` (relies on 1.8.0's `MatroskaExtractor` hooks) and that
+  `PlayerActivity.buildPlayer` still does the steps of ass-media's `buildWithAssSupport`. Media3 1.8 can't read
+  zlib-compressed subtitle tracks at all.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
-- **Untested on a device (2026-12-14):** the stream recovery paths (re-prepare, reconnect), the downloads' busy wait,
-  track memory, the sleep timer's fade, subtitle files with libass overlay rendering, pan, the Continue widget's
-  periodic refresh.
-- **Untested on a device (2026-12-13):** subtitle delay (libass overlay and cues), the shared streaming/media
-  notification ID, launcher shortcuts and the Continue watching widget, show-page downloads and the Downloads
-  screen.
-- **Untested on a device, more:** dialog windows' slide animation set from their content (`DialogWindowEffect`, taken
-  before the first frame?), spoiler blur and zebra stripes, the Activity scroll bar's drag feel, pacing's effect on
-  Discover's first load, the schedule scrolling to the newest past release once loaded, `airedBetween` against the
-  real AniList API (MockWebServer only). Android 14 leaves the player by back gesture with the system animation
-  (the override works from 15). The launcher icon returning to the player (`singleTop`), `PinningCacheEvictor` under
-  real playback, the player lock's touch handling over the video, tooltips' long press next to the player's
-  touch-and-hold gesture.
-- **Background kill:** a paused direct stream in the background has no foreground service (the media notification's
-  service leaves the foreground when paused), so Android may kill the process; the player then restores its saved
-  request and, with the pinned cache, resumes from disk.
-- **No tests for:** `PlayerViewModel` (saved request, next-lookup cancel), parallel release checks, the aggregator's
-  buffered-answer read, the accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start
-  paths, `markSynced` and the import's `saveKeepingSync`, `ActivityRepository.pastAirings`, the Continue watching cap
-  (inline in ActivityScreen) (need a device or a Room test setup).
+- **Known limits, accepted:**
+  - A paused direct stream in the background has no foreground service, so Android may kill the process; the player
+    then restores its saved request and resumes from the pinned cache.
+  - With a positive subtitle delay, a line that starts less than the delay before a seek target may not show: Media3 drops
+    text samples before the target. A real fix re-times samples at extraction; worth it only if someone notices.
+  - Turning on a video's subtitles mid-line shows that line only if it was loaded.
+  - An edit made offline wins over a newer one from another device: one show's progress or status.
+  - Downloaded episodes are in the cache folder, which Android may clear. Backups leave out each show's track choices.
+  - The torrent session stays up while idle. "All shows" fetches its pages one after another (combining them needs a live
+    check of AniList's complexity limit).
+  - `PlaybackService` accepts any `MediaController` (normal for media apps).
+- **No tests for:** `PlayerViewModel`, the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork`,
+  `ReleaseNotifier`, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
+  accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start paths,
+  `ActivityRepository.pastAirings`, the Continue watching cap (inline in ActivityScreen).
 - **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers
-  behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, an in-app update check, zoom panning, MP4
-  chapters. The AniList login WebView can't be pulled down to close (Back or its button does).
+  behind the same sync outbox, Torznab (Jackett/Prowlarr) sources, casting, a search history, translations (all text is
+  inline English), zoom panning, MP4 chapters, fetching a batch's next episode from the playing stream itself (rewrites
+  file priorities in the stats loop; needs a device), a measured baseline profile (`baseline-prof.txt` is written by hand).
+  The AniList login WebView can't be pulled down to close (Back or its button does).
 - **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
   `configure(handle, role, file)` for every `TorrentEngine` hand-off (needs the Linux torrent tests); two rate
   formatters with different units (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes
@@ -71,13 +86,22 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 
 ## Decisions (agreed with the owner)
 
-- Phone only, no Android TV. Kotlin + Compose. ExoPlayer with libass, chosen over mpv. Stream sources only via
-  Stremio addons, none built in. AniList as catalog and first tracker. GitHub Releases for distribution.
-  GPL, version 3 or later (the owner's choice, 2026-12-24); GPL is required because the FFmpeg decoder is GPL-3.0.
+- Phone only, no Android TV. Kotlin + Compose. ExoPlayer with libass, chosen over mpv. Stream sources only via Stremio
+  addons, none built in, and none named, linked or recommended in the app or README. AniList as catalog and first
+  tracker. GitHub Releases for distribution. GPL, version 3 or later, "Copyright (C) 2026 CyberOwl7" (the owner's
+  choice, 2026-12-24); GPL is required because the FFmpeg decoder is GPL-3.0.
+- Licences: `THIRD-PARTY-NOTICES.txt` and `LICENSE` go into the APK (`licenceAssets`, shown by `LicencesSheet`). A new
+  dependency or native library version needs a look at that file. TMDB's terms want their "not endorsed" sentence in the
+  app. Nyaa's tracker stays out of `Swarm.PUBLIC_TRACKERS` (owner); one that comes with a torrent is still used.
 - UI: dark theme by default (light optional); tabs Activity, Discover, Library. Chosen without the owner's answer
   (change if asked): tab bar at the bottom (setting for top), metadata from AniList and ani.zip with optional TMDB
   via the user's own key, seasons grouped into one show page.
 - Auto-pick the best stream (`StreamRanker.pickBest`: last used, then best non-dead); long press to choose.
+- A manual download sticks with the first stream picked while it waits for a busy torrent (owner, 2026-12-14); a failed
+  run's retry picks again. Complete next-episode preloads are kept, like downloads (owner).
+- Damaged data falls back to an automatic copy rather than starting empty (owner, 2026-12-22; see Data and backups).
+- Cleartext HTTP is allowed everywhere: home-network addons use `http://192.168.x.x`, and a domain-config can't name IP
+  ranges. Nagare's own services are all HTTPS. Lint's `InsecureBaseConfiguration` warning is expected.
 - **Left as is, on purpose:**
   - `ExistingWorkPolicy.REPLACE` for the one-time sync: cancelling a running sync is harmless (saves are idempotent,
     the op stays queued); KEEP drops edits, APPEND chains a full sync per edit.
@@ -105,14 +129,33 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   in-tree More panel. Gestures (`PlayerGestures`, `swipeKind`, `GestureLabels.choices`): defaults are the old
   behaviour, close/episode swipes and hold-for-speed are opt-in; swipes act on release past 20 % of the screen.
 - Ambient fill: PixelCopy 96×54 per frame, CPU blur and a 70/30 blend, no Crossfade (it pulsed).
-- Settings is a LazyColumn, one item per section, in the order of `SETTINGS_LAYOUT` (SettingsSearch.kt), which the
-  search and "Go to section" scroll by (`SettingsSearchTest` checks the page). A new setting's label goes there too.
-  The page shows the app's AppSettings until `SettingsState.loaded`.
+- Settings is a hub (`SettingsScreen`) and a page per `SettingsPage` (`SettingsPageScreen`, in SettingsPages.kt); AniList and
+  Downloads have their own screens. A new setting goes on its page and its label in that page's `SettingsSection`
+  (SettingsSearch.kt), which the search scrolls by. A page's `item(key = …)`s must match its sections, in order, and stay
+  string literals: `SettingsSearchTest` reads them from the source. Each page has its own view model.
+- **Shared pieces for new UI:** in `ui/components`: `ScreenBar`, `ShowRow` with `RowTime`, `QuietText`, `ListHeading`,
+  `PosterGrid`, `EvenGrid`, `MessageBox` (empty states), `LoadError` (failed loads), `MenuSheet`, `PlainSlider`; in
+  `ui/settings`: `SectionCard`, `SwitchRow`, `ChoiceRow`, `PresetRow`, `SliderRow`, `LinkRow`, `TextSetting`, `CardNote`; in
+  home/Bars.kt: `TabStrip` (more pages than `PillTabBar` has room for), `barOutline`, `barScrim`.
+- **Look:** accent (primary) is for actions, progress and today; headings and repeated icons are neutral. `Light` in Theme.kt
+  must set every container colour it uses, or Material's own pink and purple show. Kept from earlier (owner): one
+  header row, an icon-only tab bar.
+- **Small screens and large text:** `UiDims.fitting` sets `tight` below 300 dp per text size; there, things side by side go
+  underneath and titles may take two lines. Check new rows at 360 dp with 1.3x text. `readableInset()` keeps pages
+  640 dp wide on a tablet.
+- `AppFormats.airing()` gives lower-case text ("today 20:00"); a label that starts a line capitalizes it itself.
+  `Anime.starScore` is how a score is written everywhere.
+- **Recomposition:** `app/compose-stability.conf` lists core classes Compose may compare by content; add one only if it's all
+  `val`s (`StableClassesTest`). `vm.stats` changes every second and the position four times a second: read them in the
+  composable that shows them, while drawing or through `derivedStateOf`, not in `PlayerScreen`.
 - Themes come from Ultraviolet's `Palettes.kt` (Slimstream's values); Nagare's pink stays the default. The old
   `dynamic_color` key only seeds the colour theme. Spoiler blur covers episode thumbnails and descriptions, not
   titles; Android < 12 can't blur, so a solid colour covers them.
-- Schedule: past releases (AniList `airingSchedules`, newest first so a page cap drops the oldest) load once their
-  row is scrolled into view, and the list scrolls to the newest only when they load while it's shown.
+- **Schedule** opens on today (`ScheduleState.today`: aired, "Now", later) and re-anchors there until the user drags.
+  Past releases load (newest first, so a page cap drops the oldest) once the `Past` row next to today comes into view, and
+  go beyond it without moving the page: `KeepPlace` sets the position itself, as a LazyColumn finds its first row by key
+  only within about 100 rows. "All shows" (`scheduleAllShows`) asks without `mediaId_in`: 8 days ahead, at most 10 pages.
+  `today = null` keeps the old layout for older tests.
 - Direct (HTTP) streams go through `MediaCache`, whose `PinningCacheEvictor` never evicts the playing episode's URL;
   after a process death the saved concrete request is restored, so the player skips the stream search.
 - Player lock (`PlayerChrome.locked` → `LockedOverlay`, eats every touch and key but volume) and keep screen on
@@ -120,7 +163,6 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   their name on a long press (`ui/components/Hint`, a `TooltipBox`).
 - `AmbientFrames.capture` blurs on `Dispatchers.Default` under a `Mutex` (a cancelled capture shared its arrays with
   the next); the bitmaps stay on the main thread, where `release()` recycles them.
-- `SettingsSearchTest` reads `item(key = …)` from SettingsScreen.kt's source: keys must stay string literals.
 - Title search: `TitleQuery` (core:model, `TitleMatchTest`) scores romaji/English/native together (exact > prefix >
   word > anywhere > words in any order > acronym > typo); `MIN_SCORE` is the cut. Discover shows
   `CatalogRepository.searchLocal` (every cached `anime` row) first, then AniList's answer merged and re-ranked by
@@ -133,12 +175,35 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   (`PlayerViewModel.releaseOf`: release group, else info hash; 8 per show); a direct link with no group keeps it
   only while the player is open.
 - **Sleep timer** (`SleepTimer`, `Panel.SLEEP`): timed on `lifecycleScope`, fading `player.volume` over the last
-  10 s; end of episode is `onEnded(autoNext = false)`. **Subtitle files:** `OpenDocument("*/*")`, MIME from the
-  extension, added as a `SubtitleConfiguration` (`PlayerTracks.EXTERNAL_ID`) by re-setting the media item at its
-  position. **Pan:** `PlayerActions.pan`, clamped by `panLimits`.
+  10 s; end of episode is `onEnded(autoNext = false)`.
+- **Subtitle files:** `OpenDocument("*/*")`, MIME from the extension, added as a `SubtitleConfiguration`
+  (`PlayerTracks.EXTERNAL_ID`) by re-setting the media item at its position. **Pan:** `PlayerActions.pan`, clamped by `panLimits`.
 - **Stats** (`ActivityRepository.stats`, every `episode_progress` row): marked-watched episodes without a duration
-  count as episodes, not time. **Widget:** `ContinueRefreshWorker`, periodic 3 h (KEEP, from `NagareApp`). **Schedule**
-  opens on today (`ScheduleState.today`, aired, "Now", later); `today = null` keeps the old layout for older tests.
+  count as episodes, not time.
+- **Widgets:** `ContinueRefreshWorker` (every 3 h, battery not low, scheduled with UPDATE) refreshes Continue watching and
+  Airing today; the Today widget also redraws every 30 min so its marks roll without the app.
+- **Show intents** (`ShowIntents`): widgets, shortcuts and notifications carry a data URI (`nagare-app://<from>/<id>`), as
+  PendingIntents ignore extras when compared and used to swap shows. Starting an episode needs this install's token
+  (`mayPlay`); another app's intent only opens the show page.
+- **Subtitles after a seek:** an MKV stores a line once, at its start, so one that began before the keyframe was never read.
+  `CatchUpMatroskaExtractor` first fetches the lines still showing (through the index; at most 8 requests and 5 s, which
+  `LocalStreamServer.MAX_WAIT_HEADER` enforces for torrents), then goes on at the keyframe. `SubtitleLines` and
+  `CatchUpStream` do the same within the buffer for subtitles Media3 draws. `IndexedMatroskaExtractor` gives Media3 only
+  the video's index entries. `AssClockRenderer` replaces ass-media's `AssRenderer` and applies the delay.
+- **Online subtitles:** the stream's own `subtitles`, and `StreamAggregator.subtitles` asks every enabled addon with every id
+  the show has. Subtitle-only addons can be added; the stream search skips them.
+- **Skip prompts:** `PlayerChrome.handledSkips` holds every segment used, auto-skipped or swiped away; only `dismissedSkips`
+  (swiped) keeps the next-episode prompt back. `SideDoubleTap.SEEK` is 5 s (owner), `SEEK_10` the old step.
+- **Sound** (`AudioEffects`): `LoudnessEnhancer` for the boost, `DynamicsProcessing` (API 28+, configured for 2 channels) for
+  night mode, on the ExoPlayer audio session. Effects a device refuses are skipped (logged under `NagarePlayer`).
+- **Background audio:** the player's ticker stops below STARTED, so a second loop in `PlayerActivity.onCreate` reports
+  progress while it plays; auto-skip runs only in the foreground.
+- `StepSeekPlayer` is the player the media session sees: its seeks use the current seek step.
+- `PlaybackRequest.split(title)` is the one place that takes "Show · Episode N" apart; `sameEpisode` compares requests.
+- **Source setup:** `SourceSetupScreen` opens over Home on a launch without a stream source, until closed once
+  (`sourceSetupSeen`). `Addon.providesAnime` decides what counts as a source: change it together with
+  `StreamQueryPlanner`. `SourceList` is the exported file; it holds debrid keys, as backups do.
+- **Update check** (`UpdateChecker`): `releases/latest`, at most every 12 h on start, release builds only.
 - **Stream hiccups** (PR 74): Media3's default gave up on a failed load after 3 retries in ~3 s, so short hiccups
   stopped playback and Retry played on. `StreamLoadErrorPolicy`/`LoadRetry`: once the media has played, 10 quiet
   retries (~30 s, reset on progress; a 4xx refusal 3); before that, Media3's default. `PlaybackRecovery`
@@ -153,15 +218,28 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   (default 8), each with a ~5 s burst. Requests book slots in order and wait outside the lock; a cancelled one hands
   its slot back (waiters poll `Call.isCanceled()` every 100 ms). Fresh HTTP-cache hits skip it, found by an
   `only-if-cached` probe for GETs; a 429 blocks the host for its Retry-After. Requests tagged background
-  (`core:net` `background {}` → `RequestPriority` tag: the workers, sync, the Activity tab's automatic refresh) wait
+  (`core:net` `background {}` → `BackgroundRequests` tag: the workers, sync, the Activity tab's automatic refresh) wait
   until the host has room, leaving up to 2 burst slots free for the user's requests, and queue normally after 20 s.
 - `AniListClient` reads anyone may make go through `read()`: identical reads in flight share one request (cancelled
-  once every caller leaves) and are kept in memory (browse rows and search 10 min, airings 10 min, recommendations
-  30 min, genres a day). Discover's rows, pinned genre rows and the genre list come in one aliased request (`feed`),
-  and library refreshes (`byIds`) put up to 4 pages of 50 in one request; if AniList refuses either (a 4xx), the
-  client falls back to separate requests for the rest of the run. `CatalogRepository.refreshAll` skips shows
-  refreshed in the last 5 min unless forced (Activity's pull to refresh). AniList's documented limit is 90/min, 30
-  while degraded, and the headers don't show the degraded state, so the default stays 30.
+  once every caller leaves) and are kept in memory (browse rows and search 10 min, airings 10 min, recommendations a
+  day, genres a day). Discover's rows, pinned genre rows and the genre list come in one aliased request (`feed`), and
+  library refreshes (`byIds`) put up to 4 pages of 50 in one request; if AniList refuses either (a 4xx), the client
+  falls back to separate requests for the rest of the run (after a 5xx or timeout, for that call only).
+  `CatalogRepository.refreshAll` skips shows refreshed in the last 5 min unless forced (Activity's pull to refresh).
+  AniList's documented limit is 90/min, 30 while degraded, and the headers don't show the degraded state, so the
+  default stays 30.
+- **Answers on disk** (`AnswerFiles`, `cacheDir/anilist`, 16 MB): Discover's first pages, genres, show pages and
+  recommendations. `savedFeed` and `savedDetails` are for showing meanwhile; `feed` and `details` reuse them only within
+  the usual times. File names include `MEDIA_FRAGMENT`, so asking for other fields starts afresh.
+- `MetadataRepository.quickly` (stream search) takes stored ids however old and renews them behind it; after a failure
+  `metadata` makes do with what's stored for 2 minutes. `StreamRanker.hasFavourite` ends the wait for slower addons and
+  must agree with `pickBest`.
+- **Direct links** (`DirectStreams.kt`): `StreamRedirects` remembers where a link led for 30 minutes; only a refused request
+  (4xx/5xx) falls back to the link at once. `DirectPreload` fetches the next episode's first 32 MB and last 2 MB, only for
+  streams tagged `CACHED` (an uncached one leads to a "downloading" clip) and never from show pages: opening the link
+  starts things at the debrid service. `MediaCache` drops files under 24 MB once they stop playing (that clip).
+- `getString` reads at most 16 MB: an OutOfMemoryError is an Error, which `attempt {}` doesn't catch. Addon stream URLs must
+  be http(s), as Media3 would open `file://` and `content://` too.
 - Coil shares the app client without its HTTP cache (Coil has its own) and with its own OkHttp `Dispatcher` for
   "Artwork downloads at once", set live from Settings. It holds a slot only until the headers arrive, so bodies
   stream in parallel and cached artwork never waits. Shared HTTP helpers (`Call.await`, `HttpException`,
@@ -169,9 +247,10 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 
 ## Torrent engine (core:torrent)
 
-- **Local stream server binds `127.0.0.1` explicitly.** Android's `getLoopbackAddress()` always returns `::1`,
-  which made unbracketed URLs and was blocked by `network_security_config.xml` (then cleartext only to `127.0.0.1` and
-  `localhost`; now allowed everywhere for home-network addons). ExoPlayer showed it as "too few peers". Player errors are logged under logcat tag `NagarePlayer`.
+- **Local stream server binds `127.0.0.1` explicitly.** Android's `getLoopbackAddress()` always returns `::1`, which
+  made unbracketed URLs and was blocked by `network_security_config.xml` (then cleartext only to `127.0.0.1` and
+  `localhost`; now allowed everywhere for home-network addons). ExoPlayer showed it as "too few peers". Player errors
+  are logged under logcat tag `NagarePlayer`.
 - **Close/reopen:** `close()` schedules a teardown after `REOPEN_GRACE_MS` (3 s); a reopen of the same hash reclaims
   the live handle or waits for removal (`torrent_removed_alert` / `_deleted_alert`, 15 s fallback). Removing with
   `delete_files` straight away corrupted reopened streams.
@@ -186,11 +265,24 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 - **Ownership:** one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`, `Preload`,
   `Download`, `Teardown`). `claim` returns the displaced owner, which from then on sees it no longer owns the
   torrent; `active` and `inUseHashes` derive from the map.
-- **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page and near an episode's end; at most 2,
+- **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page; at most 2,
   10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` and `download()` claim a
   preload under `claimLock` and join its add (concurrent adds of one hash share a metadata waiter, `joinOrAdd`)
   rather than cancel it. Another file of the torrent that's streaming is never preloaded: its pieces went to the
   part file while the file was skipped. Each preload costs one stream-list request per show page (cached 10 min).
+- **Whole preload** (`preload(whole = true)`): the entire next episode, from half-way through the current one. In order, not
+  rarest first, so a partly fetched one plays from its start. Its own slot (`MAX_WHOLE_PRELOADS`), so a show page's
+  preload never evicts it; it takes a plain preload of the same torrent over. Held to a trickle while another torrent
+  isn't complete or the network is metered; needs 1 GiB to spare, else it stays head-only; at most 2 h. Once complete it's
+  kept and spared by the cache trim; an incomplete one's data goes when something else plays.
+- **Leaving the session** always goes through a `Teardown`; files are deleted by renaming them aside under `claimLock` first.
+  `inUseHashes` also spares torrents still in the session. `dropLateAdd` watches for an add given up on while pending.
+- **Downloads:** `DownloadIndex` (`filesDir/downloads.json`) maps finished ones to their torrent; streams and preloads kept
+  aren't listed. Deleting one deletes the whole torrent, a batch's other episodes included. `download` checks the disk
+  first (no retry) and gives up after 10 min without new bytes (`DownloadWatch`, retried with WorkManager's backoff).
+- **`LocalStreamServer`** takes 64 connections at once and 64 headers a request, as any app on the phone can connect.
+  WebTorrent trackers (`ws://`, `wss://`) are dropped in `Swarm.trackers`, which keeps peers away from libtorrent4j's WebRTC
+  and OpenSSL's DTLS (CVE-2026-84782 in the old version).
 - **Side readers** (chapter reads) send `LocalStreamServer.PASSIVE_HEADER` (`X-Nagare-Passive`) and read through
   `RangeSource.peek`: the `PieceReader` neither moves its read position nor re-prioritizes. After a file completes,
   the stats loop still re-reads `fileProgress` every 10 s, so lost pieces are noticed.
@@ -212,8 +304,11 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 
 - Login looked impossible because builds had no client ID, errors were invisible, and debug and release both claim
   `nagare://anilist-auth`. Now: in-app WebView login (catches any redirect URL), browser login, token paste, and
-  import/follow by user name without login. Tokens are checked with `viewer(token)` before saving. External
-  `nagare://` logins must follow a login started in the last 30 minutes. User guide: `docs/guides/anilist.md`.
+  import/follow by user name without login. Tokens are checked with `viewer(token)` before saving. `AniListLoginPages`
+  takes a token in the in-app login only with this login's `state`, or without one straight from this client's
+  authorization page (a link with someone else's token logged Nagare into their account); the WebView stays on
+  anilist.co. External `nagare://` logins must follow a browser login started in the last 30 minutes. User guide:
+  `docs/guides/anilist.md`.
 - Never-synced entries merge by progress, even with a pending local edit; a pending DELETE isn't undone by a pull.
   A SAVE refused (4xx) `MAX_ATTEMPTS = 5` times becomes a `REJECTED` tombstone row (skipped by push, not counted as
   pending; a later edit replaces it), and in a pull AniList's entry wins over it. Outages (5xx, no status,
@@ -221,7 +316,13 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   drops a save older than the row.
 - A change kept off AniList leaves one still waiting in the outbox: the row gets `thenLocal` and a copy of the entry to
   send (`waiting`), and becomes `LOCAL` once that's sent, refused for good or moot (database version 4).
-- `SaveMediaListEntry` takes `scoreRaw` (out of 100); `score` is read in the user's format.
+- `LibraryRepository` writes an entry and its outbox row in one transaction, and `mark` all of a Save's episode marks in one
+  go. `SyncRepository.push` reads both again just before each request; `complete` and `giveUp` go by the row as it is then.
+  What's pushed is `SyncDao.outbox()`; `pending()` also has the rows that only mark a show as `LOCAL`.
+- A collection without `lists` is an error, never an empty list: the merge deletes what's missing. Never-synced entries with
+  equal progress keep the later change.
+- `SaveMediaListEntry` takes `scoreRaw` (out of 100); `score` is read in the user's format. A cleared score is stored as 0.0
+  so the push clears it on AniList: read scores through `LibraryEntry.rating` (null for 0), not `score`.
 - `ProgressRules.watchedUpTo` / `inProgress` are the one rule for "how far watched"; a rewatch counts only the
   list's progress. `StreamRepository.autoPick` is the one auto-play pick. `attempt {}` (core/model `Attempt.kt`) is
   `runCatching` that rethrows cancellation: use it in coroutines instead of a bare `runCatching`.
@@ -235,6 +336,7 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   bar, Activity and Schedule used to each re-run the library join and 1,000-row history query on every progress save.
   `SeasonChain.build` walks prequels and sequels concurrently (core:model depends on kotlinx-coroutines-core).
 - Release alerts: the first run records each show without alerting, so enabling it doesn't announce a backlog.
+- With no alert statuses ticked, "Remind me" shows still alert (`ReleaseAlerts.forReminders`).
 - A running sync is never replaced; requests during one add a single follow-up (`SyncScheduler` counts overlapping
   syncs). The pull merges in one transaction; local saves keep the row's sync columns (`LibraryDao.saveKeepingSync`).
   The REPLACE download and the list import each write in one transaction.
@@ -244,10 +346,32 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
 - **`everSynced` is only true for the account and list of the last sync.** Whatever brings a library in from elsewhere (a
   restore, an undo, an automatic copy, a login with no record of the last account) must forget it
   (`LibraryDao.forgetRemote` and `SyncDao.forgetRemote`), or the next sync deletes what AniList doesn't have.
-- Backups are checked by opening them as the next start would (`DatabaseFiles.prepareRestore`, `BackupManager.checkStores`):
-  one Nagare can't start with would close it at every start, before any way to undo. New backed-up stores belong there.
 - `AniListClient.byIds` fetches pages of 50, at most 4 at a time (AniList's burst limit). Settings push torrent
   settings to the engine only when `TorrentSettings` changed, and trim the cache only when its limit went down.
+
+## Data and backups (core:data)
+
+- **`AutoBackups`** (`noBackupFilesDir/auto-backup`) keeps copies of everything Nagare can't fetch again. Something
+  new that's kept in a file goes through its `json()` or `preferences()`, not its own `File`. Preferences and JSON are
+  copied with each change; the database 15 s after the start and when the app leaves the screen, at most hourly, if it
+  changed, and only once checked whole. `FileBackups` also has a weekly copy, `DatabaseBackups` three from before a
+  list replaced the library. A restore keeps the older copies.
+- **On damage:** preferences go through DataStore's corruption handler, JSON is checked on reading, the database while
+  it opens (`openHelperFactory`) or, found damaged in use, at the next start (`repairAtStart`, after a dialog). The
+  damaged database is kept in `auto-backup/damaged`.
+- `DatabaseFiles.settleOutbox` keeps changes waiting in an old copy from being sent over newer ones. It runs raw SQL on files
+  of any version, so new columns there need a version check.
+- The AniList login has no older copy, and logging out replaces the copy at once. Its Tink keyset has a second copy; saving a
+  login with an unreadable keyset starts a new one (`AccountStore.startOver`). Caches, artwork, torrent metadata, widget
+  entries and logs aren't copied: they're rebuilt.
+- **A killed restore** (`BackupManager.applyPending`): `restore-aside` is current data being moved out; it's renamed to
+  `restore-replaced` once all of it is out, and only then is the backup moved in.
+- Backups are checked by opening them as the next start would (`DatabaseFiles.prepareRestore`, `BackupManager.checkStores`):
+  one Nagare can't start with would close it at every start, before any way to undo. New backed-up stores belong there.
+- `BackupArchive.write` refuses more than `MAX_UNPACKED_BYTES`, the cap `read` enforces. Android's own backup leaves out the
+  WebView, logs and torrent data (past 25 MB Google stops backing up anything).
+- `Secrets` (core:model) cuts addresses and tokens out of shared debug logs and crash reports. The log on the phone still
+  has them.
 
 ## Gotchas
 
@@ -262,16 +386,23 @@ has no device or emulator. Robolectric (`AppSmokeTest`) and the desktop-JVM test
   through a font's own hinting programs, which run on fonts embedded in a video; no ass-kt release has the fix yet). The
   build warns about the two copies and takes the app's; a later Android Gradle Plugin may refuse. Go back to ass-media's
   once it brings both versions or newer.
+- **`libffmpegJNI.so` isn't Jellyfin's own:** FFmpeg 8.1.4 with Media3 1.8.0's glue code; the Java side stays Jellyfin's.
+  `scripts/ffmpeg-decoder/ffmpeg_jni.patch` fixes a crash still in Media3 1.11.1: the resampler was set up for the first
+  frame's channels only, so AC-3 going from 5.1 to stereo, or damaged audio, killed the app. Keep it when updating.
 - **MainActivity is exported, so its intent can be any app's:** `onCreate` strips it after reading it; anything new read
-  from an intent goes through `handleIntent`.
+  from an intent goes through `handleIntent`. (Navigation 2.10 already ignores other apps' deep-link extras.)
 - **Updating Gradle:** the wrapper checks `distributionSha256Sum`, so change it together with the version
   (`gradlew wrapper --gradle-version X --gradle-distribution-sha256-sum …`; sums: gradle.org/release-checksums).
 - **`URLEncoder.encode(String, Charset)` is API 33;** use the `"UTF-8"` overload (lint doesn't scan JVM modules).
 - **Tests run on the desktop JVM,** which doesn't reproduce Android's `java.net` differences (`getLoopbackAddress()`,
   `anyLocalAddress()`). AGP strips the `.so` from the libtorrent4j-linux jar, so the torrent module extracts it and
   passes `-Dlibtorrent4j.jni.path`. Desktop jars exist for Windows x64, Linux x64 and macOS arm64 (none for Linux
-  arm64). libtorrent and Robolectric can't share a test JVM (SIGSEGV): keep libtorrent tests in `core:torrent`.
-- **App tests run offline:** `OfflineNetworkModule` fails every request and `AppSmokeTest` uses Coil's
+  arm64). libtorrent and Robolectric can't share a test JVM (SIGSEGV): keep libtorrent tests in `core:torrent`. That module
+  preloads the JDK's libjsig on Linux, since libtorrent replaces the JVM's signal handler; Android chains them by itself.
+- **Torrent integration tests all seed the same torrent** and find local peers, so two test JVMs on one machine feed each
+  other. Run them one at a time, or each in its own network namespace (`unshare -rn`, loopback up).
+- **Replacing a file:** use `Files.move(…, REPLACE_EXISTING, ATOMIC_MOVE)`; `File.renameTo` won't replace one on Windows.
+- **App tests run offline:** `FakeNetworkModule` fails every request and `AppSmokeTest` uses Coil's
   `FakeImageLoaderEngine`. Real image decoding under Robolectric aborts the JVM on CI ("Using JNIEnv in the wrong
   thread", SIGABRT). For other test-JVM crashes, pass `-PnagareTestJvmArgs="-Xcheck:jni ..."`.
 - **UI tests:** lazy lists only compose what's on screen, so assert after `scrollTo(...)`; `performScrollToNode`
