@@ -3,6 +3,44 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.27 - 2026-12-25
+
+### Added
+- Settings → Backup and history → Automatic copies: go back to one of the copies Nagare keeps of the library, history and addons. There's now also one that's up to a week old or more, and one from before a list replaced the library.
+- Settings → About → Licences shows the licences of Nagare and of the software in it.
+- About names Nagare's copyright holder and its licence: the GNU GPL, version 3 or later.
+- A first launch without a stream source opens "Set up streams": it says that nothing plays until you find and add a compatible Stremio addon, checks the link you paste, and can be skipped. The "Add source" buttons on Activity and show pages open it too.
+- Settings → Streams → Stremio addons can save your sources to a file and import them on another phone or after a reinstall.
+
+### Changed
+- "Replace my library" with someone's AniList list asks first, and says when it also removes shows from your AniList account.
+- "Backup saved" is only said once the file was read back and is whole. A backup that fails to be made no longer overwrites the file it was to replace.
+- Google's backup of Nagare leaves out torrent data it can fetch again: past 25 MB, Google would stop backing up anything.
+- Nyaa's tracker is no longer among the public trackers added to every torrent. A torrent that names it itself still uses it.
+- Adding an addon says whether episodes can come from it, or that it only has subtitles or isn't compatible with anime in Nagare. Until one can, Activity and show pages keep saying that episodes can't play yet.
+- Pasting an addon's setup page instead of its link says so.
+- Discover opens with the rows it showed last time, also offline, and swaps in the new ones when AniList answers.
+- Show pages open with the related shows, recommendations and seasons they had last time, also offline. Going back to a show with several seasons takes one AniList request instead of one per season.
+- Episode titles and pictures already on the device show at once while newer ones load.
+- Playing an episode no longer waits for a show's episode list to be renewed when the one on the device already knows the episode, nor for slow addons once the stream it would pick (the one played last, or the same release as the episode before) is listed.
+- Debrid and other direct links start and seek sooner: the player goes straight to the file instead of through the addon's link each time.
+- From half-way through an episode, the start of the next one is fetched ahead for cached debrid links too (unmetered networks, Preload setting on).
+- The bundled audio decoder is now FFmpeg 8.1.4 (was 6.0) and the torrent engine's encryption library OpenSSL 3.5.10 (was 3.5.5), with their security fixes.
+
+### Fixed
+- Restoring a backup could be undone by the next AniList sync: shows that weren't on AniList any more were removed again. A restored library is now merged with AniList.
+- An AniList answer with parts missing, or shows in it that Nagare can't read, no longer removes those shows from the library.
+- When a large part of your AniList list is gone at once, Nagare keeps the shows and tells you, instead of removing them all.
+- Logging in on a new phone, with a library that Android brought over from the old one, no longer removes shows from it.
+- A backup that Nagare couldn't start with is refused. Restored, it would have closed Nagare at every start.
+- Watching while the phone's clock was set ahead no longer keeps later progress of that episode from being saved.
+- Opening the next episode of a batch right after closing one no longer fails or plays nothing now and then, when some of it had been fetched already.
+- Security: the subtitle library is now built with FreeType 2.15.0. The one before could be made to write past its memory by a crafted font inside a video.
+- Security: another app on the phone could fill Nagare's memory through its local streaming server.
+- A debrid service's "being downloaded" clip is no longer kept and played again in place of the episode once that is ready.
+- When the episode info service is down, show pages and stream searches no longer wait for it each time.
+- Audio that switches between surround and stereo partway through, or that is damaged, no longer closes the app when the FFmpeg decoder plays it.
+
 ## 0.7.25 - 2026-12-23
 
 ### Added
