@@ -149,9 +149,10 @@ class AccountStore(private val store: DataStore<Preferences>, private val cipher
         SyncStatus(p[K.lastSuccess] ?: 0, p[K.lastError], p[K.lastErrorAt] ?: 0, p[K.followedUser], p[K.syncNotice])
     }
 
-    suspend fun recordSuccess(notice: String? = null, now: Long = System.currentTimeMillis()) = store.edit {
+    /** [notice] takes the place of the last one, unless [keepNotice]: this said nothing about what that one is about. */
+    suspend fun recordSuccess(notice: String? = null, keepNotice: Boolean = false, now: Long = System.currentTimeMillis()) = store.edit {
         it[K.lastSuccess] = now
-        if (notice != null) it[K.syncNotice] = notice else it.remove(K.syncNotice)
+        if (notice != null) it[K.syncNotice] = notice else if (!keepNotice) it.remove(K.syncNotice)
         it.remove(K.lastError)
         it.remove(K.lastErrorAt)
     }

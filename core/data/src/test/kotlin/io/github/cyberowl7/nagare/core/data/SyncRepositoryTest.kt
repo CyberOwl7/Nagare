@@ -681,6 +681,23 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun `shows a sync kept stay after another list is imported`() = runBlocking<Unit> {
+        login()
+        synced(30)
+        (16..30).forEach { remote.remove(it) }
+        sync.sync()
+        // Most are back on AniList; the two still missing wait for the user, though two alone wouldn't look like a loss.
+        (16..28).forEach { remote[it] = Triple(100L + it, "CURRENT", 2) }
+        sync.sync()
+        assertThat(accounts.syncStatus.first().notice).contains("2 shows")
+        remote[31] = Triple(131, "CURRENT", 2)
+        sync.importFrom("someone", ListImport.Mode.MERGE)
+        sync.sync()
+        assertThat(libraryIds()).containsExactlyElementsIn(1..31)
+        assertThat(accounts.syncStatus.first().notice).contains("2 shows")
+    }
+
+    @Test
     fun `nothing is replaced without a copy of the library`() = runBlocking<Unit> {
         login()
         synced(2)

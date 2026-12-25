@@ -64,7 +64,8 @@ class MetadataRepository @Inject constructor(
 
     private fun isFresh(entity: AnimeEntity): Boolean {
         val maxAge = if (entity.status == AiringStatus.RELEASING.name) 12 * HOUR else 7 * 24 * HOUR
-        return System.currentTimeMillis() - entity.mappingFetchedAt < maxAge
+        // Not when it's from later than now, saved while the phone's clock was wrong: it would count as recent until then.
+        return System.currentTimeMillis() - entity.mappingFetchedAt in 0 until maxAge
     }
 
     private fun failedRecently(id: Int) = failedAt[id]?.let { System.currentTimeMillis() - it in 0 until RETRY_MS } == true
