@@ -1,0 +1,186 @@
+package io.github.cyberowl7.nagare.player
+
+import android.os.Looper
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import com.google.common.truth.Truth.assertThat
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
+import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
+import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
+import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
+import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
+import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
+import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.WatchEventType
+import io.github.cyberowl7.nagare.core.sources.AniSkipClient
+import io.github.cyberowl7.nagare.core.sources.ChapterReader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+import javax.inject.Inject
+
+/** What counts as started, completed and ended, by what the player reports to its view model. */
+@HiltAndroidTest
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = HiltTestApplication::class)
+class PlayerViewModelCompletionTest {
+    @get:Rule val hilt = HiltAndroidRule(this)
+
+    @Inject lateinit var coordinator: PlaybackCoordinator
+    @Inject lateinit var catalog: CatalogRepository
+    @Inject lateinit var db: NagareDatabase
+    @Inject lateinit var streams: StreamRepository
+    @Inject lateinit var addons: AddonRepository
+    @Inject lateinit var settings: SettingsRepository
+    @Inject lateinit var chapters: ChapterReader
+    @Inject lateinit var aniSkip: AniSkipClient
+    @Inject lateinit var history: HistoryRepository
+    @Inject lateinit var metadata: MetadataRepository
+    @Inject lateinit var showPlayback: ShowPlaybackStore
+    @Inject @ApplicationScope lateinit var appScope: CoroutineScope
+
+    private val show = Anime(987_001, AnimeTitle("Test show"), episodes = 12, durationMinutes = 24)
+    private val length = 1_440_000L
+    private val store = ViewModelStore()
+
+    /** Asks for no sync: the app's would leave work waiting that fails whichever test runs next in this JVM. */
+    private lateinit var library: LibraryRepository
+
+    @Before fun setUp() {
+        hilt.inject()
+        library = LibraryRepository(db, db.libraryDao(), db.progressDao(), db.animeDao(), db.syncDao(), settings, catalog, history) {}
+        runBlocking { catalog.cache(listOf(show)) }
+    }
+
+    @After fun tearDown() {
+        store.clear()
+        appScope.cancel()
+    }
+
+    /** The player's view model, with episode 3's direct link ready to play as its first media. */
+    private fun open(): PlayerViewModel {
+        val request = PlaybackRequest(show.id, 3, "Test show · Episode 3", streamKey = "http:a", url = "http://127.0.0.1:9/a.mkv")
+        val vm = PlayerViewModel(
+            SavedStateHandle(mapOf(PlayerActivity.EXTRA_REQUEST to request.encode())),
+            coordinator, catalog, library, streams, addons, settings, chapters, aniSkip, history, metadata, showPlayback, appScope,
+        )
+        store.put("vm", vm)
+        until("the media is ready") { vm.state.value.media != null }
+        return vm
+    }
+
+    /** Runs what's due on the main thread until [condition] holds; what's saved is written on other threads. */
+    private fun until(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "waited too long until $what" }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
+    /** Plays for [seconds] up to [endMs], reported once a second as [PlayerActivity] does. */
+    private fun PlayerViewModel.play(seconds: Int, endMs: Long, durationMs: Long = length) {
+        onPlayingChanged(1, true)
+        for (left in seconds - 1 downTo 0) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            onProgress(1, endMs - left * 1_000, durationMs)
+        }
+    }
+
+    private fun PlayerViewModel.pause(positionMs: Long, durationMs: Long = length) {
+        onPlayingChanged(1, false)
+        onProgress(1, positionMs, durationMs, force = true)
+    }
+
+    private fun saved() = runBlocking { library.progressFor(show.id, 3) }
+    private fun events() = runBlocking { history.local.first() }.filter { it.event.anilistId == show.id }.map { it.event.type }
+
+    /** Long enough for a write that shouldn't have been asked for to show up. */
+    private fun settle() = repeat(30) {
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(10)
+    }
+
+    @Test
+    fun `a file of a second doesn't count, and its end offers other streams instead of the next episode`() {
+        val vm = open()
+        vm.onReady(1, 1_000)
+        assertThat(vm.state.value.notTheEpisode).isTrue()
+        vm.onPlayingChanged(1, true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        vm.onEnded(1, 1_000)
+        settle()
+        assertThat(vm.state.value.error).contains("only 0:01 long instead of about 24 min")
+        assertThat(vm.state.value.tried).containsExactly("http:a")
+        assertThat(vm.state.value.loadingNext).isFalse()
+        assertThat(vm.state.value.completed).isFalse()
+        assertThat(saved()).isNull()
+        assertThat(events()).isEmpty()
+    }
+
+    @Test
+    fun `a clip that plays for a while doesn't count either`() {
+        val vm = open()
+        vm.onReady(1, 60_000)
+        assertThat(vm.state.value.notice).contains("only 1:00 long")
+        vm.play(seconds = 60, endMs = 60_000, durationMs = 60_000)
+        vm.onEnded(1, 60_000)
+        settle()
+        assertThat(vm.state.value.error).isNotNull()
+        assertThat(saved()).isNull()
+        assertThat(events()).isEmpty()
+    }
+
+    @Test
+    fun `an episode is started after a few seconds, not before`() {
+        val vm = open()
+        vm.onReady(1, length)
+        assertThat(vm.state.value.notTheEpisode).isFalse()
+        vm.play(seconds = 4, endMs = 4_000)
+        vm.pause(4_000)
+        settle()
+        assertThat(saved()).isNull()
+        assertThat(events()).isEmpty()
+
+        vm.play(seconds = 2, endMs = 6_000)
+        until("it's saved and in History") { saved() != null && events().isNotEmpty() }
+        assertThat(saved()!!.watched).isFalse()
+        assertThat(events()).containsExactly(WatchEventType.STARTED)
+    }
+
+    @Test
+    fun `passing the threshold completes the episode once, and it stays so`() {
+        val vm = open()
+        vm.onReady(1, length)
+        vm.play(seconds = 10, endMs = 1_223_000) // 85 % is 1,224 s
+        assertThat(vm.state.value.completed).isFalse()
+        vm.play(seconds = 1, endMs = 1_224_000)
+        assertThat(vm.state.value.completed).isTrue()
+        assertThat(vm.state.value.completedNotice).isEqualTo("Episode 3 completed")
+        until("it's saved as watched") { saved()?.watched == true }
+
+        vm.consumeCompletedNotice()
+        vm.play(seconds = 5, endMs = 600_000) // back to an earlier scene
+        vm.play(seconds = 5, endMs = 1_300_000)
+        assertThat(vm.state.value.completed).isTrue()
+        assertThat(vm.state.value.completedNotice).isNull()
+    }
+}

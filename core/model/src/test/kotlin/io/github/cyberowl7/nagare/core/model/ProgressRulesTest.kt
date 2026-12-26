@@ -17,6 +17,40 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun `a file far shorter than the show's episodes isn't one`() {
+        assertThat(ProgressRules.isWholeEpisode(1_000, 24)).isFalse()
+        assertThat(ProgressRules.isWholeEpisode(90_000, 24)).isFalse() // a creditless opening from the batch
+        assertThat(ProgressRules.isWholeEpisode(1_420_000, 24)).isTrue()
+        assertThat(ProgressRules.isWholeEpisode(720_000, 24)).isTrue() // a half-length special
+        // Shows of short episodes complete by their own length.
+        assertThat(ProgressRules.isWholeEpisode(100_000, 2)).isTrue()
+        assertThat(ProgressRules.isWholeEpisode(40_000, 1)).isTrue()
+        assertThat(ProgressRules.isWholeEpisode(1_000, 1)).isFalse()
+        // Length unknown (null, or 0 from AniList).
+        for (unknown in listOf(null, 0)) {
+            assertThat(ProgressRules.isWholeEpisode(30_000, unknown)).isFalse()
+            assertThat(ProgressRules.isWholeEpisode(180_000, unknown)).isTrue()
+        }
+        assertThat(ProgressRules.isWholeEpisode(0, null)).isFalse()
+    }
+
+    @Test
+    fun `an episode counts as started after playing for a few seconds, pauses left out`() {
+        val sitting = EpisodeSitting()
+        assertThat(sitting.hasStarted(60_000)).isFalse()
+        sitting.onPlaying(true, 100_000)
+        sitting.onPlaying(true, 102_000) // said twice: still since the first
+        assertThat(sitting.hasStarted(104_999)).isFalse()
+        assertThat(sitting.hasStarted(105_000)).isTrue()
+        sitting.onPlaying(false, 103_000)
+        assertThat(sitting.hasStarted(900_000)).isFalse()
+        sitting.onPlaying(false, 900_000)
+        sitting.onPlaying(true, 901_000)
+        assertThat(sitting.hasStarted(902_999)).isFalse()
+        assertThat(sitting.hasStarted(903_000)).isTrue()
+    }
+
+    @Test
     fun `first episode creates a watching entry`() {
         val e = ProgressRules.afterEpisodeFinished(null, 1, 1, 12, now = 5)
         assertThat(e).isEqualTo(LibraryEntry(1, ListStatus.CURRENT, 1, updatedAt = 5))

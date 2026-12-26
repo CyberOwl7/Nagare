@@ -4,6 +4,26 @@ package io.github.cyberowl7.nagare.core.model
 object ProgressRules {
     const val DEFAULT_COMPLETION_THRESHOLD = 0.85f
 
+    /** How long an episode has to play before it counts as started ([EpisodeSitting]). */
+    const val STARTED_AFTER_MS = 5_000L
+
+    /** A file shorter than this share of the episode's usual length isn't the episode. */
+    private const val SHORTEST_SHARE = 0.25
+
+    /** The same for a show whose episode length AniList doesn't give. */
+    private const val SHORTEST_UNKNOWN_MS = 60_000L
+
+    /**
+     * Whether a file of [durationMs] can be the episode, which usually runs [expectedMinutes] (AniList's length for the
+     * show; null when unknown). A broken file, a debrid service's "being downloaded" clip or a trailer is far shorter.
+     * Generous, since single episodes can be much shorter than the rest, and measured by the show, so that episodes
+     * of a minute or two still count.
+     */
+    fun isWholeEpisode(durationMs: Long, expectedMinutes: Int?): Boolean {
+        val shortest = expectedMinutes?.takeIf { it > 0 }?.let { (it * 60_000L * SHORTEST_SHARE).toLong() } ?: SHORTEST_UNKNOWN_MS
+        return durationMs >= shortest
+    }
+
     /** Treat playback as finished once [threshold] of the episode has played (credits are usually skipped). */
     fun isFinished(positionMs: Long, durationMs: Long, threshold: Float = DEFAULT_COMPLETION_THRESHOLD): Boolean =
         durationMs > 0 && positionMs >= (durationMs * threshold).toLong()
