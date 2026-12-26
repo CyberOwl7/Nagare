@@ -149,6 +149,8 @@ class PlayerControlsTest {
         assertEquals(1, asked)
         chrome.findingTranslation = false
         chrome.translations = listOf(fans, fans.copy(name = "Others · Full Subtitles", timed = false))
+        chrome.noTranslation = "None is closer"
+        compose.onNodeWithText("None is closer. Other fan", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Fan translation · timing not checked").assertIsDisplayed()
         save("15-player-translations")
         compose.onNodeWithText("Fans").performClick()

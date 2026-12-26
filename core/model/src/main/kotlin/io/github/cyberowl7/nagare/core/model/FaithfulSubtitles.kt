@@ -12,7 +12,7 @@ import kotlin.math.abs
  */
 object FaithfulSubtitles {
     /** What an episode's subtitles are measured by. */
-    data class Score(val honorificsPer100: Double, val slangPer100: Double) {
+    data class Score(val honorificsPer100: Double, val slangPer100: Double, val honorificLines: Int) {
         val value: Double get() = honorificsPer100.coerceAtMost(MAX_RATE) - 2 * slangPer100.coerceAtMost(MAX_RATE / 2)
     }
 
@@ -26,6 +26,13 @@ object FaithfulSubtitles {
 
     /** Whether [language] is English, the honorifics variant included. */
     fun isEnglish(language: String?): Boolean = TrackMemory.normalizeLanguage(language).let { it == "en" || it == HONORIFICS_LANGUAGE }
+
+    /** Whether a track can be in English: many small groups' files don't say. Then its text tells ([isEnglishText]). */
+    fun mayBeEnglish(language: String?): Boolean = isEnglish(language) || saysNoLanguage(language)
+
+    fun saysNoLanguage(language: String?): Boolean = TrackMemory.normalizeLanguage(language) == null
+
+    fun isEnglishText(lines: List<SubtitleLine>): Boolean = lines.count { ENGLISH.containsMatchIn(it.text) } >= lines.size * ENGLISH_SHARE
 
     /**
      * How promising a track is before its text was read, to read the likeliest first: honorifics tracks, then those
@@ -50,16 +57,19 @@ object FaithfulSubtitles {
     }
 
     fun score(lines: List<SubtitleLine>): Score {
-        if (lines.isEmpty()) return Score(0.0, 0.0)
-        fun rate(r: Regex) = lines.count { r.containsMatchIn(it.text) } * 100.0 / lines.size
-        return Score(rate(HONORIFIC), rate(SLANG))
+        if (lines.isEmpty()) return Score(0.0, 0.0, 0)
+        fun count(r: Regex) = lines.count { r.containsMatchIn(it.text) }
+        val honorifics = count(HONORIFIC)
+        return Score(honorifics * 100.0 / lines.size, count(SLANG) * 100.0 / lines.size, honorifics)
     }
 
     /**
      * Whether [candidate] is clearly closer to the Japanese than [current] (null: its text isn't known), not just by a
-     * line or two. One its makers [marked] as the honorifics version only has to live up to that.
+     * line or two. One its makers [marked] as the honorifics version only has to live up to that. In an episode where
+     * hardly anyone is addressed that way, a few lines tell the two apart if [current] has none at all.
      */
     fun isBetter(candidate: Score, current: Score?, marked: Boolean = false): Boolean {
+        if (current?.honorificLines == 0 && candidate.honorificLines >= MIN_LINES_OVER_NONE && candidate.value > current.value) return true
         val lead = if (marked) MIN_RATE_MARKED else MIN_RATE
         return candidate.honorificsPer100 >= lead && candidate.value >= (current?.value ?: 0.0) + lead
     }
@@ -131,6 +141,7 @@ object FaithfulSubtitles {
     private const val MIN_RATE = 2.0
     private const val MIN_RATE_MARKED = 0.5
     private const val MAX_RATE = 20.0
+    private const val MIN_LINES_OVER_NONE = 3
 
     /** Shorter lines ("Yes!") are the same in any translation. */
     private const val MIN_COMPARED = 10
@@ -153,6 +164,10 @@ object FaithfulSubtitles {
             """honorifics?)\b""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** Words few lines of English go without for long, and that other languages' subtitles don't have. */
+    private val ENGLISH = Regex("""\b(the|you|you're|is|it's|that|what|this|and|to|of|i'm)\b""", RegexOption.IGNORE_CASE)
+    private const val ENGLISH_SHARE = 0.3
 
     private val NO_HONORIFICS = Regex("""\b(no|non|without|w/o)[ -]*honorific""", RegexOption.IGNORE_CASE)
     private val DUB_TEXT = Regex("""\b(sdh|cc|dub|dubtitles?|closed captions?)\b""", RegexOption.IGNORE_CASE)

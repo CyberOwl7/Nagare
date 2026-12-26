@@ -607,6 +607,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             chrome.nextDismissed = false
             chrome.onlineSubtitles = null
             chrome.translations = null
+            chrome.noTranslation = null
         }
         translationJob?.cancel()
         chrome.findingTranslation = false
@@ -773,12 +774,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
             chrome.translations = results.others
             val best = results.best
+            chrome.noTranslation = if (best == null) results.search.whyNone() else null
             // What the user picked meanwhile stays.
             val unchanged = chrome.subtitles.firstOrNull { it.selected }?.let { it.group == showing?.group && it.index == showing?.index } ?: (showing == null)
             when {
                 best != null && (asked || best.timed && unchanged && !chrome.subtitlesOff) -> loadTranslation(best)
-                asked && results.others.isEmpty() -> showMessage("No more faithful translation found for this episode")
-                asked -> showMessage("None is clearly closer to the Japanese. Other fan translations are listed to try")
+                asked && results.others.isEmpty() -> showMessage(results.search.whyNone())
+                asked -> showMessage(results.search.whyNone() + ". Other fan translations are listed to try")
             }
         }
     }

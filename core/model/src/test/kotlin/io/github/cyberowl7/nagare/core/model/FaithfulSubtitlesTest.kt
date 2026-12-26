@@ -32,6 +32,23 @@ class FaithfulSubtitlesTest {
         assertThat(FaithfulSubtitles.isBetter(plain, null)).isFalse()
     }
 
+    @Test fun `a few lines are enough against a translation that has none at all`() {
+        fun with(n: Int) = FaithfulSubtitles.score(episode().lines { if (it < n) "Where's Takitsubo-san?" else "I see." })
+        assertThat(FaithfulSubtitles.isBetter(with(3), with(0))).isTrue()
+        assertThat(FaithfulSubtitles.isBetter(with(2), with(0))).isFalse()
+        assertThat(FaithfulSubtitles.isBetter(with(4), with(1))).isFalse()
+        assertThat(FaithfulSubtitles.isBetter(with(3), null)).isFalse()
+    }
+
+    @Test fun `tells English from other languages by the words`() {
+        val english = listOf("What are you doing?", "It's over.", "Right...").mapIndexed { i, t -> SubtitleLine(i * 1000L, t) }
+        val german = listOf("Was machst du da?", "Es ist vorbei.", "Stimmt...").mapIndexed { i, t -> SubtitleLine(i * 1000L, t) }
+        assertThat(FaithfulSubtitles.isEnglishText(english)).isTrue()
+        assertThat(FaithfulSubtitles.isEnglishText(german)).isFalse()
+        assertThat(FaithfulSubtitles.mayBeEnglish("und")).isTrue()
+        assertThat(FaithfulSubtitles.mayBeEnglish("ger")).isFalse()
+    }
+
     @Test fun `ordinary hyphenated words aren't honorifics`() {
         val s = FaithfulSubtitles.score(listOf("A well-known san-serif", "Mid-sentence", "Twenty-one", "The Senate").mapIndexed { i, t -> SubtitleLine(i * 1000L, t) })
         assertThat(s.honorificsPer100).isEqualTo(0.0)
