@@ -41,6 +41,14 @@ class AnimeToshoClientTest {
                         """{"files":[{"filename":"Show - 01.mkv","attachments":[${sub("eng", "one", "$storage/1.xz")}]},
                             {"filename":"Show - 02.mkv","attachments":[${sub("eng", "two", "$storage/2.xz")}]},{"filename":"Show - 03.mkv"}]}""",
                     )
+                    request.url.queryParameter("id") == "9" -> json(
+                        """{"files":[{"filename":"[New] Show - 02.mkv"}],"attachments":[${sub("und", null, "$storage/n.xz")}]}""",
+                    )
+                    request.url.queryParameter("aid") == "5" -> {
+                        val page = request.url.queryParameter("page")?.toInt() ?: 1
+                        val ids = if (page == 1) 1..75 else 75..80
+                        json(ids.joinToString(",", "[", "]") { """{"id":$it,"title":"Show","num_files":12,"anidb_eid":null}""" })
+                    }
                     request.url.encodedPath == "/attachments/a.xz" -> MockResponse.Builder().body(Buffer().write(xz("[Events]\nHello".encodeToByteArray()))).build()
                     else -> MockResponse(code = 404)
                 }
@@ -61,14 +69,30 @@ class AnimeToshoClientTest {
         assertThat(releases.map { it.id }).containsExactly(7, 8).inOrder()
         assertThat(releases[0].infoHash).isEqualTo("abcdef")
         assertThat(releases[0].recommended).isTrue()
-        val track = client.tracks(releases[0], 2).single()
+        val track = client.tracks(releases[0], setOf(2)).single()
         assertThat(track.language).isEqualTo("enm")
         assertThat(track.label).isEqualTo("Honorifics")
         assertThat(AnimeToshoClient.unpack(client.download(track.url))).isEqualTo("[Events]\nHello")
     }
 
     @Test fun `of a batch, only the episode's file`() = runBlocking<Unit> {
-        assertThat(client.tracks(client.releases(42)[1], 2).map { it.label }).containsExactly("two")
+        assertThat(client.tracks(client.releases(42)[1], setOf(2)).map { it.label }).containsExactly("two")
+    }
+
+    @Test fun `a batch's file is only sure to be the episode when nothing else could be`() = runBlocking<Unit> {
+        val batch = client.releases(42)[1]
+        assertThat(client.tracks(batch, setOf(2)).single().sure).isTrue()
+        assertThat(client.tracks(batch, setOf(2, 1)).map { it.sure }).containsExactly(false, false)
+    }
+
+    @Test fun `reads tracks listed beside the file`() = runBlocking<Unit> {
+        val track = client.tracks(SubtitleRelease(9, "[New] Show - 02", null, 1, false), setOf(2)).single()
+        assertThat(track.fileName).isEqualTo("[New] Show - 02.mkv")
+        assertThat(track.sure).isTrue()
+    }
+
+    @Test fun `a show's releases come page by page`() = runBlocking<Unit> {
+        assertThat(client.showReleases(5).map { it.id }).isEqualTo((1..80).toList())
     }
 
     @Test fun `a file with too many signs keeps its dialogue`() {

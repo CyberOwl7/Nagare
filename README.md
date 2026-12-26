@@ -114,8 +114,9 @@ they download, and for keeping track of what you've watched, locally and on AniL
     release with its tracks in another order still gets the right ones) and the subtitle delay of each release.
   - Volume boost for quiet releases, and night mode that evens out loud scenes and quiet dialogue (Android 9+).
   - Finds a more faithful translation: Audio & subtitles → "Find a more faithful translation" reads the English subtitles
-    of the episode's other releases (from [AnimeTosho](https://animetosho.net)) and of your addons, takes the one that
-    keeps honorifics where the one playing drops them, and fits its timing. Settings → Playback → "Prefer faithful
+    of the episode's other releases, whole seasons included (from [AnimeTosho](https://animetosho.net)), and of your
+    addons, takes the one that keeps honorifics where the one playing drops them, and fits its timing. If there's none, it
+    says whether nothing better exists or releases couldn't be read. Settings → Playback → "Prefer faithful
     translations" does so by itself for every episode (off at first).
   - Load subtitles from a file (.ass, .ssa, .srt, .vtt); a sleep timer (end of episode or 15 to 90 minutes, fading
     out); drag with two fingers to move a zoomed picture.

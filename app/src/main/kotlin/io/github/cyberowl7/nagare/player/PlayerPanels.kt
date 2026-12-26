@@ -261,10 +261,10 @@ fun LazyListScope.tracksPanel(
         NavRow(
             if (chrome.findingTranslation) "Looking for a translation…" else "Find a more faithful translation",
             when {
-                chrome.findingTranslation -> "Reading other releases' subtitles; this can take half a minute"
+                chrome.findingTranslation -> "Reading other releases' subtitles; this can take up to a minute"
                 translations == null -> "English subtitles that keep to the Japanese (honorifics and all) instead of rewriting it"
-                translations.isEmpty() -> "No other translation found for this episode"
-                else -> "Other fan translations of this episode, to try:"
+                translations.isEmpty() -> chrome.noTranslation ?: "No other fan translation found for this episode"
+                else -> listOfNotNull(chrome.noTranslation, "Other fan translations of this episode, to try:").joinToString(". ")
             },
         ) { if (!chrome.findingTranslation) onFindTranslation() }
     }

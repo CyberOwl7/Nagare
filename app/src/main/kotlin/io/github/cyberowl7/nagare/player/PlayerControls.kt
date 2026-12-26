@@ -179,6 +179,9 @@ class PlayerChrome {
     /** Other translations found for the media playing (Find a more faithful translation); null until looked for. */
     var translations by mutableStateOf<List<Translation>?>(null)
     var findingTranslation by mutableStateOf(false)
+
+    /** Why the last search took none of them ([whyNone]). */
+    var noTranslation by mutableStateOf<String?>(null)
     /** The sleep timer: off, at the end of the episode, or at a time. */
     var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
     /** How long until a timed sleep timer pauses, updated each second. */

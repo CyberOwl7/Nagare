@@ -25,8 +25,16 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 
-/** A release of an episode that AnimeTosho knows, fansubs included. */
-data class SubtitleRelease(val id: Int, val title: String, val infoHash: String?, val fileCount: Int, val recommended: Boolean)
+/** A release that AnimeTosho knows, fansubs included. */
+data class SubtitleRelease(
+    val id: Int,
+    val title: String,
+    val infoHash: String?,
+    val fileCount: Int,
+    val recommended: Boolean,
+    /** The AniDB episode it was matched to; a batch has none, or its first. */
+    val anidbEpisodeId: Int? = null,
+)
 
 /** A subtitle track taken out of a release's video file. */
 data class SubtitleTrack(
@@ -38,6 +46,8 @@ data class SubtitleTrack(
     val forced: Boolean,
     val default: Boolean,
     val url: HttpUrl,
+    /** False when the file may be another episode: its release has several of that number, or numbers seasons its own way. */
+    val sure: Boolean = true,
 )
 
 /**
@@ -53,8 +63,25 @@ class AnimeToshoClient(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** The releases of the episode with AniDB id [anidbEpisodeId], newest first. */
-    suspend fun releases(anidbEpisodeId: Int): List<SubtitleRelease> {
-        val root = parse(http.getString(feed.newBuilder().addQueryParameter("eid", "$anidbEpisodeId").build()))
+    suspend fun releases(anidbEpisodeId: Int): List<SubtitleRelease> = list("eid", anidbEpisodeId)
+
+    /**
+     * The latest releases of the show with AniDB id [anidbAnimeId]. Whole seasons are only listed here, and most fansub
+     * Blu-rays are those; so are episodes that weren't matched to AniDB's.
+     */
+    suspend fun showReleases(anidbAnimeId: Int): List<SubtitleRelease> {
+        val all = mutableListOf<SubtitleRelease>()
+        for (page in 1..MAX_PAGES) {
+            val found = list("aid", anidbAnimeId, page)
+            all += found
+            if (found.size < PAGE_SIZE) break
+        }
+        return all.distinctBy { it.id }
+    }
+
+    private suspend fun list(key: String, id: Int, page: Int = 1): List<SubtitleRelease> {
+        val url = feed.newBuilder().addQueryParameter(key, "$id").apply { if (page > 1) addQueryParameter("page", "$page") }.build()
+        val root = parse(http.getString(url))
         return (root as? JsonArray).orEmpty().mapNotNull { item ->
             val o = item as? JsonObject ?: return@mapNotNull null
             SubtitleRelease(
@@ -63,29 +90,36 @@ class AnimeToshoClient(
                 infoHash = o.string("info_hash")?.lowercase(),
                 fileCount = o.int("num_files") ?: 1,
                 recommended = o.bool("is_seadex") == true,
+                anidbEpisodeId = o.int("anidb_eid"),
             )
         }
     }
 
-    /** [release]'s text subtitles for [episode]; of a batch, only those of the file whose name says that number. */
-    suspend fun tracks(release: SubtitleRelease, episode: Int): List<SubtitleTrack> {
+    /** [release]'s text subtitles; of a batch, only those of the files whose names say one of [numbers]. */
+    suspend fun tracks(release: SubtitleRelease, numbers: Set<Int>): List<SubtitleTrack> {
         val url = feed.newBuilder().addQueryParameter("show", "torrent").addQueryParameter("id", "${release.id}").build()
-        val files = ((parse(http.getString(url)) as? JsonObject)?.get("files") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        return files.flatMap { file ->
-            val name = file.string("filename").orEmpty()
-            if (files.size > 1 && EpisodeNumberParser.parse(name.substringAfterLast('/')) != episode) return@flatMap emptyList()
-            (file["attachments"] as? JsonArray).orEmpty().mapNotNull { a -> (a as? JsonObject)?.let { track(release, name, it) } }
-        }
+        val root = parse(http.getString(url)) as? JsonObject ?: return emptyList()
+        val files = (root["files"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val batch = files.size > 1
+        val chosen = if (batch) files.filter { EpisodeNumberParser.parse(it.name.substringAfterLast('/')) in numbers } else files
+        val sure = !batch || chosen.size == 1 && numbers.size == 1
+        // A release of one file has its tracks beside the file instead of in it since late 2026.
+        val beside = if (batch) emptyList() else attachments(root).mapNotNull { track(release, chosen.firstOrNull()?.name ?: release.title, sure, it) }
+        return (beside + chosen.flatMap { file -> attachments(file).mapNotNull { track(release, file.name, sure, it) } }).distinctBy { it.url }
     }
 
-    private fun track(release: SubtitleRelease, fileName: String, o: JsonObject): SubtitleTrack? {
+    private val JsonObject.name: String get() = string("filename").orEmpty()
+
+    private fun attachments(o: JsonObject): List<JsonObject> = (o["attachments"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+
+    private fun track(release: SubtitleRelease, fileName: String, sure: Boolean, o: JsonObject): SubtitleTrack? {
         val info = o.obj("info") ?: return null
         if (o.string("type") != "subtitle" || info.string("format")?.uppercase() !in TEXT_FORMATS) return null
         // Its answer isn't a reason to fetch from anywhere else.
         val url = o.string("url")?.toHttpUrlOrNull()?.takeIf { it.host == storageHost && it.scheme == feed.scheme } ?: return null
         return SubtitleTrack(
             release, fileName, info.string("language_code"), info.string("name")?.takeIf { it.isNotBlank() },
-            forced = info.bool("forced") == true, default = info.bool("default") == true, url = url,
+            forced = info.bool("forced") == true, default = info.bool("default") == true, url = url, sure = sure,
         )
     }
 
@@ -104,6 +138,11 @@ class AnimeToshoClient(
     companion object {
         private val TEXT_FORMATS = setOf("ASS", "SSA", "SRT", "SUBRIP", "VTT", "WEBVTT")
         private val XZ_MAGIC = byteArrayOf(0xFD.toByte(), '7'.code.toByte(), 'z'.code.toByte(), 'X'.code.toByte(), 'Z'.code.toByte(), 0)
+
+        /** How many releases the feed lists at once, and how many such pages of a show are read. */
+        private const val PAGE_SIZE = 75
+        private const val MAX_PAGES = 3
+
         private const val MAX_PACKED_BYTES = 4 shl 20
 
         /** The most subtitle text to hold: the player's subtitle library takes several times that. */

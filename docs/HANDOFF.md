@@ -198,7 +198,11 @@ tests and rendered screens cover the logic and the layout only.
   "better" one; different fan translations are only listed. Times are fitted to the playing release's own track, found by
   hash, name or group; without it nothing is replaced unasked. Releases tag honorifics tracks `enm`. AnimeTosho answers
   about one uncached release every 2 s, hence the order, the early stop and `MAX_RELEASES`. ASS fonts aren't fetched.
-  animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
+  A release of one file lists its tracks at the top of its answer since late 2026, batches (and older ones) in `files`; both
+  are read. Whole seasons aren't in the episode's list (`eid`), only in the show's (`aid`); a file there that may be another
+  episode (`SubtitleTrack.sure`) is only used if its timing fits. Small groups often give no language (`und`): the text
+  tells. Where the current subtitles have no honorifics at all, three lines with them are enough to be better.
+  `TranslationSearch` carries why nothing was found. animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
 - **Skip prompts:** `PlayerChrome.handledSkips` holds every segment used, auto-skipped or swiped away; only `dismissedSkips`
   (swiped) keeps the next-episode prompt back. `SideDoubleTap.SEEK` is 5 s (owner), `SEEK_10` the old step.
 - **Sound** (`AudioEffects`): `LoudnessEnhancer` for the boost, `DynamicsProcessing` (API 28+, configured for 2 channels) for

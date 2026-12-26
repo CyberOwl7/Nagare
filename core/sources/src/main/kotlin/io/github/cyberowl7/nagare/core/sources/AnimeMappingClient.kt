@@ -27,6 +27,14 @@ data class AnimeMetadata(
     val fanartUrl: String? = null,
 )
 
+/** What AniDB calls an episode of an AniList entry, to look its subtitles up by ([AnimeToshoClient]). */
+data class AnidbEpisode(
+    val animeId: Int?,
+    val id: Int?,
+    /** The numbers a file may give it: its place in the entry, in the season, and in the whole show. */
+    val numbers: Set<Int>,
+)
+
 /**
  * Resolves the ids addons need (Kitsu, IMDb) and per-episode metadata for an AniList entry.
  *
@@ -79,15 +87,20 @@ class AnimeMappingClient(
         return parseAniZip(anilistId, json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject)
     }
 
-    /** AniDB's id of [episode], what subtitles are looked up by ([AnimeToshoClient]); null when ani.zip doesn't know it. */
-    suspend fun anidbEpisodeId(anilistId: Int, episode: Int): Int? {
+    /** Null when ani.zip doesn't know the show. */
+    suspend fun anidbEpisode(anilistId: Int, episode: Int): AnidbEpisode? {
         val root = try {
             json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject
         } catch (e: HttpException) {
             if (e.code == 404) return null
             throw e
         }
-        return ((root["episodes"] as? JsonObject)?.get("$episode") as? JsonObject)?.intLike("anidbEid")
+        val e = (root["episodes"] as? JsonObject)?.get("$episode") as? JsonObject
+        return AnidbEpisode(
+            animeId = (root["mappings"] as? JsonObject)?.intLike("anidb_id"),
+            id = e?.intLike("anidbEid"),
+            numbers = setOfNotNull(episode, e?.intLike("episodeNumber"), e?.intLike("absoluteEpisodeNumber")),
+        )
     }
 
     private fun aniZipUrl(anilistId: Int): HttpUrl =
