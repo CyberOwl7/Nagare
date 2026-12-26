@@ -83,6 +83,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.ui.components.DismissBack
 import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
@@ -242,6 +243,8 @@ fun LazyListScope.tracksPanel(
     onLoadFile: () -> Unit,
     onFindOnline: () -> Unit,
     onPickOnline: (SubtitleLink) -> Unit,
+    onFindTranslation: () -> Unit,
+    onPickTranslation: (Translation) -> Unit,
 ) {
     header("Audio")
     if (chrome.audio.isEmpty()) item { Text("No audio tracks", Modifier.padding(16.dp), color = Color.White.copy(alpha = 0.6f)) }
@@ -252,6 +255,23 @@ fun LazyListScope.tracksPanel(
     item(key = "sub-off") { OptionRow("Off", null, chrome.subtitlesOff || chrome.subtitles.none { it.selected }) { onSubtitlesOff() } }
     items(chrome.subtitles, key = { "s-${it.index}-${it.title}-${it.group.hashCode()}" }) { t ->
         OptionRow(t.title, t.detail, t.selected && !chrome.subtitlesOff) { onSelect(t) }
+    }
+    val translations = chrome.translations
+    item(key = "sub-faithful") {
+        NavRow(
+            if (chrome.findingTranslation) "Looking for a translation…" else "Find a more faithful translation",
+            when {
+                chrome.findingTranslation -> "Reading other releases' subtitles; this can take half a minute"
+                translations == null -> "English subtitles that keep to the Japanese (honorifics and all) instead of rewriting it"
+                translations.isEmpty() -> "No other translation found for this episode"
+                else -> "Other fan translations of this episode, to try:"
+            },
+        ) { if (!chrome.findingTranslation) onFindTranslation() }
+    }
+    translations?.let { list ->
+        itemsIndexed(list, key = { i, _ -> "st-$i" }) { _, t ->
+            OptionRow(t.name, if (t.timed) "Fan translation" else "Fan translation · timing not checked", false) { onPickTranslation(t) }
+        }
     }
     item(key = "sub-file") { NavRow("Load from a file…", "An .ass, .ssa, .srt or .vtt file on this phone, for this episode", onClick = onLoadFile) }
     val online = chrome.onlineSubtitles

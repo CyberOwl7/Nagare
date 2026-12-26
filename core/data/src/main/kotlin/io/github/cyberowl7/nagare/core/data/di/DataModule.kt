@@ -29,6 +29,7 @@ import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
+import io.github.cyberowl7.nagare.core.sources.AnimeToshoClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.sources.GitHubReleaseClient
 import io.github.cyberowl7.nagare.core.sources.SpeedTestClient
@@ -113,6 +114,9 @@ object DataModule {
 
     @Provides @Singleton
     fun mappingClient(http: OkHttpClient) = AnimeMappingClient(http)
+
+    @Provides @Singleton
+    fun animeToshoClient(http: OkHttpClient) = AnimeToshoClient(http)
 
     @Provides @Singleton
     fun tmdbClient(http: OkHttpClient) = TmdbClient(http)

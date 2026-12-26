@@ -122,7 +122,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val s
             ),
             SettingsSection(
                 "Languages", "Sound and subtitles",
-                listOf("Audio language", "Subtitle language", "Subtitle renderer (ASS/SSA)"),
+                listOf("Audio language", "Subtitle language", "Prefer faithful translations", "Subtitle renderer (ASS/SSA)"),
             ),
         ),
     ),

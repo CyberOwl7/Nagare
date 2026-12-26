@@ -25,7 +25,7 @@ tests and rendered screens cover the logic and the layout only.
     stream recovery, the sleep timer's fade, track memory, pan, the player lock, swipeable prompts, volume boost and
     night mode (5.1 tracks with the FFmpeg decoder)
   - subtitles: the delay, a file loaded in libass overlay mode, lines already showing after a seek
-    (`MkvSubtitleCatchUp`)
+    (`MkvSubtitleCatchUp`), a faithful translation swapped in while playing (by hand and by the setting)
   - torrents: whole next-episode preloads (metered switch, disk check), the downloads' busy wait, stall and disk-space
     failures, the shared streaming/media notification ID (with the media notification turned off mid-stream, a stale one
     may stay until the stream stops), `PinningCacheEvictor`
@@ -192,6 +192,13 @@ tests and rendered screens cover the logic and the layout only.
   the video's index entries. `AssClockRenderer` replaces ass-media's `AssRenderer` and applies the delay.
 - **Online subtitles:** the stream's own `subtitles`, and `StreamAggregator.subtitles` asks every enabled addon with every id
   the show has. Subtitle-only addons can be added; the stream search skips them.
+- **Faithful translations** (`FaithfulSubtitleRepository`, `FaithfulSubtitles`, `SubtitleText`, `AnimeToshoClient`; setting
+  `faithfulSubtitles`, off): AniDB's episode id from ani.zip, then AnimeTosho's extracted tracks. No source says how faithful
+  a translation is, so the text is measured: lines with honorifics, minus slang. A show without honorifics never has a
+  "better" one; different fan translations are only listed. Times are fitted to the playing release's own track, found by
+  hash, name or group; without it nothing is replaced unasked. Releases tag honorifics tracks `enm`. AnimeTosho answers
+  about one uncached release every 2 s, hence the order, the early stop and `MAX_RELEASES`. ASS fonts aren't fetched.
+  animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
 - **Skip prompts:** `PlayerChrome.handledSkips` holds every segment used, auto-skipped or swiped away; only `dismissedSkips`
   (swiped) keeps the next-episode prompt back. `SideDoubleTap.SEEK` is 5 s (owner), `SEEK_10` the old step.
 - **Sound** (`AudioEffects`): `LoudnessEnhancer` for the boost, `DynamicsProcessing` (API 28+, configured for 2 channels) for

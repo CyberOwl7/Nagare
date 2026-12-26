@@ -1,7 +1,10 @@
 package io.github.cyberowl7.nagare.player
 
 import androidx.core.net.toUri
+import io.github.cyberowl7.nagare.core.data.repo.Translation
+import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.core.model.attempt
 import android.app.ActivityOptions
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -134,6 +137,7 @@ import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,6 +147,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.TreeSet
 import kotlin.concurrent.thread
@@ -188,6 +193,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var externalSubtitle: Pair<Int, MediaItem.SubtitleConfiguration>? = null
     /** The loaded file's track is to be picked once it shows up. */
     private var selectExternal = false
+    /** The media a more faithful translation was looked for without being asked (Settings → Playback). */
+    private var translationTriedFor = -1
+    private var translationJob: Job? = null
     private val pickSubtitleFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::loadSubtitleFile) }
 
     private var sleepJob: Job? = null
@@ -443,6 +451,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 if (state == Player.STATE_READY && readyGeneration != loadedGeneration && duration > 0) {
                     readyGeneration = loadedGeneration
                     vm.onReady(loadedGeneration, duration)
+                    findTranslationUnasked()
                 }
                 if (state == Player.STATE_ENDED) {
                     MediaCache.pin(null)
@@ -597,7 +606,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             chrome.dismissedSkips = emptySet()
             chrome.nextDismissed = false
             chrome.onlineSubtitles = null
+            chrome.translations = null
         }
+        translationJob?.cancel()
+        chrome.findingTranslation = false
         lastChapter = null
         streamHeaders = media.headers
         chrome.firstFrame = false
@@ -666,6 +678,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             }
         }
         refreshTracks()
+        findTranslationUnasked()
     }
 
     /** The user picked [option] in the tracks panel: played, and remembered for the show (not a loaded file). */
@@ -711,6 +724,76 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val uri = link.url.toUri()
         foreignUris += uri
         addSubtitle(uri, onlineSubtitleMimeType(link.url), "${subtitleLanguage(link.lang)} · ${link.addonName}")
+    }
+
+    /**
+     * Settings → Playback → Prefer faithful translations: once per media, when it plays and the show's remembered
+     * tracks were applied. Not over subtitles the user chose for the show, turned off or loaded, nor for another language.
+     */
+    private fun findTranslationUnasked() {
+        val generation = loadedGeneration
+        if (!settings.faithfulSubtitles || generation == -1 || translationTriedFor == generation) return
+        if (readyGeneration != generation || appliedRememberedFor != generation) return
+        translationTriedFor = generation
+        val language = settings.preferredSubtitleLanguage
+        if (language.isNotBlank() && !FaithfulSubtitles.isEnglish(language)) return
+        if (remembered?.playback?.subtitle != null || chrome.subtitlesOff || externalSubtitle?.first == generation) return
+        findTranslation(asked = false)
+    }
+
+    /**
+     * Swaps the subtitles for a translation closer to the Japanese: the file's own honorifics track if it has one, else
+     * one from another release ([PlayerViewModel.findTranslation]). When not [asked] for by hand, it only speaks up if it
+     * found one, and only takes one whose timing was checked.
+     */
+    private fun findTranslation(asked: Boolean) {
+        val p = player ?: return
+        if (!canAddSubtitle()) {
+            if (asked) showMessage("Wait for the episode to start, then look for a translation")
+            return
+        }
+        val showing = chrome.subtitles.firstOrNull { it.selected }
+        val honorifics = chrome.subtitles.firstOrNull { !it.external && FaithfulSubtitles.promise(it.language, it.label, null, it.forced) == FaithfulSubtitles.PROMISE_HONORIFICS }
+        if (honorifics != null && !(asked && honorifics.selected)) {
+            if (honorifics.selected) return
+            if (asked) pickTrack(honorifics) else PlayerTracks.select(p, honorifics)
+            showMessage("Switched to this file's subtitles with honorifics")
+            return
+        }
+        val generation = loadedGeneration
+        translationJob?.cancel()
+        chrome.findingTranslation = true
+        translationJob = lifecycleScope.launch {
+            val found = vm.findTranslation(showing?.takeIf { !it.external }?.label)
+            chrome.findingTranslation = false
+            if (loadedGeneration != generation) return@launch
+            val results = found.getOrElse {
+                if (asked) showMessage("Couldn't look for a translation: ${it.message}")
+                return@launch
+            }
+            chrome.translations = results.others
+            val best = results.best
+            // What the user picked meanwhile stays.
+            val unchanged = chrome.subtitles.firstOrNull { it.selected }?.let { it.group == showing?.group && it.index == showing?.index } ?: (showing == null)
+            when {
+                best != null && (asked || best.timed && unchanged && !chrome.subtitlesOff) -> loadTranslation(best)
+                asked && results.others.isEmpty() -> showMessage("No more faithful translation found for this episode")
+                asked -> showMessage("None is clearly closer to the Japanese. Other fan translations are listed to try")
+            }
+        }
+    }
+
+    /** Loads [translation] in place of the subtitles playing. */
+    private fun loadTranslation(translation: Translation) {
+        val generation = loadedGeneration
+        lifecycleScope.launch {
+            val file = attempt { withContext(Dispatchers.IO) { TranslationFiles.write(cacheDir, translation) } }.getOrElse {
+                showMessage("Couldn't save the subtitles: ${it.message}")
+                return@launch
+            }
+            if (loadedGeneration != generation) return@launch
+            addSubtitle(file.toUri(), subtitleMimeType(file.name) ?: return@launch, translation.name + if (translation.timed) "" else " (timing not checked)")
+        }
     }
 
     /** Whether an episode is loaded and playing far enough to take a subtitle file. */
@@ -1464,6 +1547,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     onLoadFile = { runCatching { pickSubtitleFile.launch(arrayOf("*/*")) }.onFailure { showMessage("No file picker on this device") } },
                     onFindOnline = ::findSubtitlesOnline,
                     onPickOnline = ::loadOnlineSubtitle,
+                    onFindTranslation = { findTranslation(asked = true) },
+                    onPickTranslation = ::loadTranslation,
                 )
                 Panel.SUBTITLE_STYLE -> subtitleStylePanel(settings.subtitleStyle) { s -> save { setSubtitleStyle(s) } }
                 Panel.PLAYBACK -> playbackPanel(

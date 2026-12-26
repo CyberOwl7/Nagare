@@ -10,6 +10,9 @@ import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.FaithfulSubtitleRepository
+import io.github.cyberowl7.nagare.core.data.repo.PlayingSubtitles
+import io.github.cyberowl7.nagare.core.data.repo.TranslationResults
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
 import io.github.cyberowl7.nagare.core.data.SkipMode
@@ -118,6 +121,7 @@ class PlayerViewModel @Inject constructor(
     private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
     private val metadata: io.github.cyberowl7.nagare.core.data.repo.MetadataRepository,
     private val showPlayback: ShowPlaybackStore,
+    private val faithful: FaithfulSubtitleRepository,
     @param:ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
     private var request: PlaybackRequest = PlaybackRequest.decode(requireNotNull(savedState.get<String>(PlayerActivity.EXTRA_REQUEST)))
@@ -277,6 +281,22 @@ class PlayerViewModel @Inject constructor(
         val r = published?.request ?: request
         val own = _state.value.current?.subtitles.orEmpty()
         return attempt { streams.subtitles(r.anilistId, r.episode, own) }
+    }
+
+    /**
+     * English subtitles for the episode playing that stay closer to the Japanese than the track showing, labelled
+     * [trackLabel] in the file ([FaithfulSubtitleRepository]). The addons' subtitles are looked through too.
+     */
+    suspend fun findTranslation(trackLabel: String?): Result<TranslationResults> {
+        val r = published?.request ?: request
+        val stream = _state.value.current
+        val playing = PlayingSubtitles(
+            infoHash = r.infoHash,
+            fileName = r.fileNameHint ?: stream?.fileName,
+            releaseGroup = r.releaseGroup ?: StreamParser.parseReleaseGroup(r.fileNameHint ?: stream?.fileName),
+            trackLabel = trackLabel,
+        )
+        return attempt { faithful.find(r.anilistId, r.episode, playing, findSubtitles().getOrDefault(emptyList())) }
     }
 
     /** Finds the streams for an auto request and picks the best; null (with the error shown) when there's none. */

@@ -362,6 +362,12 @@ private fun LazyListScope.playbackPage(vm: SettingsViewModel, s: AppSettings) {
         SectionCard("Sound and subtitles") {
             LanguageRow("Audio language", s.preferredAudioLanguage) { v -> vm.update { setPreferredAudioLanguage(v) } }
             LanguageRow("Subtitle language", s.preferredSubtitleLanguage) { v -> vm.update { setPreferredSubtitleLanguage(v) } }
+            SwitchRow(
+                "Prefer faithful translations",
+                s.faithfulSubtitles,
+                hint = "Replaces English subtitles with ones that keep closer to the Japanese, honorifics included, when another " +
+                    "release has them. Looks each episode up on AnimeTosho",
+            ) { v -> vm.update { setFaithfulSubtitles(v) } }
             ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
                 vm.update { setSubtitleRenderMode(m) }
             }
