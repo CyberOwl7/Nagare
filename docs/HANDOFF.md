@@ -18,7 +18,9 @@ tests and rendered screens cover the logic and the layout only.
     now), the damaged-database dialogs, the login keyset's fallback (Robolectric has no Android Keystore)
   - the media notification, lock screen and Bluetooth buttons (`PlaybackService` is no longer exported)
   - the source setup page on a first launch: its file pickers, and the notification permission dialog over it
-  - debrid links: the remembered redirect and the next episode's preload (never tried with a real account)
+  - debrid links: the remembered redirect and the next episode's preload (never tried with a real account), and that a
+    "being downloaded" clip ends in an error offering the other streams, not in a watched episode
+  - an episode turning completed in the player: the seek bar's colour, and the mark reaching AniList
 - **Other paths untested on a device:**
   - playback: PiP (pause, auto-enter, seek step), the external-player hand-off, `onNewIntent`, audio focus, unplugging
     headphones, the screen off (wake mode), background audio (progress, the next episode starting, its failure message),
@@ -58,6 +60,8 @@ tests and rendered screens cover the logic and the layout only.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
 - **Known limits, accepted:**
+  - An episode that really is under a quarter of its usual length has to be marked as watched by hand, and episodes
+    counted wrongly before 0.7.28 stay marked.
   - A paused direct stream in the background has no foreground service, so Android may kill the process; the player
     then restores its saved request and resumes from the pinned cache.
   - With a positive subtitle delay, a line that starts less than the delay before a seek target may not show: Media3 drops
@@ -68,7 +72,8 @@ tests and rendered screens cover the logic and the layout only.
   - The torrent session stays up while idle. "All shows" fetches its pages one after another (combining them needs a live
     check of AniList's complexity limit).
   - `PlaybackService` accepts any `MediaController` (normal for media apps).
-- **No tests for:** `PlayerViewModel`, the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork`,
+- **No tests for:** `PlayerViewModel` beyond completion (`PlayerViewModelCompletionTest` builds it from the Hilt test
+  graph: start there for more), the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork`,
   `ReleaseNotifier`, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
   accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start paths,
   `ActivityRepository.pastAirings`, the Continue watching cap (inline in ActivityScreen).
@@ -177,7 +182,8 @@ tests and rendered screens cover the logic and the layout only.
 - **Sleep timer** (`SleepTimer`, `Panel.SLEEP`): timed on `lifecycleScope`, fading `player.volume` over the last
   10 s; end of episode is `onEnded(autoNext = false)`.
 - **Subtitle files:** `OpenDocument("*/*")`, MIME from the extension, added as a `SubtitleConfiguration`
-  (`PlayerTracks.EXTERNAL_ID`) by re-setting the media item at its position. **Pan:** `PlayerActions.pan`, clamped by `panLimits`.
+  (`PlayerTracks.EXTERNAL_ID`) by re-setting the media item at its position. **Pan:** `PlayerActions.pan`, clamped by
+  `panLimits`.
 - **Stats** (`ActivityRepository.stats`, every `episode_progress` row): marked-watched episodes without a duration
   count as episodes, not time.
 - **Widgets:** `ContinueRefreshWorker` (every 3 h, battery not low, scheduled with UPDATE) refreshes Continue watching and
@@ -192,17 +198,24 @@ tests and rendered screens cover the logic and the layout only.
   the video's index entries. `AssClockRenderer` replaces ass-media's `AssRenderer` and applies the delay.
 - **Online subtitles:** the stream's own `subtitles`, and `StreamAggregator.subtitles` asks every enabled addon with every id
   the show has. Subtitle-only addons can be added; the stream search skips them.
-- **Faithful translations** (`FaithfulSubtitleRepository`, `FaithfulSubtitles`, `SubtitleText`, `AnimeToshoClient`; setting
-  `faithfulSubtitles`, off): AniDB's episode id from ani.zip, then AnimeTosho's extracted tracks. No source says how faithful
-  a translation is, so the text is measured: lines with honorifics, minus slang. A show without honorifics never has a
-  "better" one; different fan translations are only listed. Times are fitted to the playing release's own track, found by
-  hash, name or group; without it nothing is replaced unasked. Releases tag honorifics tracks `enm`. AnimeTosho answers
-  about one uncached release every 2 s, hence the order, the early stop and `MAX_RELEASES`. ASS fonts aren't fetched.
-  A release of one file lists its tracks at the top of its answer since late 2026, batches (and older ones) in `files`; both
-  are read. Whole seasons aren't in the episode's list (`eid`), only in the show's (`aid`); a file there that may be another
-  episode (`SubtitleTrack.sure`) is only used if its timing fits. Small groups often give no language (`und`): the text
-  tells. Where the current subtitles have no honorifics at all, three lines with them are enough to be better.
-  `TranslationSearch` carries why nothing was found. animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
+- **Faithful translations** (`FaithfulSubtitleRepository`, `FaithfulSubtitles`, `SubtitleText`, `AnimeToshoClient`;
+  setting `faithfulSubtitles`, off): AniDB's episode id from ani.zip, then AnimeTosho's extracted tracks. No source
+  says how faithful a translation is, so the text is measured: lines with honorifics, minus slang. A show without
+  honorifics never has a "better" one; different fan translations are only listed. Times are fitted to the playing
+  release's own track, found by hash, name or group; without it nothing is replaced unasked. Releases tag honorifics
+  tracks `enm`. AnimeTosho answers about one uncached release every 2 s, hence the order, the early stop and
+  `MAX_RELEASES`. ASS fonts aren't fetched. A release of one file lists its tracks at the top of its answer since late
+  2026, batches (and older ones) in `files`; both are read. Whole seasons aren't in the episode's list (`eid`), only
+  in the show's (`aid`); a file there that may be another episode (`SubtitleTrack.sure`) is only used if its timing
+  fits. Small groups often give no language (`und`): the text tells. Where the current subtitles have no honorifics at
+  all, three lines with them are enough to be better. `TranslationSearch` carries why nothing was found.
+  animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
+- **What counts as watched:** `ProgressRules.isWholeEpisode` judges a file by its length (at least a quarter of AniList's
+  episode length, or a minute when that's unknown), so a debrid service's clip isn't taken for the episode:
+  `PlayerViewModel` drops every report about a shorter file, and its end is an error that offers the other streams.
+  `EpisodeSitting` measures the time really played; before 5 s of it nothing is saved, recorded or preloaded.
+  `PlayerUiState.completed` (the seek bar's `completedColor`) goes by the media: seeking back or changing the source keeps
+  it, a rewatch starts without it.
 - **Skip prompts:** `PlayerChrome.handledSkips` holds every segment used, auto-skipped or swiped away; only `dismissedSkips`
   (swiped) keeps the next-episode prompt back. `SideDoubleTap.SEEK` is 5 s (owner), `SEEK_10` the old step.
 - **Sound** (`AudioEffects`): `LoudnessEnhancer` for the boost, `DynamicsProcessing` (API 28+, configured for 2 channels) for
@@ -240,8 +253,9 @@ tests and rendered screens cover the logic and the layout only.
   AniList's documented limit is 90/min, 30 while degraded, and the headers don't show the degraded state, so the
   default stays 30.
 - **Answers on disk** (`AnswerFiles`, `cacheDir/anilist`, 16 MB): Discover's first pages, genres, show pages and
-  recommendations. `savedFeed` and `savedDetails` are for showing meanwhile; `feed` and `details` reuse them only within
-  the usual times. File names include `MEDIA_FRAGMENT`, so asking for other fields starts afresh.
+  recommendations. `savedFeed` and `savedDetails` are for showing meanwhile; `feed` and `details` reuse them only
+  within the usual times. File names include `MEDIA_FRAGMENT`, so asking for other fields starts afresh. Details and
+  episode metadata dated later than now (saved while the clock was wrong) don't count as fresh.
 - `MetadataRepository.quickly` (stream search) takes stored ids however old and renews them behind it; after a failure
   `metadata` makes do with what's stored for 2 minutes. `StreamRanker.hasFavourite` ends the wait for slower addons and
   must agree with `pickBest`.
@@ -354,6 +368,7 @@ tests and rendered screens cover the logic and the layout only.
 - **What may delete from the library in a sync:** only a show missing from a *whole* answer (`AnimeList.whole`, and not in
   `unread`), and not when many go at once (`SyncMerge.looksLikeLoss`): then they stay, with `SyncStatus.notice`, until the
   user replaces the library or logs in again. A REPLACE makes a `SafetyCopy` first, and does nothing without one.
+  That notice is also what makes later syncs keep them, so an import must leave it (`recordSuccess(keepNotice = true)`).
 - **`everSynced` is only true for the account and list of the last sync.** Whatever brings a library in from elsewhere (a
   restore, an undo, an automatic copy, a login with no record of the last account) must forget it
   (`LibraryDao.forgetRemote` and `SyncDao.forgetRemote`), or the next sync deletes what AniList doesn't have.
