@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
@@ -103,6 +105,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
@@ -185,6 +188,8 @@ class PlayerChrome {
     var message by mutableStateOf<PlayerMessage?>(null)
     var gesture by mutableStateOf<GestureFeedback?>(null)
     var chapterPopup by mutableStateOf<String?>(null)
+    /** "Episode 6 completed", for a moment when it is. */
+    var completedPopup by mutableStateOf<String?>(null)
     /** Skip prompts the user used or swiped away, or that auto-skip already used. */
     var handledSkips by mutableStateOf(emptySet<SkipSegment>())
     /** Those of [handledSkips] the user swiped away, to watch that part. */
@@ -523,11 +528,12 @@ fun BottomBar(
     loadingNext: Boolean,
     actions: PlayerActions,
     modifier: Modifier = Modifier,
+    completed: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(start = ControlsEdge, end = ControlsEdge, bottom = 12.dp)) {
         val compact = maxWidth < 520.dp
         Column {
-            Timeline(chrome, chapters, skips, actions, Modifier.fillMaxWidth())
+            Timeline(chrome, chapters, skips, actions, Modifier.fillMaxWidth(), completed)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -606,14 +612,23 @@ fun speedLabel(speed: Float): String = (if (speed == speed.toInt().toFloat()) "$
 
 /**
  * The seek bar: what's played, what's buffered, skippable parts tinted, split where chapters start. Drag or tap to
- * seek; while dragging, a bubble shows the time and chapter there.
+ * seek; while dragging, a bubble shows the time and chapter there. Once the episode is [completed], what's played
+ * turns from the accent to [completedColor].
  */
 @Composable
-fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegment>, actions: PlayerActions, modifier: Modifier = Modifier) {
+fun Timeline(
+    chrome: PlayerChrome,
+    chapters: List<Chapter>,
+    skips: List<SkipSegment>,
+    actions: PlayerActions,
+    modifier: Modifier = Modifier,
+    completed: Boolean = false,
+) {
     val duration = chrome.durationMs
     var scrubbing by remember { mutableStateOf<Long?>(null) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    val primary = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.primary
+    val played by animateColorAsState(if (completed) completedColor(accent) else accent, label = "played")
     val skipTint = MaterialTheme.colorScheme.tertiary
     val barHeight by animateDpAsState(if (scrubbing != null) 6.dp else 3.dp, label = "bar")
     val thumbRadius by animateDpAsState(if (scrubbing != null) 9.dp else 6.dp, label = "thumb")
@@ -624,7 +639,7 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
         Canvas(
             Modifier.fillMaxWidth().height(32.dp)
                 .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .semantics { contentDescription = "Seek bar, ${formatClock(shown())} of ${formatClock(duration)}" }
+                .semantics { contentDescription = "Seek bar, ${formatClock(shown())} of ${formatClock(duration)}" + if (completed) ", completed" else "" }
                 .pointerInput(duration) { detectTapGestures { actions.seekTo(at(it.x)); actions.touched() } }
                 .pointerInput(duration) {
                     detectHorizontalDragGestures(
@@ -652,10 +667,10 @@ fun Timeline(chrome: PlayerChrome, chapters: List<Chapter>, skips: List<SkipSegm
                 bar(0f, size.width, Color.White.copy(alpha = 0.25f))
                 bar(0f, x(chrome.bufferedMs), Color.White.copy(alpha = 0.3f))
                 skips.forEach { s -> bar(x(s.startMs), x(s.endMs), skipTint.copy(alpha = 0.7f)) }
-                bar(0f, x(shown()), primary)
+                bar(0f, x(shown()), played)
             }
             val thumb = thumbRadius.toPx()
-            drawCircle(primary, thumb, Offset(x(shown()), size.height / 2))
+            drawCircle(played, thumb, Offset(x(shown()), size.height / 2))
         }
         scrubbing?.let { ms ->
             val chapter = Chapters.at(chapters, ms)?.title?.takeIf { it.isNotBlank() }
@@ -783,12 +798,29 @@ fun pendingSkip(skips: List<SkipSegment>, positionMs: Long, handled: Set<SkipSeg
 
 /** "Chapter 3 of 7 · Part B" for a moment when a new chapter starts. */
 @Composable
-fun ChapterPopup(text: String?, modifier: Modifier = Modifier) {
+fun ChapterPopup(text: String?, modifier: Modifier = Modifier) = TopPopup(text, Icons.AutoMirrored.Filled.List, OnVideo, modifier)
+
+/** "Episode 6 completed" for a moment when it counts as watched, in the colour the seek bar turns to. */
+@Composable
+fun CompletedPopup(text: String?, modifier: Modifier = Modifier) =
+    TopPopup(text, Icons.Filled.CheckCircle, completedColor(MaterialTheme.colorScheme.primary), modifier)
+
+/** Green for completed, or gold where the [accent] is a green itself and the change wouldn't show. */
+internal fun completedColor(accent: Color): Color {
+    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(accent.toArgb(), it) }
+    return if (hsv[0] in 80f..180f && hsv[1] > 0.15f) Color(0xFFF2CF5B) else Color(0xFF6FD98A)
+}
+
+@Composable
+private fun TopPopup(text: String?, icon: ImageVector, tint: Color, modifier: Modifier) {
+    // Keeps the text while it fades out.
+    val last = remember { object { var text = "" } }
+    if (text != null) last.text = text
     AnimatedVisibility(text != null, modifier, enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
         Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Filled.List, null, modifier = Modifier.size(18.dp))
-                Text(text.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+                Text(last.text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

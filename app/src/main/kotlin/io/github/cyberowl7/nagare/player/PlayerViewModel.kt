@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.EpisodeSitting
 import io.github.cyberowl7.nagare.core.model.Secrets
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
@@ -29,6 +31,7 @@ import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.ShowPlayback
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.TrackPick
+import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
@@ -85,6 +88,12 @@ data class PlayerUiState(
     val chapters: List<Chapter> = emptyList(),
     /** Openings, endings, recaps and previews: from the chapters, else from AniSkip. */
     val skips: List<SkipSegment> = emptyList(),
+    /** The episode has played past the completion threshold: it counts as watched. Stays so when seeking back. */
+    val completed: Boolean = false,
+    /** Says so once, just after it happened ([PlayerViewModel.consumeCompletedNotice]). */
+    val completedNotice: String? = null,
+    /** The file is far too short to be the episode ([ProgressRules.isWholeEpisode]): nothing counts for it. */
+    val notTheEpisode: Boolean = false,
 ) {
     val current: Stream? get() = candidates.firstOrNull { it.key == currentKey }
 
@@ -128,6 +137,13 @@ class PlayerViewModel @Inject constructor(
     private class Published(val generation: Int, val request: PlaybackRequest) {
         /** Its chapters and skip times were asked for. */
         var markersRequested = false
+
+        /** How long it has played, and whether History knows it started. */
+        val sitting = EpisodeSitting()
+        var startRecorded = false
+
+        /** [PlayerUiState.completed]. */
+        var completed = false
     }
 
     /**
@@ -160,6 +176,10 @@ class PlayerViewModel @Inject constructor(
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     val stats: StateFlow<StreamStats?> = coordinator.stats
+
+    // Followed rather than read each second: every read maps the whole settings file again.
+    private val completionThreshold = settings.settings.map { it.completionThreshold }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ProgressRules.DEFAULT_COMPLETION_THRESHOLD)
 
     private val _art = MutableStateFlow(ShowArt())
 
@@ -234,7 +254,9 @@ class PlayerViewModel @Inject constructor(
                 // Its torrent was the preload's (another episode of a batch): the stream has it now.
                 if (preloaded?.sameDownload(concrete) == true) preloaded = null
                 generation++
-                published = Published(generation, concrete)
+                // Another source of an episode that was already completed, going on where it was: no second notice.
+                val stillCompleted = resumeAt > 0 && published?.let { it.completed && it.request.sameEpisode(concrete) } == true
+                published = Published(generation, concrete).apply { completed = stillCompleted }
                 bufferingSince = System.currentTimeMillis()
                 _state.update {
                     it.copy(
@@ -242,6 +264,7 @@ class PlayerViewModel @Inject constructor(
                         resolvingText = null,
                         media = MediaToPlay(prepared.url, prepared.headers, resumeAt, generation, reconnected = reconnecting),
                         isTorrent = prepared.isTorrent,
+                        completed = stillCompleted,
                         hasNextEpisode = ProgressRules.nextEpisode(concrete.episode, a.availableEpisodes) != null && !a.isMovie,
                     )
                 }
@@ -302,8 +325,12 @@ class PlayerViewModel @Inject constructor(
         if (p.markersRequested || media.generation != generation || durationMs <= 0) return
         p.markersRequested = true
         val a = anime
-        // History: the episode started (once per sitting).
-        if (a != null) appScope.launch { runCatching { history.recordStart(a, r.episode) } }
+        if (!ProgressRules.isWholeEpisode(durationMs, a?.durationMinutes)) {
+            DebugLog.log("player") { "episode ${r.episode}: the file is $durationMs ms long, not the episode (${a?.durationMinutes ?: "?"} min)" }
+            // One that's over in a moment is explained at its end ([onEnded]).
+            val notice = if (durationMs > SHORT_FILE_NOTICE_MS) "This file is only ${formatClock(durationMs)} long, so it won't count as watched" else null
+            _state.update { it.copy(notTheEpisode = true, notice = notice ?: it.notice) }
+        }
         var fromChapters = emptyList<SkipSegment>()
         var fromAniSkip = emptyList<SkipSegment>()
         fun publish(chapters: List<Chapter>? = null) {
@@ -407,28 +434,62 @@ class PlayerViewModel @Inject constructor(
     fun startPosition(media: MediaToPlay): Long =
         lastPosition?.takeIf { it.generation == media.generation }?.ms ?: media.startPositionMs
 
+    /** From the player: [generation]'s media plays, or stopped (paused, buffering, ended). */
+    fun onPlayingChanged(generation: Int, playing: Boolean) {
+        publishedAs(generation)?.sitting?.onPlaying(playing, SystemClock.elapsedRealtime())
+    }
+
     /**
      * Called by the player regularly and on pause, for the media of [generation]; writes at most every few seconds
-     * unless [force].
+     * unless [force]. Nothing counts until the episode has played for a few seconds, nor ever for a file that can't be
+     * the episode: its place, its watched mark and the stream offered first stay as they were.
      */
     fun onProgress(generation: Int, positionMs: Long, durationMs: Long, force: Boolean = false) {
         val a = anime ?: return
-        val r = publishedAs(generation)?.request ?: return
-        if (durationMs <= 0) return
+        val p = publishedAs(generation) ?: return
+        val r = p.request
+        if (durationMs <= 0 || !ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) return
         lastPosition = LastPosition(generation, r.anilistId, r.episode, positionMs)
+        if (!p.sitting.hasStarted(SystemClock.elapsedRealtime())) return
+        if (!p.startRecorded) {
+            p.startRecorded = true
+            appScope.launch { runCatching { history.recordStart(a, r.episode) } }
+        }
         if (positionMs >= preloadAtMs(durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
-        if (!force && now - lastSavedAt < 5_000) return
+        val justCompleted = !p.completed && ProgressRules.isFinished(positionMs, durationMs, completionThreshold.value)
+        if (justCompleted) {
+            p.completed = true
+            // Not on what's being prepared instead: leaving an episode reports it once more.
+            _state.update {
+                if (it.media?.generation != generation) it
+                else it.copy(completed = true, completedNotice = if (a.isMovie) "Completed" else "Episode ${r.episode} completed")
+            }
+        }
+        // Saved at once when completed, so that what's said is so.
+        if (!force && !justCompleted && now - lastSavedAt < 5_000) return
         lastSavedAt = now
         appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }, at = now) }
     }
 
-    /** [generation]'s media played to its end; the next episode starts if set so, unless [autoNext] is false (sleep timer). */
+    /**
+     * [generation]'s media played to its end; the next episode starts if set so, unless [autoNext] is false (sleep
+     * timer). The end of a file that can't be the episode is an error instead, which offers the other streams.
+     */
     fun onEnded(generation: Int, durationMs: Long, autoNext: Boolean = true) {
-        val r = publishedAs(generation)?.request ?: return
-        onProgress(generation, durationMs, durationMs, force = true)
+        val p = publishedAs(generation) ?: return
+        val r = p.request
+        val a = anime ?: return
         endedGeneration = generation
-        anime?.let { a -> appScope.launch { runCatching { history.record(a, io.github.cyberowl7.nagare.core.model.WatchEventType.ENDED, r.episode) } } }
+        if (!ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) {
+            // With another episode on its way, that one shows instead.
+            if (!_state.value.loadingNext) onPlayerError(generation, notTheEpisodeMessage(durationMs, a.durationMinutes))
+            return
+        }
+        onProgress(generation, durationMs, durationMs, force = true)
+        if (p.sitting.hasStarted(SystemClock.elapsedRealtime())) {
+            appScope.launch { runCatching { history.record(a, WatchEventType.ENDED, r.episode) } }
+        }
         viewModelScope.launch {
             if (autoNext && settings.current().autoPlayNext && _state.value.hasNextEpisode) playNext()
         }
@@ -544,6 +605,9 @@ class PlayerViewModel @Inject constructor(
     /** The notice was shown. */
     fun consumeNotice() = _state.update { it.copy(notice = null) }
 
+    /** The reminder that the episode is completed was shown. */
+    fun consumeCompletedNotice() = _state.update { it.copy(completedNotice = null) }
+
     /** False if it didn't start: the show isn't loaded yet, or another episode is already loading. */
     private fun playEpisode(next: Int): Boolean {
         val a = anime ?: return false
@@ -610,6 +674,16 @@ class PlayerViewModel @Inject constructor(
 
         /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
         const val MARKERS_TIMEOUT_MS = 90_000L
+
+        /** A file that can't be the episode says so when it starts, if it lasts longer than this. */
+        private const val SHORT_FILE_NOTICE_MS = 10_000L
+
+        /** Why a file that ended after [durationMs] didn't count, for an episode of usually [expectedMinutes]. */
+        fun notTheEpisodeMessage(durationMs: Long, expectedMinutes: Int?): String {
+            val expected = expectedMinutes?.takeIf { it > 0 }?.let { " instead of about $it min" }.orEmpty()
+            return "This file is only ${formatClock(durationMs)} long$expected. It may be broken, the wrong file, or a clip " +
+                "saying the episode is still being downloaded. It wasn't counted as watched."
+        }
 
         /** Where in an episode the next one starts downloading whole: half-way through. */
         fun preloadAtMs(durationMs: Long): Long = durationMs / 2

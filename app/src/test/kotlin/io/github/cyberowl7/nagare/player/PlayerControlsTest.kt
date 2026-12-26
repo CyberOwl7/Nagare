@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -34,6 +36,7 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
+import io.github.cyberowl7.nagare.ui.theme.PALETTES
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -111,6 +114,10 @@ class PlayerControlsTest {
             compose.onNodeWithContentDescription(label).assertIsDisplayed()
         }
         compose.onNodeWithText("Skip opening").assertIsDisplayed()
+        save(name)
+    }
+
+    private fun save(name: String) {
         System.getProperty("nagare.screenshotDir")?.let { dir ->
             compose.waitForIdle()
             File(dir).mkdirs()
@@ -157,6 +164,49 @@ class PlayerControlsTest {
             assertTrue("5 s above play", side[0].second < py - 1)
             assertTrue("10 s level with play", kotlin.math.abs(side[1].second - py) < 1)
             assertTrue("30 s below play", side[2].second > py + 1)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `a completed episode turns the seek bar and says so`() {
+        val chrome = PlayerChrome().apply {
+            positionMs = 1_230_000
+            bufferedMs = 1_350_000
+            durationMs = 1_420_000
+        }
+        var completed by mutableStateOf(false)
+        var accent = Color.Unspecified
+        compose.setContent {
+            NagareTheme {
+                accent = MaterialTheme.colorScheme.primary
+                Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    Box(Modifier.fillMaxSize().background(ControlsDim))
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {
+                        BottomBar(chrome, chapters, emptyList(), null, hasNext = true, loadingNext = false, actions = noop, completed = completed)
+                    }
+                    CompletedPopup("Episode 6 completed".takeIf { completed }, Modifier.align(Alignment.TopCenter).padding(top = 24.dp))
+                }
+            }
+        }
+        fun played(bar: String): Color = compose.onNodeWithContentDescription(bar).captureToImage().run { toPixelMap()[width / 2, height / 2] }
+        assertEquals(accent, played("Seek bar, 20:30 of 23:40"))
+        compose.onNodeWithText("Episode 6 completed").assertDoesNotExist()
+
+        completed = true
+        compose.waitForIdle()
+        assertEquals(completedColor(accent), played("Seek bar, 20:30 of 23:40, completed"))
+        compose.onNodeWithText("Episode 6 completed").assertIsDisplayed()
+        save("14-player-completed")
+    }
+
+    @Test
+    fun `the completed colour differs from every accent`() {
+        for (theme in PALETTES.values) for (tones in listOf(theme.light, theme.dark)) {
+            val accent = tones.accent
+            val completed = completedColor(accent)
+            val apart = listOf(accent.red - completed.red, accent.green - completed.green, accent.blue - completed.blue).sumOf { kotlin.math.abs(it).toDouble() }
+            assertTrue("$accent looks like $completed", apart > 0.3)
         }
     }
 

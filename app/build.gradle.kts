@@ -182,6 +182,7 @@ dependencies {
     testImplementation(libs.hilt.android.testing)
     testImplementation(libs.coil.test)
     testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.room.runtime) // the database, for repositories a test builds itself
     kspTest(libs.hilt.compiler)
 }
 

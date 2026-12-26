@@ -252,6 +252,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private var doubleTapJob: Job? = null
     private var messageJob: Job? = null
     private var popupJob: Job? = null
+    private var completedJob: Job? = null
     private var gestureJob: Job? = null
     private var gestureFrom = 0L
     private var gestureTarget = 0L
@@ -322,6 +323,12 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 }
             }
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    vm.state.map { it.completedNotice }.distinctUntilChanged().filterNotNull().collect {
+                        showCompletedPopup(it)
+                        vm.consumeCompletedNotice()
+                    }
+                }
                 vm.state.map { it.notice }.distinctUntilChanged().filterNotNull().collect {
                     showMessage(it)
                     vm.consumeNotice()
@@ -450,6 +457,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 chrome.isPlaying = isPlaying
+                vm.onPlayingChanged(loadedGeneration, isPlaying)
                 if (!isPlaying) saveProgress()
                 updatePip()
             }
@@ -834,6 +842,11 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun showChapterPopup(text: String) {
         chrome.chapterPopup = text
         popupJob = popupJob.restartAfter(3_000) { chrome.chapterPopup = null }
+    }
+
+    private fun showCompletedPopup(text: String) {
+        chrome.completedPopup = text
+        completedJob = completedJob.restartAfter(3_000) { chrome.completedPopup = null }
     }
 
     private fun showMessage(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
@@ -1312,7 +1325,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
         // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
         NextPrompt(
-            visible = pending == null && !c.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && nearEnd && !c.controlsVisible && !busy,
+            visible = pending == null && !c.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && !state.notTheEpisode && nearEnd && !c.controlsVisible && !busy,
             loading = state.loadingNext,
             onNext = vm::playNext,
             onDismiss = { c.nextDismissed = true },
@@ -1348,6 +1361,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             // Locked: only the unlock button reacts (the video plays on underneath).
             if (c.locked) {
                 LockedOverlay(c, this@PlayerActivity)
+                TopPopups(c)
                 return@Box
             }
 
@@ -1390,12 +1404,20 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
             val lift = if (c.controlsVisible) 116.dp else 32.dp
             EndPrompts(state, busy, lift)
-            ChapterPopup(c.chapterPopup, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp))
+            TopPopups(c)
             GestureIndicator(c.gesture, Modifier.align(Alignment.Center))
             MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = lift))
 
             Panels(state)
         }
+    }
+
+    /** The brief notes at the top: the episode is completed, else a new chapter's name. */
+    @Composable
+    private fun BoxScope.TopPopups(c: PlayerChrome) {
+        val place = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp)
+        ChapterPopup(c.chapterPopup.takeIf { c.completedPopup == null && !c.locked }, place)
+        CompletedPopup(c.completedPopup, place)
     }
 
     @Composable
@@ -1545,6 +1567,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             stats = stats?.takeIf { state.isTorrent }?.short(),
             hasNext = state.hasNextEpisode,
             loadingNext = state.loadingNext,
+            completed = state.completed,
             actions = this,
         )
     }
