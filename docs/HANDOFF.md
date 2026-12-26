@@ -412,6 +412,10 @@ tests and rendered screens cover the logic and the layout only.
 - **App tests run offline:** `FakeNetworkModule` fails every request and `AppSmokeTest` uses Coil's
   `FakeImageLoaderEngine`. Real image decoding under Robolectric aborts the JVM on CI ("Using JNIEnv in the wrong
   thread", SIGABRT). For other test-JVM crashes, pass `-PnagareTestJvmArgs="-Xcheck:jni ..."`.
+- **Robolectric starts `NagareApp` unless told otherwise,** and it queues WorkManager work at its start. Work still waiting
+  after its test fails whichever `runTest` comes next in that JVM (`UncaughtExceptionsBeforeTest`, now and then; it stopped
+  0.7.28's publish). So `app/src/test/resources/robolectric.properties` makes a plain `Application` the default. To find
+  such a culprit, read the `Suppressed:` part in `app/build/test-results`, which Gradle's console leaves out.
 - **UI tests:** lazy lists only compose what's on screen, so assert after `scrollTo(...)`; `performScrollToNode`
   works only on lazy lists (Settings is one too). `HorizontalPager` composes the neighbour page, so
   assert a swipe on the selected chip. `AppSmokeTest` saves `failure.png` on failure; its screenshots go to
