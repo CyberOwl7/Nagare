@@ -12,6 +12,7 @@ import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
+import io.github.cyberowl7.nagare.core.data.repo.FaithfulSubtitleRepository
 import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
@@ -54,6 +55,7 @@ class PlayerViewModelCompletionTest {
     @Inject lateinit var history: HistoryRepository
     @Inject lateinit var metadata: MetadataRepository
     @Inject lateinit var showPlayback: ShowPlaybackStore
+    @Inject lateinit var faithful: FaithfulSubtitleRepository
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
     private val show = Anime(987_001, AnimeTitle("Test show"), episodes = 12, durationMinutes = 24)
@@ -79,7 +81,7 @@ class PlayerViewModelCompletionTest {
         val request = PlaybackRequest(show.id, 3, "Test show · Episode 3", streamKey = "http:a", url = "http://127.0.0.1:9/a.mkv")
         val vm = PlayerViewModel(
             SavedStateHandle(mapOf(PlayerActivity.EXTRA_REQUEST to request.encode())),
-            coordinator, catalog, library, streams, addons, settings, chapters, aniSkip, history, metadata, showPlayback, appScope,
+            coordinator, catalog, library, streams, addons, settings, chapters, aniSkip, history, metadata, showPlayback, faithful, appScope,
         )
         store.put("vm", vm)
         until("the media is ready") { vm.state.value.media != null }

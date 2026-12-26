@@ -19,6 +19,13 @@ class PlayerFormattingTest {
     }
 
     @Test
+    fun `releases' tag for a track with honorifics isn't shown as Middle English`() {
+        Locale.setDefault(Locale.ENGLISH)
+        assertThat(PlayerTracks.title("enm", null, 1, C.TRACK_TYPE_TEXT)).isEqualTo("English · Honorifics")
+        assertThat(PlayerTracks.title("enm", "Honorifics [Group]", 1, C.TRACK_TYPE_TEXT)).isEqualTo("English · Honorifics [Group]")
+    }
+
+    @Test
     fun `the player's buffer leaves most of the heap free`() {
         // A 256 MB buffer in a 256 MB heap ran Nagare out of memory (owner's debug log).
         assertThat(playerBufferBytes(256L shl 20)).isEqualTo(64 shl 20)

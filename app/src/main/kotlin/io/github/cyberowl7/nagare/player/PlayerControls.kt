@@ -129,6 +129,7 @@ import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import kotlin.math.abs
 import kotlin.math.cos
@@ -175,6 +176,9 @@ class PlayerChrome {
     /** Subtitles found online for the media playing (Find subtitles online); null until asked. */
     var onlineSubtitles by mutableStateOf<List<SubtitleLink>?>(null)
     var findingSubtitles by mutableStateOf(false)
+    /** Other translations found for the media playing (Find a more faithful translation); null until looked for. */
+    var translations by mutableStateOf<List<Translation>?>(null)
+    var findingTranslation by mutableStateOf(false)
     /** The sleep timer: off, at the end of the episode, or at a time. */
     var sleep by mutableStateOf<SleepTimer>(SleepTimer.Off)
     /** How long until a timed sleep timer pauses, updated each second. */

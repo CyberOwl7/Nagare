@@ -27,6 +27,7 @@ serialization = "1.13.0"
 coroutines = "1.11.0"
 coil = "3.6.3"
 tink = "1.24.0"
+xz = "1.10"
 junit = "4.13.2"
 truth = "1.4.5"
 turbine = "1.2.1"
@@ -89,6 +90,7 @@ coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" 
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-test = { module = "io.coil-kt.coil3:coil-test", version.ref = "coil" }
 tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
+xz = { module = "org.tukaani:xz", version.ref = "xz" }
 javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 
 junit = { module = "junit:junit", version.ref = "junit" }

@@ -76,9 +76,22 @@ class AnimeMappingClient(
     }
 
     internal suspend fun fetchAniZip(anilistId: Int): AnimeMetadata {
-        val url = aniZipBase.newBuilder().addPathSegment("mappings").addQueryParameter("anilist_id", "$anilistId").build()
-        return parseAniZip(anilistId, json.parseToJsonElement(get(url)).jsonObject)
+        return parseAniZip(anilistId, json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject)
     }
+
+    /** AniDB's id of [episode], what subtitles are looked up by ([AnimeToshoClient]); null when ani.zip doesn't know it. */
+    suspend fun anidbEpisodeId(anilistId: Int, episode: Int): Int? {
+        val root = try {
+            json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject
+        } catch (e: HttpException) {
+            if (e.code == 404) return null
+            throw e
+        }
+        return ((root["episodes"] as? JsonObject)?.get("$episode") as? JsonObject)?.intLike("anidbEid")
+    }
+
+    private fun aniZipUrl(anilistId: Int): HttpUrl =
+        aniZipBase.newBuilder().addPathSegment("mappings").addQueryParameter("anilist_id", "$anilistId").build()
 
     internal fun parseAniZip(anilistId: Int, root: JsonObject): AnimeMetadata {
         val m = root["mappings"] as? JsonObject

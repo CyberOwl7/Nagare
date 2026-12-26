@@ -1,5 +1,7 @@
 package io.github.cyberowl7.nagare.player
 
+import io.github.cyberowl7.nagare.core.model.SubtitleText
+import io.github.cyberowl7.nagare.core.data.repo.Translation
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -123,6 +125,34 @@ class PlayerControlsTest {
             File(dir).mkdirs()
             File(dir, "$name.png").outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h800dp-xhdpi")
+    fun `the tracks panel looks for a faithful translation and lists the others`() {
+        val chrome = PlayerChrome()
+        var asked = 0
+        var picked: Translation? = null
+        val fans = Translation("Fans", "", SubtitleText.Format.ASS, timed = true)
+        compose.setContent {
+            NagareTheme {
+                Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    SidePanel(visible = true, title = "Audio & subtitles", onDismiss = {}, onBack = null) {
+                        tracksPanel(chrome, {}, {}, {}, {}, {}, {}, {}, onFindTranslation = { asked++ }, onPickTranslation = { picked = it })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Find a more faithful translation").performClick()
+        chrome.findingTranslation = true
+        compose.onNodeWithText("Looking for a translation…").performClick()
+        assertEquals(1, asked)
+        chrome.findingTranslation = false
+        chrome.translations = listOf(fans, fans.copy(name = "Others · Full Subtitles", timed = false))
+        compose.onNodeWithText("Fan translation · timing not checked").assertIsDisplayed()
+        save("15-player-translations")
+        compose.onNodeWithText("Fans").performClick()
+        assertEquals(fans, picked)
     }
 
     @Test

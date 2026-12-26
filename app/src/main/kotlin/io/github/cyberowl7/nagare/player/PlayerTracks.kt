@@ -8,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.TrackPick
 import java.util.Locale
@@ -111,7 +112,9 @@ object PlayerTracks {
     /** "English", "Japanese · Commentary", or "Track 2" when the file names no language. */
     fun title(language: String?, label: String?, number: Int, type: Int): String {
         val lang = languageName(language)
-        val name = label?.trim()?.takeIf { it.isNotEmpty() && !it.equals(lang, ignoreCase = true) }
+        val own = label?.trim()?.takeIf { it.isNotEmpty() && !it.equals(lang, ignoreCase = true) }
+        val honorifics = "Honorifics".takeIf { TrackMemory.normalizeLanguage(language) == FaithfulSubtitles.HONORIFICS_LANGUAGE }
+        val name = if (own?.contains("honorific", ignoreCase = true) == true) own else listOfNotNull(own, honorifics).joinToString(" · ").ifEmpty { null }
         return when {
             lang != null && name != null -> "$lang · $name"
             lang != null -> lang
@@ -141,7 +144,8 @@ object PlayerTracks {
 
     fun languageName(code: String?): String? {
         val c = code?.trim()?.takeIf { it.isNotEmpty() && it != C.LANGUAGE_UNDETERMINED && it != "und" } ?: return null
-        val locale = Locale.forLanguageTag(c)
+        // Middle English, by the code, is how releases tag their English track with honorifics.
+        val locale = Locale.forLanguageTag(if (TrackMemory.normalizeLanguage(c) == FaithfulSubtitles.HONORIFICS_LANGUAGE) "en" else c)
         val name = locale.getDisplayLanguage(Locale.getDefault()).takeIf { it.isNotBlank() && !it.equals(c, ignoreCase = true) } ?: return c
         val region = locale.getDisplayCountry(Locale.getDefault()).takeIf { it.isNotBlank() }
         return name.replaceFirstChar { it.titlecase(Locale.getDefault()) } + (region?.let { " ($it)" } ?: "")

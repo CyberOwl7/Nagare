@@ -1,0 +1,96 @@
+package io.github.cyberowl7.nagare.core.data.repo
+
+import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.core.model.SubtitleText
+import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
+import io.github.cyberowl7.nagare.core.sources.AnimeToshoClient
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import java.io.IOException
+import kotlin.random.Random
+
+class FaithfulSubtitleRepositoryTest {
+    private class Release(val title: String, val hash: String, val tracks: List<Triple<String, String?, String>>)
+
+    private val starts = Random(3).let { r -> var t = 3_000L; List(200) { t += r.nextLong(1_500, 7_000); t } }
+
+    /** An SRT of the episode, [lateMs] later, line [i] saying what [text] makes of it. */
+    private fun srt(lateMs: Long = 0, text: (Int) -> String) = starts.mapIndexed { i, t -> "$i\n${time(t + lateMs)} --> ${time(t + lateMs + 1_000)}\n${text(i)}\n" }.joinToString("\n")
+    private fun time(ms: Long) = "%02d:%02d:%02d,%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+
+    private val service = srt { if (it % 10 == 0) "Mister Tanaka said number $it" else "The service's line $it" }
+    private val honorifics = srt(1_500) { if (it % 10 == 0) "Tanaka-san said number $it" else "What the fans wrote $it" }
+    private val plainFans = srt(-800) { "Another group's words $it" }
+
+    private var down = false
+
+    private fun repository(vararg releases: Release): FaithfulSubtitleRepository {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            if (down) throw IOException("${url.host} is down")
+            val body = when {
+                url.host == "api.ani.zip" -> """{"mappings":{},"episodes":{"4":{"anidbEid":99}}}"""
+                url.queryParameter("eid") == "99" -> releases.withIndex().joinToString(",", "[", "]") { (i, r) -> """{"id":$i,"title":"${r.title}","info_hash":"${r.hash}","num_files":1}""" }
+                url.queryParameter("show") == "torrent" -> {
+                    val i = url.queryParameter("id")!!.toInt()
+                    releases[i].tracks.withIndex().joinToString(",", """{"files":[{"filename":"x.mkv","attachments":[""", "]}]}") { (n, t) ->
+                        val name = t.second?.let { """"name":"$it",""" }.orEmpty()
+                        """{"type":"subtitle","info":{"format":"SRT",$name"language_code":"${t.first}"},"url":"https://storage.animetosho.net/$i/$n"}"""
+                    }
+                }
+                url.host == "storage.animetosho.net" -> releases[url.pathSegments[0].toInt()].tracks[url.pathSegments[1].toInt()].third
+                else -> error("asked $url")
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        return FaithfulSubtitleRepository(AnimeMappingClient(http), AnimeToshoClient(http))
+    }
+
+    private val playing = PlayingSubtitles(infoHash = "AA")
+    private val current = Release("[SubsPlease] Show - 04 (1080p)", "aa", listOf(Triple("eng", null, service)))
+
+    @Test fun `takes the version with honorifics, timed to the file playing, and lists the other fans'`() = runBlocking<Unit> {
+        val found = repository(
+            current,
+            Release("[Erai-raws] Show - 04", "bb", listOf(Triple("eng", "CR", service))),
+            Release("[Others] Show - 04", "cc", listOf(Triple("eng", null, plainFans))),
+            Release("[Fans] Show - 04", "dd", listOf(Triple("eng", "Signs & Songs", honorifics), Triple("enm", "Honorifics", honorifics))),
+        ).find(1, 4, playing)
+        assertThat(found.best!!.name).isEqualTo("Fans · Honorifics")
+        assertThat(found.best.timed).isTrue()
+        assertThat(SubtitleText.dialogue(found.best.content).map { it.startMs }).isEqualTo(starts)
+        assertThat(found.others.map { it.name }).containsExactly("Others")
+    }
+
+    @Test fun `nothing is better when the current subtitles keep honorifics too, or nobody's do`() = runBlocking<Unit> {
+        val same = repository(Release("[SubsPlease] Show - 04", "aa", listOf(Triple("eng", null, honorifics))), Release("[Copy] Show - 04", "bb", listOf(Triple("eng", null, honorifics))))
+        assertThat(same.find(1, 4, playing)).isEqualTo(TranslationResults(null, emptyList()))
+        val plain = repository(current, Release("[Others] Show - 04", "cc", listOf(Triple("eng", null, plainFans)))).find(1, 4, playing)
+        assertThat(plain.best).isNull()
+        assertThat(plain.others.map { it.name }).containsExactly("Others")
+    }
+
+    @Test fun `says so when the playing file's own subtitles aren't known`() = runBlocking<Unit> {
+        val found = repository(current, Release("[Fans] Show - 04", "dd", listOf(Triple("enm", null, honorifics)))).find(1, 4, PlayingSubtitles(infoHash = "ff"))
+        assertThat(found.best!!.timed).isFalse()
+        assertThat(found.best.name).isEqualTo("Fans · Honorifics")
+    }
+
+    @Test fun `times are fitted to the group's other file, but not a broadcast's to its Blu-ray`() = runBlocking<Unit> {
+        val repository = repository(current, Release("[Fans] Show - 04", "dd", listOf(Triple("enm", null, honorifics))))
+        assertThat(repository.find(1, 4, PlayingSubtitles(fileName = "[SubsPlease] Show - 04 (720p).mkv", releaseGroup = "SubsPlease")).best!!.timed).isTrue()
+        assertThat(repository.find(1, 4, PlayingSubtitles(fileName = "[SubsPlease] Show - 04 (BD 1080p).mkv", releaseGroup = "SubsPlease")).best!!.timed).isFalse()
+    }
+
+    @Test fun `an episode AniDB doesn't have finds nothing, and no network is an error`() {
+        val repository = repository(current)
+        assertThat(runBlocking { repository.find(1, 5, playing) }).isEqualTo(TranslationResults(null, emptyList()))
+        down = true
+        assertThrows(IOException::class.java) { runBlocking { repository.find(1, 4, playing) } }
+    }
+}

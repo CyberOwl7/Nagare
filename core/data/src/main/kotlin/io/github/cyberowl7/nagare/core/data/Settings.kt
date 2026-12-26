@@ -196,6 +196,8 @@ data class AppSettings(
     /** ISO 639 codes, e.g. "ja" and "en". Empty = player default. */
     val preferredAudioLanguage: String = "ja",
     val preferredSubtitleLanguage: String = "en",
+    /** Replace an episode's English subtitles with a translation closer to the Japanese, when one is found. */
+    val faithfulSubtitles: Boolean = false,
     /** The fast (threaded) disk engine is the default; [fastDiskFallbackAt] turns it off after it crashed. */
     val torrent: TorrentSettings = TorrentSettings(threadedDiskIo = true),
     /** When the fast disk engine was turned off because Nagare crashed in it (epoch ms); 0 = it's in use. */
@@ -310,6 +312,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val subtitleRenderMode = stringPreferencesKey("subtitle_render_mode")
         val audioLang = stringPreferencesKey("audio_lang")
         val subtitleLang = stringPreferencesKey("subtitle_lang")
+        val faithfulSubtitles = booleanPreferencesKey("faithful_subtitles")
         val maxConnections = intPreferencesKey("max_connections")
         val uploadLimit = intPreferencesKey("upload_limit_kibps")
         val keepFiles = booleanPreferencesKey("keep_files")
@@ -417,6 +420,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             subtitleRenderMode = enumOr(p[K.subtitleRenderMode], d.subtitleRenderMode),
             preferredAudioLanguage = p[K.audioLang] ?: d.preferredAudioLanguage,
             preferredSubtitleLanguage = p[K.subtitleLang] ?: d.preferredSubtitleLanguage,
+            faithfulSubtitles = p[K.faithfulSubtitles] ?: d.faithfulSubtitles,
             torrent = TorrentSettings(
                 maxConnections = p[K.maxConnections] ?: d.torrent.maxConnections,
                 uploadLimitKiBps = p[K.uploadLimit] ?: d.torrent.uploadLimitKiBps,
@@ -544,6 +548,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setAutoPlayNext(v: Boolean) = store.edit { it[K.autoPlayNext] = v }
     suspend fun setSubtitleRenderMode(v: SubtitleRenderMode) = store.edit { it[K.subtitleRenderMode] = v.name }
     suspend fun setPreferredAudioLanguage(v: String) = store.edit { it[K.audioLang] = v.trim() }
+    suspend fun setFaithfulSubtitles(v: Boolean) = store.edit { it[K.faithfulSubtitles] = v }
     suspend fun setPreferredSubtitleLanguage(v: String) = store.edit { it[K.subtitleLang] = v.trim() }
     suspend fun setMaxConnections(v: Int) = store.edit { it[K.maxConnections] = v.coerceIn(20, 1000) }
     suspend fun setUploadLimit(v: Int) = store.edit { it[K.uploadLimit] = v.coerceAtLeast(0) }
