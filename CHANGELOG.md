@@ -3,6 +3,30 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.28 - 2026-12-26
+
+### Added
+- The player says "Episode 6 completed" for a moment when an episode passes the point where it counts as watched, and the
+  seek bar changes colour from then on (green, or gold with a green theme).
+- Audio & subtitles → "Find a more faithful translation" replaces an episode's English subtitles with ones that keep closer
+  to the Japanese. It reads the subtitles of the episode's other releases, fansubs included (from AnimeTosho), and those of
+  your addons, takes one that keeps honorifics where the current one drops them, and fits its timing to your file. Other fan
+  translations are listed to try.
+- Settings → Playback → "Prefer faithful translations" does this by itself for every episode. It's off until you turn it on.
+
+### Changed
+- An episode counts as started only after it has played for 5 seconds. Until then its place, the History and the list stay
+  as they were.
+- Subtitle tracks that releases tag as the version with honorifics are named so, not "Middle English".
+
+### Fixed
+- A broken or wrong file, or a debrid service's short "being downloaded" clip, no longer counts as a watched episode when it
+  ends (nor on AniList), and no longer starts the next one. The player says the file is too short and offers the other
+  streams. Short means under a quarter of the show's episode length, so shows with episodes of a few minutes still count.
+- Shows that a sync kept because many went missing from AniList at once are no longer removed by the sync after importing someone's list
+- A show page's season list no longer loses a season that's still airing, and those after it, when AniList can't be reached
+- Show pages and episode lists loaded while the phone's clock was ahead are loaded again instead of staying as they were until that date
+
 ## 0.7.27 - 2026-12-25
 
 ### Added
