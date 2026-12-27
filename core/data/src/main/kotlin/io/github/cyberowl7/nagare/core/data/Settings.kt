@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.cyberowl7.nagare.core.model.FeedLayout
 import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.Quality
 import io.github.cyberowl7.nagare.core.model.ReleaseAlertSettings
 import io.github.cyberowl7.nagare.core.model.StreamPreferences
@@ -133,6 +134,9 @@ val HOLD_SPEEDS = listOf(0f, 1.5f, 2f, 3f)
 /** Seek steps offered for the notification and picture-in-picture buttons, in seconds. */
 val SEEK_STEP_PRESETS_S = listOf(5, 10, 15, 30)
 
+/** After how many hours a refresher of the previous episode is offered; 0 = never. */
+val REFRESHER_PRESETS_H = listOf(0, 6, 12, 24, 72, 168)
+
 /**
  * Request pacing, to stay under services' limits instead of running into them. AniList allows 90 requests a minute
  * (30 while degraded); 0 means unpaced.
@@ -192,6 +196,8 @@ data class AppSettings(
     val stream: StreamPreferences = StreamPreferences(),
     val completionThreshold: Float = ProgressRules.DEFAULT_COMPLETION_THRESHOLD,
     val autoPlayNext: Boolean = true,
+    /** Offer a refresher of the previous episode when it was watched at least this many hours ago; 0 = never. */
+    val refresherAfterHours: Int = Refresher.DEFAULT_AFTER_HOURS,
     val subtitleRenderMode: SubtitleRenderMode = SubtitleRenderMode.OVERLAY_OPEN_GL,
     /** ISO 639 codes, e.g. "ja" and "en". Empty = player default. */
     val preferredAudioLanguage: String = "ja",
@@ -309,6 +315,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val preferredGroups = stringPreferencesKey("preferred_groups")
         val completionThreshold = floatPreferencesKey("completion_threshold")
         val autoPlayNext = booleanPreferencesKey("auto_play_next")
+        val refresherAfter = intPreferencesKey("refresher_after_h")
         val subtitleRenderMode = stringPreferencesKey("subtitle_render_mode")
         val audioLang = stringPreferencesKey("audio_lang")
         val subtitleLang = stringPreferencesKey("subtitle_lang")
@@ -417,6 +424,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             ),
             completionThreshold = p[K.completionThreshold] ?: d.completionThreshold,
             autoPlayNext = p[K.autoPlayNext] ?: d.autoPlayNext,
+            refresherAfterHours = p[K.refresherAfter] ?: d.refresherAfterHours,
             subtitleRenderMode = enumOr(p[K.subtitleRenderMode], d.subtitleRenderMode),
             preferredAudioLanguage = p[K.audioLang] ?: d.preferredAudioLanguage,
             preferredSubtitleLanguage = p[K.subtitleLang] ?: d.preferredSubtitleLanguage,
@@ -546,6 +554,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun setPreferredGroups(v: List<String>) = store.edit { it[K.preferredGroups] = v.joinToString(",") }
     suspend fun setCompletionThreshold(v: Float) = store.edit { it[K.completionThreshold] = v.coerceIn(0.5f, 1f) }
     suspend fun setAutoPlayNext(v: Boolean) = store.edit { it[K.autoPlayNext] = v }
+    suspend fun setRefresherAfterHours(v: Int) = store.edit { it[K.refresherAfter] = v.coerceAtLeast(0) }
     suspend fun setSubtitleRenderMode(v: SubtitleRenderMode) = store.edit { it[K.subtitleRenderMode] = v.name }
     suspend fun setPreferredAudioLanguage(v: String) = store.edit { it[K.audioLang] = v.trim() }
     suspend fun setFaithfulSubtitles(v: Boolean) = store.edit { it[K.faithfulSubtitles] = v }

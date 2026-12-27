@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -127,6 +128,7 @@ import io.github.cyberowl7.nagare.core.data.SideSwipe
 import io.github.cyberowl7.nagare.core.data.UpDownSwipe
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.data.repo.Translation
@@ -740,6 +742,30 @@ fun NextPrompt(visible: Boolean, loading: Boolean, onNext: () -> Unit, onDismiss
         SwipeAway(Unit, onDismiss) {
             PromptPill(Icons.Filled.SkipNext, if (loading) "Loading…" else "Next episode", onNext, enabled = !loading)
         }
+    }
+}
+
+/** "Refresher of episode 6" when the episode after it starts; swiped sideways, it goes. Null [episode]: none to offer. */
+@Composable
+fun RefresherPrompt(episode: Int?, onStart: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    // Keeps the prompt's content while it fades out.
+    val last = remember { object { var episode = 0 } }
+    if (episode != null) last.episode = episode
+    AnimatedVisibility(episode != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+        SwipeAway(last.episode, onDismiss) { PromptPill(Icons.Filled.History, "Refresher of episode ${last.episode}", onStart) }
+    }
+}
+
+/** While a refresher plays: what it is and how far along (the fill), and the way on to the episode. */
+@Composable
+fun RefresherPill(refresher: RefresherState, positionMs: Long, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier) {
+        PromptPill(
+            Icons.Filled.SkipNext,
+            "Refresher · Go to episode ${refresher.then}",
+            onLeave,
+            progress = Refresher.progress(refresher.scenes, positionMs),
+        )
     }
 }
 

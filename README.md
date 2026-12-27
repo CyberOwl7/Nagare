@@ -109,6 +109,8 @@ they download, and for keeping track of what you've watched, locally and on AniL
     pinch to zoom. Keyboards, remotes and media keys work too.
   - MKV chapters on the seek bar, in a list and as a pop-up; "Skip opening/ending" from chapters or
     [AniSkip](https://aniskip.com) (swipe the prompt away to keep watching), or automatic skipping.
+  - A refresher when it's been a while: start an episode 12 hours or more after the one before (configurable) and a button
+    plays about two minutes of scenes from that one, without its opening and ending, then your episode.
   - A button saves the current frame as a PNG in Pictures/Nagare.
   - Remembers, per show, the audio and subtitle tracks you pick (matched by language, kind and name, so another
     release with its tracks in another order still gets the right ones) and the subtitle delay of each release.
