@@ -124,6 +124,7 @@ import io.github.cyberowl7.nagare.core.data.SubtitleStyle
 import io.github.cyberowl7.nagare.core.data.VideoFit
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
@@ -369,6 +370,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) continue
                     val p = player ?: continue
                     if (p.isPlaying) vm.onProgress(loadedGeneration, p.currentPosition, p.duration.coerceAtLeast(0))
+                    playRefresher(vm.state.value, p.currentPosition)
                 }
             }
         }
@@ -455,7 +457,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 }
                 if (state == Player.STATE_ENDED) {
                     MediaCache.pin(null)
-                    val sleeping = chrome.sleep == SleepTimer.EndOfEpisode
+                    // A refresher isn't the episode the timer waits for.
+                    val sleeping = chrome.sleep == SleepTimer.EndOfEpisode && vm.state.value.refresher == null
                     vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0), autoNext = !sleeping)
                     if (sleeping) {
                         setSleepTimer(null)
@@ -733,7 +736,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
      */
     private fun findTranslationUnasked() {
         val generation = loadedGeneration
-        if (!settings.faithfulSubtitles || generation == -1 || translationTriedFor == generation) return
+        if (!settings.faithfulSubtitles || vm.state.value.refresher != null || generation == -1 || translationTriedFor == generation) return
         if (readyGeneration != generation || appliedRememberedFor != generation) return
         translationTriedFor = generation
         val language = settings.preferredSubtitleLanguage
@@ -906,6 +909,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     private fun watchMarkers() {
         val s = vm.state.value
         val position = chrome.positionMs
+        if (s.refresher != null) return playRefresher(s, position)
         val chapter = Chapters.at(s.chapters, position)
         if (chapter != lastChapter) {
             val previous = lastChapter
@@ -921,6 +925,18 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 player?.seekTo(segment.endMs)
                 showMessage("Skipped the ${segment.type.label}", "Undo") { player?.seekTo(segment.startMs) }
             }
+        }
+    }
+
+    /** Takes the refresher from one scene to the next, and on to its episode after the last. */
+    private fun playRefresher(s: PlayerUiState, positionMs: Long) {
+        val scenes = s.refresher?.scenes ?: return
+        // Not while another source of it is being loaded: the position is the one before's.
+        if (s.media?.generation != loadedGeneration || !chrome.isPlaying) return
+        when (val step = Refresher.step(scenes, positionMs)) {
+            Refresher.Step.Play -> Unit
+            is Refresher.Step.Jump -> player?.seekTo(step.ms)
+            Refresher.Step.Done -> vm.finishRefresher()
         }
     }
 
@@ -1398,12 +1414,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     /**
-     * The skip prompt and the next-episode button. Their own scope: they read the position, which ticks four times a
-     * second, and reading it in [PlayerScreen] would recompose the whole screen each time.
+     * The skip prompt, the next-episode button and the refresher's. Their own scope: they read the position, which ticks
+     * four times a second, and reading it in [PlayerScreen] would recompose the whole screen each time.
      */
     @Composable
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, lift: Dp) {
         val c = chrome
+        val run = state.refresher
+        if (run != null) {
+            val spot = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
+            return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, spot)
+        }
         val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
         val place = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
         SkipPrompt(pending, c.positionMs, ::skip, onDismiss = c::dismissSkip, place)
@@ -1414,6 +1435,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             loading = state.loadingNext,
             onNext = vm::playNext,
             onDismiss = { c.nextDismissed = true },
+            modifier = place,
+        )
+        // From the loading screen on: taken there, the episode needn't start first.
+        RefresherPrompt(
+            episode = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || c.positionMs < Refresher.OFFER_UNTIL_MS) },
+            onStart = vm::startRefresher,
+            onDismiss = vm::dismissRefresher,
             modifier = place,
         )
     }

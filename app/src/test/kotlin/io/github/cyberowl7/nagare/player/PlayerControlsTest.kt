@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.core.data.SideDoubleTap
 import io.github.cyberowl7.nagare.core.model.Chapter
+import io.github.cyberowl7.nagare.core.model.Scene
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SkipType
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
@@ -300,6 +301,38 @@ class PlayerControlsTest {
         compose.onNodeWithText("Skip ending").assertDoesNotExist()
         assertEquals(setOf(segment), chrome.handledSkips)
         assertEquals("a swipe isn't a tap", listOf(segment), skipped)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-xxhdpi")
+    fun `the refresher is offered, swiped away or taken, and leads on to the episode`() {
+        val chrome = PlayerChrome().apply { positionMs = 5_000; durationMs = 1_420_000 }
+        var offer by mutableStateOf<Int?>(6)
+        var run by mutableStateOf<RefresherState?>(null)
+        val calls = mutableListOf<String>()
+        compose.setContent {
+            NagareTheme {
+                Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    val place = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 32.dp)
+                    RefresherPrompt(offer, onStart = { calls += "start" }, onDismiss = { calls += "dismiss"; offer = null }, place)
+                    run?.let { RefresherPill(it, chrome.positionMs, onLeave = { calls += "leave" }, place) }
+                }
+            }
+        }
+        val prompt = compose.onNodeWithText("Refresher of episode 6")
+        prompt.assertIsDisplayed()
+        save("15-refresher-offer")
+        prompt.performClick()
+        prompt.performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Refresher of episode 6").assertDoesNotExist()
+
+        run = RefresherState(6, 7, listOf(Scene(0, 10_000), Scene(100_000, 110_000)))
+        chrome.positionMs = 105_000
+        compose.waitForIdle()
+        save("16-refresher-playing")
+        compose.onNodeWithText("Refresher · Go to episode 7").performClick()
+        assertEquals(listOf("start", "dismiss", "leave"), calls)
     }
 
     @Test

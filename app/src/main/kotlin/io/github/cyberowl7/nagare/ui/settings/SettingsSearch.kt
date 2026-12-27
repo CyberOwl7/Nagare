@@ -117,7 +117,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val s
                 "Playback", "Episodes",
                 listOf(
                     "Start the best stream right away", "Suggest another source when a stream is slow",
-                    "Play next episode automatically", "Fill black bars", "Count as watched after",
+                    "Play next episode automatically", "Offer a refresher of the previous episode", "Fill black bars", "Count as watched after",
                 ),
             ),
             SettingsSection(

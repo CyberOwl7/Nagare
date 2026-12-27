@@ -84,6 +84,10 @@ object FakeApis {
         val body = when (request.url.host) {
             // A stream addon, to add as a source.
             "addon.test" -> """{"id":"test.addon","name":"Test Addon","version":"1.0.0","types":["series"],"resources":["stream"],"idPrefixes":["kitsu:"]}"""
+            // One that also has a stream for every episode: a direct link nothing answers at.
+            "streams.test" ->
+                if ("/stream/" in request.url.encodedPath) """{"streams":[{"name":"Test 1080p","title":"b","url":"http://127.0.0.1:9/b.mkv"}]}"""
+                else """{"id":"test.streams","name":"Test Streams","version":"1.0.0","types":["series"],"resources":["stream"],"idPrefixes":["kitsu:"]}"""
             "graphql.anilist.co" -> {
                 val sent = Buffer().also { request.body?.writeTo(it) }.readUtf8()
                 val root = json.parseToJsonElement(sent).jsonObject

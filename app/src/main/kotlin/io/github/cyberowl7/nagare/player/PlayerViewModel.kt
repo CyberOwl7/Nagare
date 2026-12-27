@@ -25,6 +25,8 @@ import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.Refresher
+import io.github.cyberowl7.nagare.core.model.Scene
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamParser
 import io.github.cyberowl7.nagare.core.model.StreamRanker
@@ -51,6 +53,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlinx.coroutines.withTimeoutOrNull
@@ -67,6 +70,9 @@ data class MediaToPlay(
     /** The stream that played before, opened again after errors ([PlayerViewModel.reconnect]): it carries on as it was. */
     val reconnected: Boolean = false,
 )
+
+/** The refresher playing: [scenes] of [episode] (empty until its length and markers are known), then episode [then]. */
+data class RefresherState(val episode: Int, val then: Int, val scenes: List<Scene> = emptyList())
 
 data class PlayerUiState(
     val title: String = "",
@@ -97,6 +103,10 @@ data class PlayerUiState(
     val completedNotice: String? = null,
     /** The file is far too short to be the episode ([ProgressRules.isWholeEpisode]): nothing counts for it. */
     val notTheEpisode: Boolean = false,
+    /** The previous episode, when it was watched long enough ago to offer a refresher of it. */
+    val refresherOffer: Int? = null,
+    /** Set while a refresher plays instead of the episode asked for ([PlayerViewModel.startRefresher]). */
+    val refresher: RefresherState? = null,
 ) {
     val current: Stream? get() = candidates.firstOrNull { it.key == currentKey }
 
@@ -138,7 +148,7 @@ class PlayerViewModel @Inject constructor(
     private var lastPosition: LastPosition? = null
 
     /** The media handed to the player as [generation], the request it plays, and what was done for it once. */
-    private class Published(val generation: Int, val request: PlaybackRequest) {
+    private class Published(val generation: Int, val request: PlaybackRequest, val isRefresher: Boolean) {
         /** Its chapters and skip times were asked for. */
         var markersRequested = false
 
@@ -176,6 +186,19 @@ class PlayerViewModel @Inject constructor(
 
     /** The next episode being downloaded ahead ([preloadNext]); given up when something else plays instead. */
     private var preloaded: PlaybackRequest? = null
+
+    /** A refresher of [episode], which leads to [then]; [positionMs] is where it is, kept apart from the episode's own place. */
+    private class RefresherRun(val episode: Int, val then: PlaybackRequest) {
+        var positionMs = 0L
+
+        fun plays(r: PlaybackRequest) = r.anilistId == then.anilistId && r.episode == episode
+    }
+
+    /** The refresher playing or being prepared. */
+    private var refresher: RefresherRun? = null
+
+    /** The episode whose refresher was taken or declined: not offered again when its source changes. */
+    private var refresherSettledFor: Pair<Int, Int>? = null
 
     private val _state = MutableStateFlow(PlayerUiState(title = request.title))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -216,6 +239,9 @@ class PlayerViewModel @Inject constructor(
         tried: Set<String> = emptySet(),
         reconnecting: Boolean = false,
     ) {
+        // Another source of the same episode, or a retry, goes on with the refresher; another episode ends it.
+        if (refresher?.plays(r) != true) refresher = null
+        val run = refresher
         dropPreloadUnless(r)
         setRequest(r)
         // A next-episode lookup still running would otherwise replace what was just chosen.
@@ -231,6 +257,7 @@ class PlayerViewModel @Inject constructor(
             candidates = candidates,
             tried = tried,
             currentKey = key,
+            refresher = run?.let { RefresherState(it.episode, it.then.episode) },
             resolvingText = when {
                 reconnecting -> "Reconnecting…"
                 r.isAuto -> "Finding streams…"
@@ -241,6 +268,7 @@ class PlayerViewModel @Inject constructor(
             attempt {
                 val a = anime?.takeIf { it.id == r.anilistId } ?: catalog.cached(r.anilistId) ?: catalog.refresh(r.anilistId)
                 anime = a
+                if (run == null) attempt { offerRefresher(a, r) }
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
                 if (r.isAuto) settlePreload(concrete)
                 setRequest(concrete)
@@ -248,7 +276,8 @@ class PlayerViewModel @Inject constructor(
                 val threshold = settings.current().completionThreshold
                 val saved = library.progressFor(concrete.anilistId, concrete.episode)
                 // Of this show: the player reports the one it's leaving once more after this one was asked for.
-                val resumeAt = lastPosition?.takeIf { it.anilistId == concrete.anilistId && it.episode == concrete.episode }?.ms
+                val resumeAt = run?.positionMs
+                    ?: lastPosition?.takeIf { it.anilistId == concrete.anilistId && it.episode == concrete.episode }?.ms
                     ?: saved?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
                     ?: 0
                 // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
@@ -259,8 +288,8 @@ class PlayerViewModel @Inject constructor(
                 if (preloaded?.sameDownload(concrete) == true) preloaded = null
                 generation++
                 // Another source of an episode that was already completed, going on where it was: no second notice.
-                val stillCompleted = resumeAt > 0 && published?.let { it.completed && it.request.sameEpisode(concrete) } == true
-                published = Published(generation, concrete).apply { completed = stillCompleted }
+                val stillCompleted = run == null && resumeAt > 0 && published?.let { it.completed && it.request.sameEpisode(concrete) } == true
+                published = Published(generation, concrete, isRefresher = run != null).apply { completed = stillCompleted }
                 bufferingSince = System.currentTimeMillis()
                 _state.update {
                     it.copy(
@@ -272,8 +301,65 @@ class PlayerViewModel @Inject constructor(
                         hasNextEpisode = ProgressRules.nextEpisode(concrete.episode, a.availableEpisodes) != null && !a.isMovie,
                     )
                 }
-            }.onFailure { e -> _state.update { it.copy(resolving = false, resolvingText = null, error = e.message ?: "Couldn't start playback") } }
+                // The episode it leads to is made ready meanwhile, as far as the refresher's own torrent leaves room.
+                if (run != null && run.then.infoHash != null && !run.then.sameDownload(concrete)) {
+                    preloaded = run.then
+                    attempt { coordinator.preload(run.then, whole = true) }
+                }
+            }.onFailure { e ->
+                if (leaveRefresher(e.message ?: "it couldn't be started")) return@onFailure
+                _state.update { it.copy(resolving = false, resolvingText = null, error = e.message ?: "Couldn't start playback") }
+            }
         }
+    }
+
+    /** Offers a refresher when [r] starts from its beginning long enough after the episode before it was watched. */
+    private suspend fun offerRefresher(a: Anime, r: PlaybackRequest) {
+        if (a.isMovie || r.episode <= 1 || refresherSettledFor == r.anilistId to r.episode) return
+        val s = settings.current()
+        val at = lastPosition?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode }?.ms
+            ?: library.progressFor(r.anilistId, r.episode)?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, s.completionThreshold) }
+            ?: 0
+        if (at >= Refresher.OFFER_UNTIL_MS) return
+        val ago = Refresher.due(library.progressFor(r.anilistId, r.episode - 1), s.refresherAfterHours, System.currentTimeMillis()) ?: return
+        DebugLog.log("player") { "episode ${r.episode - 1} was watched ${ago / 3_600_000} h ago: offering a refresher" }
+        _state.update { it.copy(refresherOffer = r.episode - 1) }
+    }
+
+    /** The offer was swiped away. */
+    fun dismissRefresher() {
+        refresherSettledFor = request.anilistId to request.episode
+        _state.update { it.copy(refresherOffer = null) }
+    }
+
+    /**
+     * Plays scenes from all through the previous episode ([Refresher]), then the episode it was offered for. Nothing of
+     * it counts: neither the episode's place and watched mark, nor History.
+     */
+    fun startRefresher() {
+        val episode = _state.value.refresherOffer ?: return
+        val then = request
+        dismissRefresher()
+        refresher = RefresherRun(episode, then)
+        candidatesComplete = true
+        start(PlaybackRequest.auto(then.anilistId, episode, PlaybackRequest.retitle(then.title, episode, isMovie = false)).copy(bingeGroup = then.bingeGroup))
+    }
+
+    /** The refresher's last scene is over, or enough of it was seen: on to the episode it was for. */
+    fun finishRefresher() {
+        val run = refresher ?: return
+        refresher = null
+        candidatesComplete = true
+        start(run.then)
+    }
+
+    /** A refresher that can't play isn't worth an error: its episode starts, saying [why]. False when none was playing. */
+    private fun leaveRefresher(why: String): Boolean {
+        val episode = refresher?.episode ?: return false
+        DebugLog.log("player") { "refresher of episode $episode given up: $why" }
+        finishRefresher()
+        _state.update { it.copy(notice = "No refresher of episode $episode: $why") }
+        return true
     }
 
     /** Subtitles online for the episode playing: the stream's own, then every addon's (Find subtitles online). */
@@ -302,12 +388,14 @@ class PlayerViewModel @Inject constructor(
     /** Finds the streams for an auto request and picks the best; null (with the error shown) when there's none. */
     private suspend fun resolve(r: PlaybackRequest): PlaybackRequest? {
         if (!addons.hasStreamSource()) {
+            if (leaveRefresher("there are no stream sources")) return null
             _state.update { it.copy(resolving = false, error = "No stream sources yet. Add a Stremio addon in Settings → Streams.") }
             return null
         }
-        val (found, pick) = streams.autoPick(r.anilistId, r.episode)
+        val (found, pick) = streams.autoPick(r.anilistId, r.episode, r.bingeGroup)
         candidatesComplete = found.complete
         if (pick == null) {
+            if (leaveRefresher("no streams found")) return null
             val why = found.failures.joinToString("\n", prefix = "\n\n") { "${it.addonName}: ${it.message}" }.takeIf { found.failures.isNotEmpty() }
             _state.update { it.copy(resolving = false, error = "No streams found for this episode." + why.orEmpty()) }
             return null
@@ -346,6 +434,7 @@ class PlayerViewModel @Inject constructor(
         p.markersRequested = true
         val a = anime
         if (!ProgressRules.isWholeEpisode(durationMs, a?.durationMinutes)) {
+            if (p.isRefresher && leaveRefresher("the file is only ${formatClock(durationMs)} long")) return
             DebugLog.log("player") { "episode ${r.episode}: the file is $durationMs ms long, not the episode (${a?.durationMinutes ?: "?"} min)" }
             // One that's over in a moment is explained at its end ([onEnded]).
             val notice = if (durationMs > SHORT_FILE_NOTICE_MS) "This file is only ${formatClock(durationMs)} long, so it won't count as watched" else null
@@ -357,7 +446,7 @@ class PlayerViewModel @Inject constructor(
             if (publishedAs(generation) == null) return
             _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
         }
-        viewModelScope.launch {
+        val chapterRead = viewModelScope.launch {
             // Straight to the file where the player was led to it (not with headers: they're the link's, not the file's).
             val url = StreamRedirects.shared[media.url].takeIf { media.headers.isEmpty() } ?: media.url
             val chapters = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { chapterReader.read(url, markerHeaders(media)) } }.getOrNull().orEmpty()
@@ -366,12 +455,18 @@ class PlayerViewModel @Inject constructor(
             publish(Chapters.withEnds(chapters, durationMs))
         }
         val malId = a?.malId
-        if (a != null && malId != null && !a.isMovie) {
+        val timesAsked = if (a != null && malId != null && !a.isMovie) {
             viewModelScope.launch {
-                if (settings.current().skipMode == SkipMode.OFF) return@launch
+                if (settings.current().skipMode == SkipMode.OFF && !p.isRefresher) return@launch
                 fromAniSkip = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { aniSkip.skipTimes(malId, r.episode, durationMs) } }.getOrNull().orEmpty()
                 if (fromAniSkip.isNotEmpty()) publish()
             }
+        } else null
+        if (p.isRefresher) viewModelScope.launch {
+            // Set once, so no scene is cut short: it plays from the start until then, which is its first scene anyway.
+            withTimeoutOrNull(REFRESHER_MARKERS_MS) { listOfNotNull(chapterRead, timesAsked).joinAll() }
+            if (publishedAs(generation) == null) return@launch
+            _state.update { s -> s.copy(refresher = s.refresher?.copy(scenes = Refresher.scenes(durationMs, s.skips))) }
         }
     }
 
@@ -441,6 +536,8 @@ class PlayerViewModel @Inject constructor(
     /** Plays [r] instead of what's playing (the player was asked for another episode while open, e.g. from PiP). */
     fun play(r: PlaybackRequest) {
         lastPosition = null
+        refresher = null
+        refresherSettledFor = null
         candidatesComplete = true
         preloadedAfter = -1
         loadArt(r.anilistId)
@@ -452,7 +549,8 @@ class PlayerViewModel @Inject constructor(
      * change) while playing it, where it had got to.
      */
     fun startPosition(media: MediaToPlay): Long =
-        lastPosition?.takeIf { it.generation == media.generation }?.ms ?: media.startPositionMs
+        refresher?.positionMs?.takeIf { publishedAs(media.generation)?.isRefresher == true }
+            ?: lastPosition?.takeIf { it.generation == media.generation }?.ms ?: media.startPositionMs
 
     /** From the player: [generation]'s media plays, or stopped (paused, buffering, ended). */
     fun onPlayingChanged(generation: Int, playing: Boolean) {
@@ -467,6 +565,10 @@ class PlayerViewModel @Inject constructor(
     fun onProgress(generation: Int, positionMs: Long, durationMs: Long, force: Boolean = false) {
         val a = anime ?: return
         val p = publishedAs(generation) ?: return
+        if (p.isRefresher) {
+            refresher?.positionMs = positionMs
+            return
+        }
         val r = p.request
         if (durationMs <= 0 || !ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) return
         lastPosition = LastPosition(generation, r.anilistId, r.episode, positionMs)
@@ -498,6 +600,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun onEnded(generation: Int, durationMs: Long, autoNext: Boolean = true) {
         val p = publishedAs(generation) ?: return
+        if (p.isRefresher) return finishRefresher()
         val r = p.request
         val a = anime ?: return
         endedGeneration = generation
@@ -518,7 +621,9 @@ class PlayerViewModel @Inject constructor(
     fun onPlayerError(generation: Int, message: String) {
         DebugLog.log("player") { "player error (media $generation, current ${published?.generation}): $message" }
         // The previous media failing while another is prepared (its stream was just closed) isn't this one's error.
-        if (publishedAs(generation) == null || _state.value.resolving) return
+        val p = publishedAs(generation) ?: return
+        if (_state.value.resolving) return
+        if (p.isRefresher && leaveRefresher("it couldn't be played")) return
         _state.update { it.copy(error = message, tried = it.tried + setOfNotNull(it.currentKey)) }
     }
 
@@ -598,14 +703,18 @@ class PlayerViewModel @Inject constructor(
         preloaded = null
     }
 
-    /** Also saved, so after process death the player comes back to this episode, not the one it was opened with. */
+    /**
+     * Also saved, so after process death the player comes back to this episode, not the one it was opened with; from a
+     * refresher, to the episode it was for.
+     */
     private fun setRequest(r: PlaybackRequest) {
         request = r
-        savedState[PlayerActivity.EXTRA_REQUEST] = r.encode()
+        savedState[PlayerActivity.EXTRA_REQUEST] = (refresher?.then ?: r).encode()
     }
 
     /** Finds the next episode's stream, preferring the same release (binge group, e.g. the same batch torrent). */
     fun playNext() {
+        if (refresher != null) return finishRefresher()
         playEpisode(request.episode + 1)
     }
 
@@ -694,6 +803,9 @@ class PlayerViewModel @Inject constructor(
 
         /** How long reading chapters or asking AniSkip may take; a torrent may still be fetching the file's start. */
         const val MARKERS_TIMEOUT_MS = 90_000L
+
+        /** How long a refresher waits for them to choose its scenes: less than its first scene lasts. */
+        private const val REFRESHER_MARKERS_MS = 6_000L
 
         /** A file that can't be the episode says so when it starts, if it lasts longer than this. */
         private const val SHORT_FILE_NOTICE_MS = 10_000L

@@ -53,6 +53,7 @@ import io.github.cyberowl7.nagare.core.data.HomeTab
 import io.github.cyberowl7.nagare.core.data.IMAGE_CACHE_PRESETS_MB
 import io.github.cyberowl7.nagare.core.data.OTHER_PER_SECOND_PRESETS
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
+import io.github.cyberowl7.nagare.core.data.REFRESHER_PRESETS_H
 import io.github.cyberowl7.nagare.core.data.SCHEDULE_PAST_DAYS_PRESETS
 import io.github.cyberowl7.nagare.core.data.SEEK_STEP_PRESETS_S
 import io.github.cyberowl7.nagare.core.data.SubtitleRenderMode
@@ -350,6 +351,10 @@ private fun LazyListScope.playbackPage(vm: SettingsViewModel, s: AppSettings) {
             ) { v -> vm.update { setAutoPickStream(v) } }
             SwitchRow("Suggest another source when a stream is slow", s.slowStreamPrompt) { v -> vm.update { setSlowStreamPrompt(v) } }
             SwitchRow("Play next episode automatically", s.autoPlayNext) { v -> vm.update { setAutoPlayNext(v) } }
+            ChoiceRow("Offer a refresher of the previous episode", REFRESHER_PRESETS_H, s.refresherAfterHours, ::refresherLabel) { v ->
+                vm.update { setRefresherAfterHours(v) }
+            }
+            CardNote("When you start an episode that long after the one before: a button plays about two minutes of scenes from it, then your episode.")
             SwitchRow(
                 "Fill black bars",
                 s.ambientFill,
@@ -727,6 +732,14 @@ private fun BackupRows(vm: SettingsViewModel) {
             dismissButton = { TextButton(onClick = vm::cancelRestore) { Text("Cancel") } },
         )
     }
+}
+
+private fun refresherLabel(hours: Int) = when {
+    hours <= 0 -> "Never"
+    hours < 24 -> "After $hours hours"
+    hours == 24 -> "After a day"
+    hours == 168 -> "After a week"
+    else -> "After ${hours / 24} days"
 }
 
 private fun backgroundLabel(v: BackgroundPlay) = when (v) {
