@@ -125,8 +125,8 @@ they download, and for keeping track of what you've watched, locally and on AniL
   good stream is up (optionally only while charging), so they play at once and offline. They live in the torrent
   cache, whose limit applies.
 - **Progress tracking.**
-  - Positions save every few seconds, and an episode counts as watched at 85% (configurable); the
-    seek bar then changes colour. Files far too short to be the episode never count.
+  - Positions save every few seconds, and an episode counts as watched at 85% (configurable), but
+    not before its ending or credits start, where those are known; the seek bar then changes colour. Files far too short to be the episode never count.
   - The list entry then moves forward: watching, then completed on the last episode.
   - Activity lists what to continue.
   - Everything works offline.

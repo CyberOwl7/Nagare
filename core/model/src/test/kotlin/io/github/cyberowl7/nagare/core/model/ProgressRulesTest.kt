@@ -51,6 +51,23 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun `an episode doesn't complete before its ending starts`() {
+        fun share(vararg segments: SkipSegment) = ProgressRules.completionShare(0.85f, segments.toList(), 1_440_000)
+        fun ending(start: Long) = SkipSegment(SkipType.ENDING, start, start + 90_000)
+        val late = share(SkipSegment(SkipType.OPENING, 60_000, 150_000), ending(1_320_000))
+        assertThat(ProgressRules.isFinished(1_319_000, 1_440_000, late)).isFalse()
+        assertThat(ProgressRules.isFinished(1_320_000, 1_440_000, late)).isTrue()
+        // No ending known, one before the threshold, in the first half, or past the end: the threshold alone.
+        assertThat(share()).isEqualTo(0.85f)
+        assertThat(share(SkipSegment(SkipType.PREVIEW, 1_400_000, 1_440_000))).isEqualTo(0.85f)
+        assertThat(share(ending(1_100_000))).isEqualTo(0.85f)
+        assertThat(share(ending(60_000))).isEqualTo(0.85f)
+        assertThat(share(ending(1_500_000))).isEqualTo(0.85f)
+        // Two parts of credits: from the first.
+        assertThat(share(ending(1_400_000), ending(1_300_000))).isEqualTo(share(ending(1_300_000)))
+    }
+
+    @Test
     fun `first episode creates a watching entry`() {
         val e = ProgressRules.afterEpisodeFinished(null, 1, 1, 12, now = 5)
         assertThat(e).isEqualTo(LibraryEntry(1, ListStatus.CURRENT, 1, updatedAt = 5))
