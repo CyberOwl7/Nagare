@@ -3,6 +3,13 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.30 - 2026-12-27
+
+### Changed
+- An episode with a known ending or credits (from its chapters or AniSkip) no longer counts as watched before they start,
+  even past the "Count as watched after" percentage. Without one, the percentage alone decides, as before.
+- An episode left past that percentage but before its ending goes on where it was, instead of from the start.
+
 ## 0.7.29 - 2026-12-26
 
 ### Changed
