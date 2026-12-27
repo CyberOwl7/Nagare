@@ -91,7 +91,7 @@ data class PlayerUiState(
     val chapters: List<Chapter> = emptyList(),
     /** Openings, endings, recaps and previews: from the chapters, else from AniSkip. */
     val skips: List<SkipSegment> = emptyList(),
-    /** The episode has played past the completion threshold: it counts as watched. Stays so when seeking back. */
+    /** The episode has played past the completion threshold, and its ending has started if it has one: it counts as watched. Stays so when seeking back. */
     val completed: Boolean = false,
     /** Says so once, just after it happened ([PlayerViewModel.consumeCompletedNotice]). */
     val completedNotice: String? = null,
@@ -148,6 +148,17 @@ class PlayerViewModel @Inject constructor(
 
         /** [PlayerUiState.completed]. */
         var completed = false
+
+        /** The parts found so far, and how many places (its chapters, AniSkip) are still being asked. */
+        var skips = emptyList<SkipSegment>()
+        var asking = 0
+
+        /**
+         * How much of it counts as watched. Until it's known whether there's an ending, only all of it does: resumed
+         * past the threshold, the episode would otherwise complete just before its ending is found.
+         */
+        fun completionShare(threshold: Float, durationMs: Long): Float =
+            if (asking > 0) 1f else ProgressRules.completionShare(threshold, skips, durationMs)
     }
 
     /**
@@ -249,7 +260,10 @@ class PlayerViewModel @Inject constructor(
                 val saved = library.progressFor(concrete.anilistId, concrete.episode)
                 // Of this show: the player reports the one it's leaving once more after this one was asked for.
                 val resumeAt = lastPosition?.takeIf { it.anilistId == concrete.anilistId && it.episode == concrete.episode }?.ms
-                    ?: saved?.let { ProgressRules.resumePosition(it.positionMs, it.durationMs, threshold) }
+                    ?: saved?.let { 
+                        // Not watched yet, it goes on from anywhere: past the threshold, its ending hadn't started.
+                        ProgressRules.resumePosition(it.positionMs, it.durationMs, if (it.watched) threshold else 1f)
+                    }
                     ?: 0
                 // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
                 val duration = saved?.durationMs?.takeIf { it > 0 } ?: durationMs
@@ -355,20 +369,25 @@ class PlayerViewModel @Inject constructor(
         var fromAniSkip = emptyList<SkipSegment>()
         fun publish(chapters: List<Chapter>? = null) {
             if (publishedAs(generation) == null) return
-            _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = Chapters.merge(fromChapters, fromAniSkip)) }
+            p.skips = Chapters.merge(fromChapters, fromAniSkip)
+            _state.update { s -> s.copy(chapters = chapters ?: s.chapters, skips = p.skips) }
         }
-        viewModelScope.launch {
+        fun ask(block: suspend () -> Unit) {
+            p.asking++
+            viewModelScope.launch { try { block() } finally { p.asking-- } }
+        }
+        ask {
             // Straight to the file where the player was led to it (not with headers: they're the link's, not the file's).
             val url = StreamRedirects.shared[media.url].takeIf { media.headers.isEmpty() } ?: media.url
             val chapters = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { chapterReader.read(url, markerHeaders(media)) } }.getOrNull().orEmpty()
-            if (chapters.isEmpty()) return@launch
+            if (chapters.isEmpty()) return@ask
             fromChapters = Chapters.skipSegments(chapters, durationMs)
             publish(Chapters.withEnds(chapters, durationMs))
         }
         val malId = a?.malId
         if (a != null && malId != null && !a.isMovie) {
-            viewModelScope.launch {
-                if (settings.current().skipMode == SkipMode.OFF) return@launch
+            ask {
+                if (settings.current().skipMode == SkipMode.OFF) return@ask
                 fromAniSkip = attempt { withTimeoutOrNull(MARKERS_TIMEOUT_MS) { aniSkip.skipTimes(malId, r.episode, durationMs) } }.getOrNull().orEmpty()
                 if (fromAniSkip.isNotEmpty()) publish()
             }
@@ -477,7 +496,8 @@ class PlayerViewModel @Inject constructor(
         }
         if (positionMs >= preloadAtMs(durationMs)) preloadNext(r)
         val now = System.currentTimeMillis()
-        val justCompleted = !p.completed && ProgressRules.isFinished(positionMs, durationMs, completionThreshold.value)
+        val share = p.completionShare(completionThreshold.value, durationMs)
+        val justCompleted = !p.completed && ProgressRules.isFinished(positionMs, durationMs, share)
         if (justCompleted) {
             p.completed = true
             // Not on what's being prepared instead: leaving an episode reports it once more.
@@ -489,7 +509,7 @@ class PlayerViewModel @Inject constructor(
         // Saved at once when completed, so that what's said is so.
         if (!force && !justCompleted && now - lastSavedAt < 5_000) return
         lastSavedAt = now
-        appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }, at = now) }
+        appScope.launch { library.savePlayback(a, r.episode, positionMs, durationMs, r.streamKey.ifEmpty { null }, at = now, completionShare = share) }
     }
 
     /**

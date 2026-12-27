@@ -26,6 +26,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -35,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /** What counts as started, completed and ended, by what the player reports to its view model. */
@@ -58,7 +64,7 @@ class PlayerViewModelCompletionTest {
     @Inject lateinit var faithful: FaithfulSubtitleRepository
     @Inject @ApplicationScope lateinit var appScope: CoroutineScope
 
-    private val show = Anime(987_001, AnimeTitle("Test show"), episodes = 12, durationMinutes = 24)
+    private val show = Anime(987_001, AnimeTitle("Test show"), episodes = 12, durationMinutes = 24, malId = 987)
     private val length = 1_440_000L
     private val store = ViewModelStore()
 
@@ -172,6 +178,7 @@ class PlayerViewModelCompletionTest {
     fun `passing the threshold completes the episode once, and it stays so`() {
         val vm = open()
         vm.onReady(1, length)
+        settle() // no ending found: neither the file nor AniSkip can be reached
         vm.play(seconds = 10, endMs = 1_223_000) // 85 % is 1,224 s
         assertThat(vm.state.value.completed).isFalse()
         vm.play(seconds = 1, endMs = 1_224_000)
@@ -184,5 +191,58 @@ class PlayerViewModelCompletionTest {
         vm.play(seconds = 5, endMs = 1_300_000)
         assertThat(vm.state.value.completed).isTrue()
         assertThat(vm.state.value.completedNotice).isNull()
+    }
+
+    /** AniSkip answering that the ending runs from [startSec], once [answer] is counted down. */
+    private fun endingFrom(startSec: Int, answer: CountDownLatch = CountDownLatch(0)) = AniSkipClient(
+        OkHttpClient.Builder().addInterceptor { chain ->
+            answer.await(10, TimeUnit.SECONDS)
+            val body = """{"found":true,"results":[{"skipType":"ed","interval":{"startTime":$startSec,"endTime":${startSec + 90}}}]}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build(),
+    )
+
+    @Test
+    fun `an episode completes when its ending starts, not at the threshold before it`() {
+        aniSkip = endingFrom(1_320)
+        val vm = open()
+        vm.onReady(1, length)
+        until("the ending is known") { vm.state.value.skips.isNotEmpty() }
+        vm.play(seconds = 20, endMs = 1_319_000)
+        vm.pause(1_319_000)
+        until("its place is saved") { saved()?.positionMs == 1_319_000L }
+        assertThat(vm.state.value.completed).isFalse()
+        assertThat(saved()!!.watched).isFalse()
+
+        // Left there and opened again: it goes on, rather than from the start as a finished one would.
+        store.clear()
+        val again = open()
+        assertThat(again.state.value.media!!.startPositionMs).isEqualTo(1_319_000)
+        again.onReady(1, length)
+        until("the ending is known") { again.state.value.skips.isNotEmpty() }
+        until("it completes") {
+            again.play(seconds = 6, endMs = 1_321_000)
+            again.state.value.completed
+        }
+        until("it's saved as watched and counted") { saved()!!.watched && WatchEventType.COUNTED in events() }
+    }
+
+    @Test
+    fun `past the threshold, completing waits until it's known whether there's an ending`() {
+        val answer = CountDownLatch(1)
+        aniSkip = endingFrom(1_200, answer)
+        val vm = open()
+        vm.onReady(1, length)
+        vm.play(seconds = 10, endMs = 1_300_000)
+        vm.pause(1_300_000)
+        until("its place is saved") { saved() != null }
+        assertThat(vm.state.value.completed).isFalse()
+        answer.countDown()
+        until("the ending is known") { vm.state.value.skips.isNotEmpty() }
+        until("it completes") {
+            vm.play(seconds = 1, endMs = 1_301_000)
+            vm.state.value.completed
+        }
+        until("it's counted, though its place was already past the ending's start") { WatchEventType.COUNTED in events() }
     }
 }
