@@ -109,7 +109,8 @@ copies…** goes back to it.
   - changes made on the website or other devices win;
   - unless the same entry has an unsent change here, which then goes up.
 - An episode counts as watched at 85% (Settings → Playback), which moves the entry's progress forward: Watching,
-  then Completed on the last episode. A file under a quarter of the show's episode length (broken, the wrong one, or a
+  then Completed on the last episode. Where the ending or credits are known (from the file's chapters or AniSkip), it
+  doesn't count before they start. A file under a quarter of the show's episode length (broken, the wrong one, or a
   debrid service's "being downloaded" clip) doesn't count.
 - The account card shows when the last sync finished, what's waiting, and the reason if the last one failed.
 - Logging out keeps the library on the device. Logging in again (with any account) merges instead of overwriting.

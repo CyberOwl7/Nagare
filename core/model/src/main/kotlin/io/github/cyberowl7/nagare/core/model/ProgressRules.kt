@@ -28,6 +28,17 @@ object ProgressRules {
     fun isFinished(positionMs: Long, durationMs: Long, threshold: Float = DEFAULT_COMPLETION_THRESHOLD): Boolean =
         durationMs > 0 && positionMs >= (durationMs * threshold).toLong()
 
+    /**
+     * The share of an episode of [durationMs] to play before it counts as watched: the user's [threshold], or up to
+     * where the ending in [segments] starts when that is later. One in the first half isn't the episode's end (an
+     * ending song can open a show), and one past the file's end is meant for a longer release.
+     */
+    fun completionShare(threshold: Float, segments: List<SkipSegment>, durationMs: Long): Float {
+        val ending = segments.filter { it.type == SkipType.ENDING && it.startMs in durationMs / 2 until durationMs }.minOfOrNull { it.startMs }
+            ?: return threshold
+        return maxOf(threshold, ending.toFloat() / durationMs)
+    }
+
     /** Resume from [positionMs] unless playback barely started or is effectively finished. */
     fun resumePosition(positionMs: Long, durationMs: Long, threshold: Float = DEFAULT_COMPLETION_THRESHOLD): Long =
         when {

@@ -360,7 +360,14 @@ private fun LazyListScope.playbackPage(vm: SettingsViewModel, s: AppSettings) {
                 s.ambientFill,
                 hint = "Shows a blurred copy of the picture where it doesn't fill the screen",
             ) { v -> vm.update { setAmbientFill(v) } }
-            SliderRow("Count as watched after", s.completionThreshold, 0.5f..1f, steps = 9, format = { "${(it * 100).roundToInt()}%" }) { v -> vm.update { setCompletionThreshold(v) } }
+            SliderRow(
+                "Count as watched after",
+                s.completionThreshold,
+                0.5f..1f,
+                steps = 9,
+                format = { "${(it * 100).roundToInt()}%" },
+                hint = "Not before the ending starts, when the episode has one that's known",
+            ) { v -> vm.update { setCompletionThreshold(v) } }
         }
     }
     item(key = "Languages") {

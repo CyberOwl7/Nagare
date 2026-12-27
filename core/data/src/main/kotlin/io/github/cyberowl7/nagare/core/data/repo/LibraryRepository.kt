@@ -88,7 +88,8 @@ class LibraryRepository @Inject constructor(
 
     /**
      * Records playback position; finishing an episode advances the list entry. Returns true if just finished.
-     * [at] is when the position was taken: a save that arrives after a newer one is dropped.
+     * [at] is when the position was taken: a save that arrives after a newer one is dropped. [completionShare] is how
+     * much of it counts as finishing ([ProgressRules.completionShare]); null for the user's threshold.
      */
     suspend fun savePlayback(
         anime: Anime,
@@ -97,8 +98,9 @@ class LibraryRepository @Inject constructor(
         durationMs: Long,
         streamKey: String?,
         at: Long = System.currentTimeMillis(),
+        completionShare: Float? = null,
     ): Boolean = playbackMutex.withLock {
-        val threshold = settings.current().completionThreshold
+        val threshold = completionShare ?: settings.current().completionThreshold
         val existing = progressDao.get(anime.id, episode)
         // Later than now: saved while the phone's clock was wrong. It would block every save until then.
         if (existing != null && existing.updatedAt > at && existing.updatedAt <= System.currentTimeMillis()) return@withLock false
@@ -118,8 +120,9 @@ class LibraryRepository @Inject constructor(
                 streamKey = streamKey ?: existing?.streamKey,
             ),
         )
-        // Crossing the threshold in this sitting (also on a rewatch): History counts it once.
-        val wasPast = existing != null && ProgressRules.isFinished(existing.positionMs, existing.durationMs, threshold)
+        // Crossing the threshold in this sitting (also on a rewatch): History counts it once. An episode that isn't
+        // watched yet never did, even from past it (it was left before its ending).
+        val wasPast = existing?.watched == true && ProgressRules.isFinished(existing.positionMs, existing.durationMs, threshold)
         if (finishedNow && !wasPast) {
             history.record(anime, WatchEventType.COUNTED, episode, "at ${(threshold * 100).toInt()} %")
         }
