@@ -3,6 +3,11 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.31 - 2026-12-27
+
+### Added
+- When you start an episode 12 hours or more after watching the one before, the player offers a refresher: about two minutes of scenes from all through that episode, without its opening and ending, and how it ended. Then your episode starts. It doesn't change what counts as watched. Settings → Playback → "Offer a refresher of the previous episode" sets the time, or turns it off.
+
 ## 0.7.30 - 2026-12-27
 
 ### Changed
