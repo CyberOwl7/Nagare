@@ -10,6 +10,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.model.Anime
@@ -174,5 +175,53 @@ class ScheduleScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Show 200").assertIsDisplayed()
         compose.onNodeWithText("Show 201").assertIsDisplayed()
+    }
+
+    /** Every show's schedule as it loads: today with one airing (less than a screen), then the days after it. */
+    private fun opensOnTodayWhileTheRestLoads(bottomUp: Boolean) {
+        val noon = day(nowSec).atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+        val todays = listOf(airing(201, noon + 3_600))
+        val whole = schedule(Airings.NotLoaded, bottomUp)
+            .copy(today = day(nowSec), onList = emptySet(), days = ScheduleViewModel.byDay(todays + upcoming))
+        val first = whole.copy(days = ScheduleViewModel.byDay(todays), later = Airings.Loading)
+        assertThat(scheduleRows(first).first.last()).isEqualTo(ScheduleRow.Later)
+        var pastLoads = 0
+        var state by mutableStateOf(first)
+        compose.setContent { MaterialTheme { ScheduleList(state, nowSec, { pastLoads++ }, {}, {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 201").assertIsDisplayed()
+        state = whole
+        compose.waitForIdle()
+        compose.onNodeWithText("Show 201").assertIsDisplayed()
+        compose.onNodeWithText("Show 1").assertIsDisplayed()
+        // The row past releases load at only showed for want of other days: it wasn't scrolled to.
+        assertThat(pastLoads).isEqualTo(0)
+    }
+
+    @Test
+    fun `bottom up, today shows first and stays while the coming days load`() = opensOnTodayWhileTheRestLoads(bottomUp = true)
+
+    @Test
+    fun `top down, today shows first and stays while the coming days load`() = opensOnTodayWhileTheRestLoads(bottomUp = false)
+
+    @Test
+    fun `today isn't called empty while what aired on it loads`() {
+        val base = schedule(Airings.NotLoaded).copy(today = day(nowSec))
+        var state by mutableStateOf(base.copy(todayLoading = true))
+        compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}) } }
+        compose.onNodeWithText("Checking what aired today…").assertIsDisplayed()
+        state = base
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing airs today").assertIsDisplayed()
+    }
+
+    @Test
+    fun `coming days that fail can be tried again`() {
+        var retries = 0
+        val state = schedule(Airings.NotLoaded, days = 1).copy(later = Airings.Failed)
+        compose.setContent { MaterialTheme { ScheduleList(state, nowSec, {}, {}, {}, onLoadLater = { retries++ }) } }
+        compose.onNodeWithText("Couldn't load the coming days. Retry").performClick()
+        compose.waitForIdle()
+        assertThat(retries).isEqualTo(1)
     }
 }
