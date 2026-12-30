@@ -18,6 +18,7 @@ import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.AnimeTitle
 import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
@@ -244,5 +245,39 @@ class PlayerViewModelCompletionTest {
             vm.state.value.completed
         }
         until("it's counted, though its place was already past the ending's start") { WatchEventType.COUNTED in events() }
+    }
+
+    @Test
+    fun `an opening may be guessed once no marks were found, but not in a clip or a film`() {
+        val vm = open()
+        assertThat(vm.state.value.usualOpening).isFalse()
+        vm.onReady(1, length)
+        until("the marks had their chance") { vm.state.value.usualOpening }
+
+        store.clear()
+        val clip = open()
+        clip.onReady(1, 60_000)
+        settle()
+        assertThat(clip.state.value.usualOpening).isFalse()
+
+        store.clear()
+        runBlocking { catalog.cache(listOf(show.copy(format = AnimeFormat.MOVIE))) }
+        val film = open()
+        film.onReady(1, length)
+        settle()
+        assertThat(film.state.value.usualOpening).isFalse()
+    }
+
+    @Test
+    fun `guessing the opening waits for AniSkip, a few seconds at most`() {
+        val answer = CountDownLatch(1)
+        aniSkip = endingFrom(1_320, answer)
+        val vm = open()
+        vm.onReady(1, length)
+        settle()
+        assertThat(vm.state.value.usualOpening).isFalse()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertThat(vm.state.value.usualOpening).isTrue()
+        answer.countDown()
     }
 }
