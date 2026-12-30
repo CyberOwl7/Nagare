@@ -30,6 +30,20 @@ object FaithfulSubtitles {
     /** Whether a track can be in English: many small groups' files don't say. Then its text tells ([isEnglishText]). */
     fun mayBeEnglish(language: String?): Boolean = isEnglish(language) || saysNoLanguage(language)
 
+    /**
+     * Whether a file's own track is the English dialogue with honorifics. Other languages have such tracks too
+     * ("German (Honorifics)", language "ger").
+     */
+    fun isEnglishHonorifics(language: String?, label: String?, forced: Boolean = false): Boolean =
+        mayBeEnglish(language) && promise(language, label, null, forced) == PROMISE_HONORIFICS
+
+    /**
+     * Whether "Prefer faithful translations" may replace the track showing, in [showing], without being asked: it's for
+     * English subtitles only. With no [preferred] language set, the player picks the track, so that one's language tells.
+     */
+    fun mayReplace(preferred: String, isShowing: Boolean, showing: String?): Boolean =
+        if (preferred.isBlank()) isShowing && mayBeEnglish(showing) else isEnglish(preferred)
+
     fun saysNoLanguage(language: String?): Boolean = TrackMemory.normalizeLanguage(language) == null
 
     fun isEnglishText(lines: List<SubtitleLine>): Boolean = lines.count { ENGLISH.containsMatchIn(it.text) } >= lines.size * ENGLISH_SHARE

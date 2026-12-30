@@ -739,8 +739,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         if (!settings.faithfulSubtitles || vm.state.value.refresher != null || generation == -1 || translationTriedFor == generation) return
         if (readyGeneration != generation || appliedRememberedFor != generation) return
         translationTriedFor = generation
-        val language = settings.preferredSubtitleLanguage
-        if (language.isNotBlank() && !FaithfulSubtitles.isEnglish(language)) return
+        val showing = chrome.subtitles.firstOrNull { it.selected }
+        if (!FaithfulSubtitles.mayReplace(settings.preferredSubtitleLanguage, showing != null, showing?.language)) return
         if (remembered?.playback?.subtitle != null || chrome.subtitlesOff || externalSubtitle?.first == generation) return
         findTranslation(asked = false)
     }
@@ -757,7 +757,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             return
         }
         val showing = chrome.subtitles.firstOrNull { it.selected }
-        val honorifics = chrome.subtitles.firstOrNull { !it.external && FaithfulSubtitles.promise(it.language, it.label, null, it.forced) == FaithfulSubtitles.PROMISE_HONORIFICS }
+        val honorifics = chrome.subtitles.firstOrNull { !it.external && FaithfulSubtitles.isEnglishHonorifics(it.language, it.label, it.forced) }
         if (honorifics != null && !(asked && honorifics.selected)) {
             if (honorifics.selected) return
             if (asked) pickTrack(honorifics) else PlayerTracks.select(p, honorifics)

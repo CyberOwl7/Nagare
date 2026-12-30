@@ -38,7 +38,7 @@ class PlayerFormattingTest {
     fun `a search for a translation says whether there's none or it couldn't tell`() {
         assertThat(TranslationSearch().whyNone()).isEqualTo("No other release of this episode is known yet")
         assertThat(TranslationSearch(releases = 1).whyNone()).isEqualTo("1 release found, but no other English subtitles in them yet")
-        assertThat(TranslationSearch(releases = 9, failed = 2, read = 3).whyNone()).contains("2 releases couldn't be read")
+        assertThat(TranslationSearch(releases = 9, failed = 2, read = 3).whyNone()).contains("some releases couldn't be read")
         assertThat(TranslationSearch(releases = 9, read = 3).whyNone()).isEqualTo("Read 3 other English subtitle files: none is clearly closer to the Japanese")
         assertThat(TranslationSearch(releases = 9, read = 3, currentKeepsHonorifics = true).whyNone()).startsWith("These subtitles keep honorifics already")
         assertThat(TranslationSearch(releases = 9, read = 3, unfitting = "Fans").whyNone()).startsWith("Fans is closer")

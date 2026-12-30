@@ -93,4 +93,22 @@ class FaithfulSubtitlesTest {
         assertThat(FaithfulSubtitles.isWhole(lines, lines)).isTrue()
         assertThat(FaithfulSubtitles.isWhole(lines.take(10), null)).isFalse()
     }
+
+    @Test fun `only an English track with honorifics is the file's own faithful one`() {
+        assertThat(FaithfulSubtitles.isEnglishHonorifics("enm", null)).isTrue()
+        assertThat(FaithfulSubtitles.isEnglishHonorifics("eng", "Honorifics")).isTrue()
+        assertThat(FaithfulSubtitles.isEnglishHonorifics(null, "Honorifics")).isTrue()
+        assertThat(FaithfulSubtitles.isEnglishHonorifics("ger", "German (Honorifics)")).isFalse()
+        assertThat(FaithfulSubtitles.isEnglishHonorifics("eng", "English")).isFalse()
+    }
+
+    @Test fun `only English subtitles are replaced unasked`() {
+        assertThat(FaithfulSubtitles.mayReplace("en", isShowing = true, showing = "eng")).isTrue()
+        assertThat(FaithfulSubtitles.mayReplace("de", isShowing = true, showing = "eng")).isFalse()
+        // No language set: what the player picked tells.
+        assertThat(FaithfulSubtitles.mayReplace("", isShowing = true, showing = "eng")).isTrue()
+        assertThat(FaithfulSubtitles.mayReplace("", isShowing = true, showing = null)).isTrue()
+        assertThat(FaithfulSubtitles.mayReplace("", isShowing = true, showing = "ger")).isFalse()
+        assertThat(FaithfulSubtitles.mayReplace("", isShowing = false, showing = null)).isFalse()
+    }
 }

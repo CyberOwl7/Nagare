@@ -31,6 +31,9 @@ class FaithfulSubtitleRepositoryTest {
     private val elsewhere = Random(9).let { r -> var t = 3_000L; List(200) { t += r.nextLong(1_500, 7_000); "$it\n${time(t)} --> ${time(t + 900)}\nSato-san $it\n" } }.joinToString("\n")
 
     private var down = false
+
+    /** The list ("eid", "aid") that can't be read. */
+    private var listDown: String? = null
     private var forced = false
 
     /** Whole seasons, which only the show's own list has: the files' names, and the subtitles in each. */
@@ -40,6 +43,7 @@ class FaithfulSubtitleRepositoryTest {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val url = chain.request().url
             if (down) throw IOException("${url.host} is down")
+            if (listDown?.let(url::queryParameter) != null) throw IOException("timeout")
             val body = when {
                 url.host == "api.ani.zip" -> """{"mappings":{"anidb_id":7},"episodes":{"4":{"anidbEid":99}}}"""
                 url.queryParameter("eid") == "99" -> releases.withIndex().joinToString(",", "[", "]") { (i, r) -> """{"id":$i,"title":"${r.title}","info_hash":"${r.hash}","num_files":1}""" }
@@ -98,6 +102,20 @@ class FaithfulSubtitleRepositoryTest {
         val repository = repository(current, Release("[Fans] Show - 04", "dd", listOf(Triple("enm", null, honorifics))))
         assertThat(repository.find(1, 4, PlayingSubtitles(fileName = "[SubsPlease] Show - 04 (720p).mkv", releaseGroup = "SubsPlease")).best!!.timed).isTrue()
         assertThat(repository.find(1, 4, PlayingSubtitles(fileName = "[SubsPlease] Show - 04 (BD 1080p).mkv", releaseGroup = "SubsPlease")).best!!.timed).isFalse()
+        // Said by the stream, not the file's name; or by nothing at all.
+        assertThat(repository.find(1, 4, PlayingSubtitles(fileName = "Show - 04.mkv", releaseGroup = "SubsPlease", bluray = true)).best!!.timed).isFalse()
+        assertThat(repository.find(1, 4, PlayingSubtitles(releaseGroup = "SubsPlease")).best!!.timed).isFalse()
+    }
+
+    @Test fun `a list of releases that couldn't be read is asked for again`() = runBlocking<Unit> {
+        batch = "[GJM] Show (BD)" to listOf("Show - 04.mkv" to honorifics, "Show - 05.mkv" to elsewhere)
+        val repository = repository(current)
+        listDown = "aid"
+        val partial = repository.find(1, 4, playing)
+        assertThat(partial.best).isNull()
+        assertThat(partial.search.failed).isEqualTo(1)
+        listDown = null
+        assertThat(repository.find(1, 4, playing).best).isNotNull()
     }
 
     @Test fun `looks through whole seasons too, telling the episode from another season's by its timing`() = runBlocking<Unit> {
