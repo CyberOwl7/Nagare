@@ -8,6 +8,6 @@ Owner asked: "Run another fix on the schedule display. Ensure the current day lo
 - Only the shown schedule's today is asked for on opening: with "All shows" on, the lists' aired-today request waits
   until the user turns back to the lists.
 - `airingAt_greater` is exclusive, so ranges start one second before midnight (`startOf`).
-- `KeepPlace` takes an anchor: until the user drags, every change of rows puts the list back on today before layout. A
+- `KeepPlace` takes an anchor: until the user scrolls, every change of rows puts the list back on today before layout. A
   short today can't fill the screen, so the `Past` row shows without being scrolled to; it doesn't load past releases
   while the coming days are still on their way.

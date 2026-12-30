@@ -1,7 +1,6 @@
 package io.github.cyberowl7.nagare.ui.activity
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -412,14 +411,23 @@ internal fun ScheduleList(
     val (rows, start) = remember(state) { scheduleRows(state) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = start)
     val today by rememberUpdatedState(start)
-    // Until it's scrolled by hand, the list stays on today while what aired earlier today and the days after it come
+    // Until it's scrolled, the list stays on today while what aired earlier today and the days after it come
     // in (it would stay on the row it opened on otherwise, with today's first airings pushed out of view). Saved, so coming back from
     // a show doesn't move it.
     var scrolled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(list) {
-        list.interactionSource.interactions.collect { if (it is DragInteraction.Start) scrolled = true }
+        // Not only drags: a screen reader or a mouse wheel scrolls too.
+        snapshotFlow { list.isScrollInProgress }.filter { it }.collect { scrolled = true }
     }
-    LaunchedEffect(list) { todayJumps.collect { list.animateScrollToItem(today) } }
+    LaunchedEffect(list) {
+        todayJumps.collect {
+            // On its own: a drag that interrupts the jump cancels it, and only it.
+            launch {
+                list.animateScrollToItem(today)
+                scrolled = false
+            }
+        }
+    }
     // Past airings load when their row comes into view: not while it only sits in the content padding next to the
     // closest airing, where the list opens. Today goes first: while a short today is all there is, that row shows
     // without having been scrolled to, and waits for the days that push it out of view.
@@ -482,7 +490,8 @@ private fun KeepPlace(list: LazyListState, rows: List<ScheduleRow>, anchor: Int?
         shown[0] = rows
         val index = list.firstVisibleItemIndex
         if (anchor != null) {
-            if (index != anchor && before != rows) list.requestScrollToItem(anchor)
+            // Also when the list is at that index already: left alone, it would follow the row that was there.
+            if (before != rows) list.requestScrollToItem(anchor)
             return@SideEffect
         }
         val key = before.getOrNull(index)?.key ?: return@SideEffect
