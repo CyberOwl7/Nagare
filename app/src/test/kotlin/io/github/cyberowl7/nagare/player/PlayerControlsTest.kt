@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,11 +21,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +38,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import io.github.cyberowl7.nagare.core.data.SideDoubleTap
@@ -91,7 +100,7 @@ class PlayerControlsTest {
         Chapter(1_300_000, 1_420_000, "Ending"),
     )
 
-    private fun show(name: String) {
+    private fun show(name: String, marked: Boolean = true) {
         val chrome = PlayerChrome().apply {
             isPlaying = true
             positionMs = 125_000
@@ -107,9 +116,10 @@ class PlayerControlsTest {
                     }
                     CenterControls(chrome, noop, Modifier.align(Alignment.Center))
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim()) {
-                        BottomBar(chrome, chapters, listOf(SkipSegment(SkipType.OPENING, 90_000, 180_000)), "24 of 310 peers · 5.2 MB/s · 40%", hasNext = true, loadingNext = false, actions = noop)
+                        BottomBar(chrome, if (marked) chapters else emptyList(), if (marked) listOf(SkipSegment(SkipType.OPENING, 90_000, 180_000)) else emptyList(), "24 of 310 peers · 5.2 MB/s · 40%", hasNext = true, loadingNext = false, actions = noop)
                     }
-                    SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, {}, Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 116.dp))
+                    val place = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 116.dp)
+                    if (marked) SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, {}, place) else UsualOpeningPrompt(true, {}, place)
                 }
             }
         }
@@ -364,5 +374,131 @@ class PlayerControlsTest {
         compose.waitForIdle()
         tapSides()
         assertEquals(listOf(-5_000L, 5_000L, -10_000L, 10_000L), seeks)
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `an unmarked opening's button fits beside the seek buttons`() = show("17-player-usual-opening", marked = false).also {
+        val button = compose.onNodeWithText("Skip opening").getUnclippedBoundsInRoot()
+        val ring = compose.onNodeWithContentDescription("Forward 10 seconds").getUnclippedBoundsInRoot()
+        assertTrue("over the seek buttons", button.left > ring.right)
+    }
+
+    /** What a tap does, by when: hiding at once, showing once no second tap came, and a double tap never both. */
+    @Test
+    fun `a tap hides the controls at once, shows them after a short wait, and a double tap only seeks`() {
+        val chrome = PlayerChrome()
+        val seeks = mutableListOf<Long>()
+        val actions = object : PlayerActions by noop {
+            override fun toggleControls() { chrome.controlsVisible = !chrome.controlsVisible }
+            override fun hideControls() = chrome.controlsVisible.also { chrome.controlsVisible = false }
+            override fun doubleTapSeek(deltaMs: Long) { seeks += deltaMs }
+        }
+        compose.setContent { PlayerTouchArea(actions, PlayerGestures(), Modifier.fillMaxSize().testTag("video")) }
+        compose.mainClock.autoAdvance = false
+        val video = compose.onNodeWithTag("video")
+        fun wait(ms: Long) = compose.mainClock.advanceTimeBy(ms)
+        fun tap() = video.performTouchInput { down(Offset(width * 0.9f, centerY)); advanceEventTime(40); up() }
+
+        tap()
+        wait(32)
+        assertTrue("still up just after the tap", !chrome.controlsVisible)
+        wait(600)
+        assertTrue("the same tap brought them back", !chrome.controlsVisible)
+
+        tap()
+        wait(100)
+        assertTrue("shown before a second tap could come", !chrome.controlsVisible)
+        wait(DOUBLE_TAP_MS)
+        assertTrue("not shown in time", chrome.controlsVisible)
+
+        // Up: the first tap hides them, the second seeks, and they stay away.
+        tap()
+        wait(100)
+        tap()
+        wait(600)
+        assertEquals(listOf(5_000L), seeks)
+        assertTrue(!chrome.controlsVisible)
+
+        // Hidden: a double tap doesn't show them.
+        tap()
+        wait(100)
+        tap()
+        wait(600)
+        assertEquals(listOf(5_000L, 5_000L), seeks)
+        assertTrue(!chrome.controlsVisible)
+    }
+
+    @Test
+    fun `touch and hold plays faster and leaves the controls as they are`() {
+        val chrome = PlayerChrome()
+        val calls = mutableListOf<String>()
+        val actions = object : PlayerActions by noop {
+            override fun hideControls() = chrome.controlsVisible.also { chrome.controlsVisible = false }
+            override fun holdStart(): Boolean { calls += "start"; return true }
+            override fun holdEnd() { calls += "end" }
+        }
+        compose.setContent { PlayerTouchArea(actions, PlayerGestures(holdSpeed = 2f), Modifier.fillMaxSize().testTag("video")) }
+        compose.onNodeWithTag("video").performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(listOf("start", "end"), calls)
+        assertTrue(chrome.controlsVisible)
+    }
+
+    @Test
+    fun `a cut-out on one side keeps both sides clear, so the middle stays the middle`() {
+        val density = Density(2f)
+        val cutout = WindowInsets(left = 40.dp, top = 10.dp)
+        val bars = EvenInsets(cutout, vertical = false)
+        for (direction in LayoutDirection.entries) {
+            assertEquals(80, bars.getLeft(density, direction))
+            assertEquals(80, bars.getRight(density, direction))
+        }
+        assertEquals(20 to 0, bars.getTop(density) to bars.getBottom(density))
+        val middle = EvenInsets(cutout, vertical = true)
+        assertEquals(20 to 20, middle.getTop(density) to middle.getBottom(density))
+    }
+
+    private fun assertCentred(node: SemanticsNodeInteraction) {
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val at = node.getUnclippedBoundsInRoot()
+        assertEquals(screen.right.value / 2, (at.left + at.right).value / 2, 0.5f)
+        assertEquals(screen.bottom.value / 2, (at.top + at.bottom).value / 2, 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `the unlock button is in the very middle`() {
+        val chrome = PlayerChrome().apply { locked = true; unlockShown = true }
+        compose.setContent { NagareTheme { Box(Modifier.fillMaxSize().background(Color(0xFF203040))) { LockedOverlay(chrome, noop) } } }
+        assertCentred(compose.onNode(hasClickAction()))
+        save("18-player-locked")
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-xxhdpi")
+    fun `the spinner is in the very middle, with the controls and without`() {
+        var bar by mutableStateOf(false)
+        // The spinner turns for ever: the clock only moves when told.
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NagareTheme {
+                Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
+                    if (bar) CenterControls(PlayerChrome().apply { buffering = true }, noop, Modifier.align(Alignment.Center))
+                    BufferingStatus("Buffering · 12 MB ready\n24 of 310 peers (120 seeders, 190 leechers) · 5.2 MB/s", underBar = bar, slow = false)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        val spinner = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        assertCentred(compose.onNode(spinner, useUnmergedTree = true))
+        save("19-player-buffering")
+        bar = true
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(300)
+        assertCentred(compose.onNode(spinner, useUnmergedTree = true))
+        val note = compose.onNodeWithText("Buffering", substring = true).getUnclippedBoundsInRoot()
+        assertTrue("over the seek buttons", note.bottom <= compose.onNodeWithContentDescription("Forward 5 seconds").getUnclippedBoundsInRoot().top)
+        save("20-player-buffering-controls")
     }
 }

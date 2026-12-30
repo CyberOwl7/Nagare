@@ -4,8 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -118,6 +117,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -131,6 +131,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import kotlin.math.abs
@@ -205,6 +206,8 @@ class PlayerChrome {
     var dismissedSkips by mutableStateOf(emptySet<SkipSegment>())
     /** Not for a part that was skipped: an ending can run to the video's very end, and skipping it lands just inside. */
     val inDismissedSkip: Boolean get() = dismissedSkips.any { positionMs >= it.startMs && positionMs < it.endMs }
+    /** Where "Skip opening" was used in an episode whose opening isn't marked ([UsualOpening]); null when it wasn't. */
+    var openingSkippedFromMs by mutableStateOf<Long?>(null)
     /** The next-episode prompt near the end was swiped away, for this episode. */
     var nextDismissed by mutableStateOf(false)
 
@@ -241,6 +244,8 @@ interface PlayerActions {
     fun playPrevious()
     fun skip(segment: SkipSegment)
     fun toggleControls()
+    /** Hides the controls if they're up; whether they were. */
+    fun hideControls(): Boolean = false
     fun touched()
     fun gestureStart(kind: GestureKind)
     fun gestureDrag(kind: GestureKind, dx: Float, dy: Float, width: Float, height: Float)
@@ -314,7 +319,7 @@ val ControlsEdge = 16.dp
 
 /**
  * Taps, double taps and swipes on the video, each as [g] sets it (swipes only with [PlayerGestures.swipes]). A tap shows or hides
- * the controls; a double tap on the left or right third seeks 5 or 10 s or changes episode, in the middle it plays or
+ * the controls (hiding doesn't wait to see whether a second tap comes); a double tap on the left or right third seeks 5 or 10 s or changes episode, in the middle it plays or
  * pauses; touch and hold plays faster while held. Swipes: sideways, and up and down on each half ([swipeKind]); two
  * fingers zoom.
  */
@@ -322,18 +327,26 @@ fun Modifier.playerGestures(actions: PlayerActions, g: PlayerGestures): Modifier
     .pointerInput(g.sideDoubleTap, g.middleDoubleTapPlays, g.holdSpeed) {
         val sides = g.sideDoubleTap != SideDoubleTap.OFF
         val hold = g.holdSpeed > 0f
+        val doubles = sides || g.middleDoubleTapPlays
+        var longPressed = false
+        // The tap already hid the controls as the finger lifted: [onTap], which comes later, has nothing left to do.
+        var hidden = false
         detectTapGestures(
             onPress = {
-                if (hold) {
-                    tryAwaitRelease()
-                    actions.holdEnd()
-                }
+                longPressed = false
+                val lifted = tryAwaitRelease()
+                if (hold) actions.holdEnd()
+                if (doubles && lifted && !longPressed && actions.hideControls()) hidden = true
             },
             // When hold can't act (paused), the long press does what a tap would.
-            onLongPress = if (hold) { _ -> if (!actions.holdStart()) actions.toggleControls() } else null,
-            onTap = { actions.toggleControls() },
+            onLongPress = if (hold) { _ ->
+                longPressed = true
+                if (!actions.holdStart()) actions.toggleControls()
+            } else null,
+            onTap = { if (hidden) hidden = false else actions.toggleControls() },
             // With no double taps at all, a single tap answers at once instead of waiting to see if a second comes.
-            onDoubleTap = if (!sides && !g.middleDoubleTapPlays) null else { at ->
+            onDoubleTap = if (!doubles) null else { at ->
+                hidden = false
                 val third = size.width / 3f
                 val side = when {
                     at.x < third -> -1
@@ -522,7 +535,9 @@ private val SeekRing = listOf(
 private fun SeekButton(deltaMs: Long, icon: ImageVector, size: Dp, actions: PlayerActions, modifier: Modifier = Modifier) {
     val label = (if (deltaMs < 0) "Back " else "Forward ") + "${abs(deltaMs) / 1000} seconds"
     IconButton(onClick = { actions.seekBy(deltaMs) }, modifier = modifier.size(size)) {
-        Icon(icon, label, tint = OnVideo, modifier = Modifier.size(size * 0.62f))
+        // The arrow's circle sits one part in 24 below the middle of its icon: moved up, it's level with the play button.
+        val glyph = size * 0.62f
+        Icon(icon, label, tint = OnVideo, modifier = Modifier.offset(y = -glyph / 24).size(glyph))
     }
 }
 
@@ -722,7 +737,7 @@ fun SkipPrompt(
     // Keeps the prompt's content while it fades out.
     val last = remember { object { var segment: SkipSegment? = null } }
     if (segment != null) last.segment = segment
-    AnimatedVisibility(segment != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+    AnimatedVisibility(segment != null, modifier, enter = QuickRise, exit = QuickHide) {
         val s = last.segment ?: return@AnimatedVisibility
         SwipeAway(s, onDismiss = { onDismiss(s) }) {
             PromptPill(
@@ -735,10 +750,21 @@ fun SkipPrompt(
     }
 }
 
+/**
+ * "Skip opening" for an episode whose opening isn't marked ([UsualOpening]): it comes and goes with the controls, so it's
+ * never over the picture by itself, and says how far it jumps.
+ */
+@Composable
+fun UsualOpeningPrompt(visible: Boolean, onSkip: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible, modifier, enter = QuickShow, exit = QuickHide) {
+        PromptPill(Icons.Filled.FastForward, "Skip opening", onSkip, hint = formatDelta(UsualOpening.SKIP_MS))
+    }
+}
+
 /** "Next episode" near the end, in the skip prompt's place and look; swiped sideways, it goes. */
 @Composable
 fun NextPrompt(visible: Boolean, loading: Boolean, onNext: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+    AnimatedVisibility(visible, modifier, enter = QuickRise, exit = QuickHide) {
         SwipeAway(Unit, onDismiss) {
             PromptPill(Icons.Filled.SkipNext, if (loading) "Loading…" else "Next episode", onNext, enabled = !loading)
         }
@@ -751,7 +777,7 @@ fun RefresherPrompt(episode: Int?, onStart: () -> Unit, onDismiss: () -> Unit, m
     // Keeps the prompt's content while it fades out.
     val last = remember { object { var episode = 0 } }
     if (episode != null) last.episode = episode
-    AnimatedVisibility(episode != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+    AnimatedVisibility(episode != null, modifier, enter = QuickRise, exit = QuickHide) {
         SwipeAway(last.episode, onDismiss) { PromptPill(Icons.Filled.History, "Refresher of episode ${last.episode}", onStart) }
     }
 }
@@ -769,9 +795,9 @@ fun RefresherPill(refresher: RefresherState, positionMs: Long, onLeave: () -> Un
     }
 }
 
-/** A prompt's button; [progress] fills it from the left. */
+/** A prompt's button; [progress] fills it from the left, [hint] follows the label dimly. */
 @Composable
-private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, progress: Float = 0f) {
+private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, progress: Float = 0f, hint: String? = null) {
     Surface(onClick = onClick, enabled = enabled, color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50), border = FloatingBorder) {
         Row(
             Modifier.drawBehind { drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width * progress, size.height)) }
@@ -780,6 +806,7 @@ private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, en
         ) {
             Icon(icon, null, modifier = Modifier.size(20.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+            if (hint != null) Text(hint, color = OnVideoDim, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
@@ -849,7 +876,7 @@ private fun TopPopup(text: String?, icon: ImageVector, tint: Color, modifier: Mo
     // Keeps the text while it fades out.
     val last = remember { object { var text = "" } }
     if (text != null) last.text = text
-    AnimatedVisibility(text != null, modifier, enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
+    AnimatedVisibility(text != null, modifier, enter = QuickShow + slideInVertically(tween(SHOW_MS)) { -it }, exit = QuickHide + slideOutVertically(tween(HIDE_MS)) { -it }) {
         Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
@@ -861,7 +888,7 @@ private fun TopPopup(text: String?, icon: ImageVector, tint: Color, modifier: Mo
 
 @Composable
 fun MessageBar(message: PlayerMessage?, modifier: Modifier = Modifier) {
-    AnimatedVisibility(message != null, modifier, enter = fadeIn() + slideInVertically { it }, exit = fadeOut()) {
+    AnimatedVisibility(message != null, modifier, enter = QuickRise, exit = QuickHide) {
         val m = message ?: return@AnimatedVisibility
         Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 520.dp)) {
             Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -928,7 +955,7 @@ private fun Level(icon: ImageVector, label: String, level: Float) {
             gapSize = 0.dp,
             drawStopIndicator = {},
         )
-        Text("${(level * 100).roundToInt()}%", modifier = Modifier.padding(start = 12.dp).width(44.dp), style = MaterialTheme.typography.labelLarge)
+        Text("${(level * 100).roundToInt()}%", modifier = Modifier.padding(start = 12.dp).widthIn(min = 40.dp), textAlign = TextAlign.End, maxLines = 1, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -950,8 +977,9 @@ fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifi
             }
         },
     ) {
-        AnimatedVisibility(chrome.unlockShown, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedVisibility(chrome.unlockShown, Modifier.align(Alignment.Center), enter = QuickShow, exit = QuickHide) {
+            // The button is in the middle, not the button and its text together.
+            Box(contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.size(72.dp).background(Scrim, CircleShape).clip(CircleShape)
                         .clickable(onClickLabel = "Unlock") { actions.unlock() },
@@ -963,7 +991,7 @@ fun LockedOverlay(chrome: PlayerChrome, actions: PlayerActions, modifier: Modifi
                     "Screen locked · tap to unlock",
                     color = OnVideo,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 8.dp).background(Scrim, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.offset(y = 60.dp).background(Scrim, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }

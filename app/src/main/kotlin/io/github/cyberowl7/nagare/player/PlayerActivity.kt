@@ -33,8 +33,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,14 +44,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +69,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.OnBackPressedCallback
@@ -127,6 +125,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.ui.components.formatBytes
@@ -608,6 +607,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             chrome.handledSkips = emptySet()
             chrome.dismissedSkips = emptySet()
             chrome.nextDismissed = false
+            chrome.openingSkippedFromMs = null
             chrome.onlineSubtitles = null
             chrome.translations = null
             chrome.noTranslation = null
@@ -1065,6 +1065,23 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         touched()
     }
 
+    override fun hideControls(): Boolean {
+        if (!chrome.controlsVisible) return false
+        toggleControls()
+        return true
+    }
+
+    /** "Skip opening" where no opening is marked: as far as one usually lasts, and back again with Undo. */
+    private fun skipUsualOpening() {
+        val from = player?.currentPosition ?: return
+        chrome.openingSkippedFromMs = from
+        seekTo(from + UsualOpening.SKIP_MS)
+        showMessage("Skipped ${formatClock(UsualOpening.SKIP_MS)}", "Undo") {
+            chrome.openingSkippedFromMs = null
+            seekTo(from)
+        }
+    }
+
     override fun touched() {
         chrome.interaction++
     }
@@ -1418,15 +1435,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
      * four times a second, and reading it in [PlayerScreen] would recompose the whole screen each time.
      */
     @Composable
-    private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, lift: Dp) {
+    private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, up: State<Float>) {
         val c = chrome
+        val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = 32.dp).aboveBar(up)
         val run = state.refresher
         if (run != null) {
-            val spot = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
-            return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, spot)
+            return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, place)
         }
         val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-        val place = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 32.dp, bottom = lift)
         SkipPrompt(pending, c.positionMs, ::skip, onDismiss = c::dismissSkip, place)
         val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
         // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
@@ -1438,8 +1454,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             modifier = place,
         )
         // From the loading screen on: taken there, the episode needn't start first.
+        val refresher = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || c.positionMs < Refresher.OFFER_UNTIL_MS) }
+        UsualOpeningPrompt(
+            visible = state.usualOpening && settings.skipMode != SkipMode.OFF && c.controlsVisible && !busy && pending == null && refresher == null &&
+                UsualOpening.offeredAt(c.positionMs, state.skips, c.openingSkippedFromMs),
+            onSkip = ::skipUsualOpening,
+            modifier = place,
+        )
         RefresherPrompt(
-            episode = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || c.positionMs < Refresher.OFFER_UNTIL_MS) },
+            episode = refresher,
             onStart = vm::startRefresher,
             onDismiss = vm::dismissRefresher,
             modifier = place,
@@ -1478,17 +1501,17 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 return@Box
             }
 
-            Box(Modifier.fillMaxSize().playerGestures(this@PlayerActivity, settings.gestures))
+            PlayerTouchArea(this@PlayerActivity, settings.gestures, Modifier.fillMaxSize())
             DoubleTapBadge(
                 c.doubleTapMs,
-                Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 48.dp),
+                Modifier.align(if (c.doubleTapMs < 0) Alignment.CenterStart else Alignment.CenterEnd).evenSafePadding().padding(horizontal = 48.dp),
             )
 
             val busy = loading || state.error != null
-            AnimatedVisibility(c.controlsVisible || busy, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(c.controlsVisible || busy, enter = QuickShow, exit = QuickHide) {
                 // The loading screen's art isn't dimmed.
                 Box(Modifier.fillMaxSize().background(if (busy) Color.Transparent else ControlsDim)) {
-                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().safeDrawingPadding()) {
+                    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().topScrim().evenSafePadding()) {
                         TopBar(
                             title = state.title,
                             subtitle = state.current?.let { PlayerViewModel.describe(it) },
@@ -1497,8 +1520,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                         )
                     }
                     if (!busy) {
-                        CenterControls(c, this@PlayerActivity, Modifier.align(Alignment.Center).safeDrawingPadding())
-                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().safeDrawingPadding()) {
+                        CenterControls(c, this@PlayerActivity, Modifier.align(Alignment.Center).evenSafePadding(vertical = true))
+                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().bottomScrim().evenSafePadding()) {
                             Bottom(state)
                         }
                     }
@@ -1508,18 +1531,19 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             when {
                 state.error != null -> ErrorOverlay(state.error!!, state.nextBest, hasOthers = state.candidates.size > 1)
                 loading -> Unit // the loading screen says it
-                // With the controls up, the play button spins; the torrent's numbers go below it.
-                c.buffering -> Buffering(state.isTorrent, spinner = !c.controlsVisible)
+                // With the controls up, the play button spins, and the torrent's numbers go under the top bar.
+                c.buffering -> Buffering(state.isTorrent, underBar = c.controlsVisible, slow = state.slow)
             }
             if (state.slow && state.error == null) {
-                SlowBanner(state, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp))
+                SlowBanner(state, Modifier.align(Alignment.TopCenter).evenSafePadding().padding(top = 72.dp))
             }
 
-            val lift = if (c.controlsVisible) 116.dp else 32.dp
-            EndPrompts(state, busy, lift)
+            // What floats at the bottom moves out of the bar's way as it shows, and back.
+            val up = animateFloatAsState(if (c.controlsVisible) 1f else 0f, tween(if (c.controlsVisible) SHOW_MS else HIDE_MS), label = "above the bar")
+            EndPrompts(state, busy, up)
             TopPopups(c)
             GestureIndicator(c.gesture, Modifier.align(Alignment.Center))
-            MessageBar(c.message, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, bottom = lift))
+            MessageBar(c.message, Modifier.align(Alignment.BottomCenter).evenSafePadding().padding(start = 24.dp, end = 24.dp, bottom = 32.dp).aboveBar(up))
 
             Panels(state)
         }
@@ -1528,7 +1552,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     /** The brief notes at the top: the episode is completed, else a new chapter's name. */
     @Composable
     private fun BoxScope.TopPopups(c: PlayerChrome) {
-        val place = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp)
+        val place = Modifier.align(Alignment.TopCenter).evenSafePadding().padding(top = if (c.controlsVisible) 76.dp else 24.dp)
         ChapterPopup(c.chapterPopup.takeIf { c.completedPopup == null && !c.locked }, place)
         CompletedPopup(c.completedPopup, place)
     }
@@ -1688,28 +1712,14 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     @Composable
-    private fun Buffering(isTorrent: Boolean, spinner: Boolean) {
+    private fun BoxScope.Buffering(isTorrent: Boolean, underBar: Boolean, slow: Boolean) {
         val stats by vm.stats.collectAsStateWithLifecycle()
-        Status(if (isTorrent) stats.describe(resolving = false) else null, spinner)
-    }
-
-    @Composable
-    private fun Status(text: String?, spinner: Boolean = true) {
-        if (text == null && !spinner) return
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.padding(top = if (spinner) 0.dp else 140.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                if (spinner) CircularProgressIndicator(Modifier.padding(bottom = if (text != null) 12.dp else 0.dp))
-                if (text != null) Text(text, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
+        BufferingStatus(if (isTorrent) stats.describe(resolving = false) else null, underBar, slow)
     }
 
     @Composable
     private fun ErrorOverlay(message: String, next: io.github.cyberowl7.nagare.core.model.Stream?, hasOthers: Boolean) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).safeDrawingPadding(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).evenSafePadding(vertical = true), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp).widthIn(max = 560.dp)) {
                 Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(40.dp), tint = Color.White.copy(alpha = 0.8f))
                 Text("Couldn't play this", Modifier.padding(top = 12.dp), color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -1734,7 +1744,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     companion object {
         const val EXTRA_REQUEST = "request"
         private const val TAG = "NagarePlayer"
-        private const val CONTROLS_TIMEOUT_MS = 4_000L
+        private const val CONTROLS_TIMEOUT_MS = 3_000L
 
         /** How long the unlock button stays after a touch on the locked player. */
         private const val UNLOCK_SHOWN_MS = 3_000L

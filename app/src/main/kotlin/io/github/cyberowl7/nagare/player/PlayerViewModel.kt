@@ -37,6 +37,7 @@ import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.ShowPlayback
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.TrackPick
+import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
@@ -98,6 +99,8 @@ data class PlayerUiState(
     val chapters: List<Chapter> = emptyList(),
     /** Openings, endings, recaps and previews: from the chapters, else from AniSkip. */
     val skips: List<SkipSegment> = emptyList(),
+    /** The episode is one that usually has an opening, and there was time to find it marked: "Skip opening" may guess ([UsualOpening]). */
+    val usualOpening: Boolean = false,
     /** The episode has played past the completion threshold, and its ending has started if it has one: it counts as watched. Stays so when seeking back. */
     val completed: Boolean = false,
     /** Says so once, just after it happened ([PlayerViewModel.consumeCompletedNotice]). */
@@ -483,6 +486,11 @@ class PlayerViewModel @Inject constructor(
                 if (fromAniSkip.isNotEmpty()) publish()
             }
         } else null
+        if (!p.isRefresher && a != null && !_state.value.notTheEpisode && UsualOpening.fits(durationMs, a.isMovie)) viewModelScope.launch {
+            // Not before the marks had their chance: they'd take its place a moment later.
+            withTimeoutOrNull(OPENING_MARK_MS) { listOfNotNull(chapterRead, timesAsked).joinAll() }
+            _state.update { if (it.media?.generation == generation) it.copy(usualOpening = true) else it }
+        }
         if (p.isRefresher) viewModelScope.launch {
             // Set once, so no scene is cut short: it plays from the start until then, which is its first scene anyway.
             withTimeoutOrNull(REFRESHER_MARKERS_MS) { listOfNotNull(chapterRead, timesAsked).joinAll() }
@@ -828,6 +836,9 @@ class PlayerViewModel @Inject constructor(
 
         /** How long a refresher waits for them to choose its scenes: less than its first scene lasts. */
         private const val REFRESHER_MARKERS_MS = 6_000L
+
+        /** How long "Skip opening" waits for them before it guesses; marks that come later still replace it. */
+        private const val OPENING_MARK_MS = 5_000L
 
         /** A file that can't be the episode says so when it starts, if it lasts longer than this. */
         private const val SHORT_FILE_NOTICE_MS = 10_000L

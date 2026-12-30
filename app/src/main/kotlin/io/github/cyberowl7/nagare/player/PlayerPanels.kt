@@ -2,8 +2,6 @@ package io.github.cyberowl7.nagare.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -83,6 +81,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
+import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.ui.components.DismissBack
 import io.github.cyberowl7.nagare.ui.components.EvenGrid
@@ -114,7 +113,7 @@ fun SidePanel(
         // On a sub-page Back goes up a level instead.
         BackHandler(enabled = visible && onBack != null) { onBack?.invoke() }
         DismissBack(drag, enabled = visible && onBack == null)
-        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible, enter = QuickShow, exit = QuickHide) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
@@ -524,7 +523,8 @@ fun LazyListScope.playbackPanel(
     }
     item(key = "skip-note") {
         Text(
-            "From the file's chapters (\"Opening\", \"Ending\"…), else from AniSkip's community times.",
+            "From the file's chapters (\"Opening\", \"Ending\"…), else from AniSkip's community times. " +
+                "With neither, \"Skip opening\" shows with the controls in the first minutes and jumps ${formatClock(UsualOpening.SKIP_MS)} ahead.",
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.6f),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
