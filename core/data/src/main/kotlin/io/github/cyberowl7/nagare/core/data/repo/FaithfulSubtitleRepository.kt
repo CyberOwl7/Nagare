@@ -35,7 +35,11 @@ data class PlayingSubtitles(
     val releaseGroup: String? = null,
     /** The label of the subtitle track showing, if it has one. */
     val trackLabel: String? = null,
+    /** Whether it's from a Blu-ray, which is timed differently from the broadcast; null when nothing tells. */
+    val bluray: Boolean? = fileName?.let(::isBluray),
 )
+
+private fun isBluray(name: String) = StreamTag.BLURAY in StreamParser.parseTags(name)
 
 /** Another English translation of an episode, its times moved to fit the file playing. */
 data class Translation(
@@ -49,7 +53,7 @@ data class Translation(
 
 /** How far a search got, to tell "there's nothing better" from "it couldn't be looked for". */
 data class TranslationSearch(
-    /** Releases of the episode known, and how many of those looked into couldn't be read. */
+    /** Releases of the episode known, and how many of those looked into (or lists of them) couldn't be read. */
     val releases: Int = 0,
     val failed: Int = 0,
     /** English subtitles read, the ones playing aside. */
@@ -151,15 +155,18 @@ class FaithfulSubtitleRepository @Inject constructor(
     /** Which tracks an episode has, asked once per sitting: each release takes AnimeTosho a second or two. */
     private val known = ConcurrentHashMap<Triple<Int, Int, PlayingSubtitles>, Found>()
 
-    /** The episode's own releases, then the whole seasons it may be in and the episodes that weren't matched to AniDB's. */
-    private suspend fun releases(e: AnidbEpisode): List<SubtitleRelease> {
+    /**
+     * The episode's own releases, then the whole seasons it may be in and the episodes that weren't matched to AniDB's;
+     * and how many of those two lists couldn't be read.
+     */
+    private suspend fun releases(e: AnidbEpisode): Pair<List<SubtitleRelease>, Int> {
         val single = attempt { e.id?.let { tosho.releases(it) }.orEmpty() }
         val show = attempt { e.animeId?.let { tosho.showReleases(it) }.orEmpty() }
-        if (show.isFailure || show.getOrNull().isNullOrEmpty()) return single.getOrThrow()
+        if (show.getOrNull().isNullOrEmpty()) return single.getOrThrow() to if (show.isFailure) 1 else 0
         val more = show.getOrThrow().filter { r ->
             if (r.fileCount > 1) r.fileCount <= MAX_BATCH_FILES else r.anidbEpisodeId == null && EpisodeNumberParser.parse(r.title) in e.numbers
         }
-        return (single.getOrDefault(emptyList()).filter { it.fileCount <= MAX_BATCH_FILES } + more).distinctBy { it.id }
+        return (single.getOrDefault(emptyList()).filter { it.fileCount <= MAX_BATCH_FILES } + more).distinctBy { it.id } to if (single.isFailure) 1 else 0
     }
 
     /**
@@ -170,14 +177,14 @@ class FaithfulSubtitleRepository @Inject constructor(
         val key = Triple(anilistId, episode, playing.copy(trackLabel = null))
         known[key]?.let { return it }
         val e = mapping.anidbEpisode(anilistId, episode) ?: return Found(0, 0, emptyList())
-        val releases = releases(e)
+        val (releases, unread) = releases(e)
         val own = releases.filter { it.isPlaying(playing) }.take(1).ifEmpty { releases.filter { it.isTimedLike(playing) }.take(2) }
         // Each group's subtitles are the same in every resolution; single episodes before batches, whose files must be told apart.
         val rest = releases
             .sortedWith(compareBy<SubtitleRelease> { FaithfulSubtitles.releaseOrder(it.title) }.thenByDescending { it.recommended }.thenBy { it.fileCount > 1 })
             .distinctBy { it.group?.lowercase() ?: it.title }
         val found = mutableListOf<SubtitleTrack>()
-        var failed = 0
+        var failed = unread
         for (release in (own + rest).distinct().take(MAX_RELEASES)) {
             val tracks = attempt { tosho.tracks(release, e.numbers) }.onFailure { failed++ }.getOrNull() ?: continue
             // Some releases flag their only track as forced, which otherwise means signs alone; its length tells.
@@ -219,9 +226,7 @@ class FaithfulSubtitleRepository @Inject constructor(
 
     /** Another file of the playing one's group, from the same kind of source: a Blu-ray is timed differently from the broadcast. */
     private fun SubtitleRelease.isTimedLike(p: PlayingSubtitles): Boolean =
-        group != null && group.equals(p.releaseGroup, ignoreCase = true) && isBluray(title) == isBluray(p.fileName.orEmpty())
-
-    private fun isBluray(name: String) = StreamTag.BLURAY in StreamParser.parseTags(name)
+        group != null && group.equals(p.releaseGroup, ignoreCase = true) && isBluray(title) == p.bluray
 
     /** What [read] gives for each item, a few at a time and in order; those that fail are left out. */
     private suspend fun <T, R : Any> inParallel(items: List<T>, read: suspend (T) -> R?): List<R> = coroutineScope {

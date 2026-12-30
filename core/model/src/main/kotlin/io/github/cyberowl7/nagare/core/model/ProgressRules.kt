@@ -7,6 +7,9 @@ object ProgressRules {
     /** How long an episode has to play before it counts as started ([EpisodeSitting]). */
     const val STARTED_AFTER_MS = 5_000L
 
+    /** How long before the end playback goes on at the latest: twice [STARTED_AFTER_MS]. */
+    private const val RESUME_BEFORE_END_MS = 10_000L
+
     /** A file shorter than this share of the episode's usual length isn't the episode. */
     private const val SHORTEST_SHARE = 0.25
 
@@ -28,6 +31,10 @@ object ProgressRules {
     fun isFinished(positionMs: Long, durationMs: Long, threshold: Float = DEFAULT_COMPLETION_THRESHOLD): Boolean =
         durationMs > 0 && positionMs >= (durationMs * threshold).toLong()
 
+    /** Whether [row] was left at its end: past the user's [threshold], and past where its ending starts if that is later. */
+    fun isFinished(row: EpisodeProgress, threshold: Float): Boolean =
+        isFinished(row.positionMs, row.durationMs, maxOf(threshold, row.completionShare ?: 0f))
+
     /**
      * The share of an episode of [durationMs] to play before it counts as watched: the user's [threshold], or up to
      * where the ending in [segments] starts when that is later. One in the first half isn't the episode's end (an
@@ -39,12 +46,16 @@ object ProgressRules {
         return maxOf(threshold, ending.toFloat() / durationMs)
     }
 
-    /** Resume from [positionMs] unless playback barely started or is effectively finished. */
+    /**
+     * Resume from [positionMs] unless playback barely started or is effectively finished. Far enough from the end that
+     * the episode can still play for as long as it takes to count ([EpisodeSitting]).
+     */
     fun resumePosition(positionMs: Long, durationMs: Long, threshold: Float = DEFAULT_COMPLETION_THRESHOLD): Long =
         when {
-            positionMs < 10_000 -> 0
+            positionMs < 10_000 || durationMs in 1..RESUME_BEFORE_END_MS -> 0
             isFinished(positionMs, durationMs, threshold) -> 0
-            else -> positionMs
+            durationMs <= 0 -> positionMs
+            else -> minOf(positionMs, durationMs - RESUME_BEFORE_END_MS)
         }
 
     /**
@@ -118,7 +129,7 @@ object ProgressRules {
     /**
      * The episode past [watchedUpTo] that was stopped partway, most recent first; null when there's none. On a
      * rewatch, an episode is partway when its position says so (rows from the first time sit at their end), by the
-     * user's completion [threshold].
+     * user's completion [threshold] and where its ending starts.
      */
     fun inProgress(
         entry: LibraryEntry?,
@@ -129,7 +140,7 @@ object ProgressRules {
         val repeating = entry?.status == ListStatus.REPEATING
         return history.filter { row ->
             row.positionMs > 0 && row.episode > watchedUpTo &&
-                if (repeating) !isFinished(row.positionMs, row.durationMs, threshold) else !row.watched
+                if (repeating) !isFinished(row, threshold) else !row.watched
         }.maxByOrNull { it.updatedAt }
     }
 

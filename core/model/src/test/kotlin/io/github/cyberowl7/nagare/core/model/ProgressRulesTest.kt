@@ -14,6 +14,9 @@ class ProgressRulesTest {
         assertThat(ProgressRules.resumePosition(5_000, 1_400_000)).isEqualTo(0)
         assertThat(ProgressRules.resumePosition(600_000, 1_400_000)).isEqualTo(600_000)
         assertThat(ProgressRules.resumePosition(1_390_000, 1_400_000)).isEqualTo(0)
+        // Left in its last seconds before it counted: there has to be enough left to count.
+        assertThat(ProgressRules.resumePosition(1_397_000, 1_400_000, threshold = 1f)).isEqualTo(1_390_000)
+        assertThat(ProgressRules.resumePosition(600_000, 0)).isEqualTo(600_000)
     }
 
     @Test
@@ -133,5 +136,9 @@ class ProgressRulesTest {
         val row = EpisodeProgress(1, 3, positionMs = 900, durationMs = 1000, watched = true, updatedAt = 1)
         assertThat(ProgressRules.inProgress(rewatch, listOf(row), watchedUpTo = 2)).isNull()
         assertThat(ProgressRules.inProgress(rewatch, listOf(row), watchedUpTo = 2, threshold = 0.95f)).isEqualTo(row)
+        // Left past the threshold, but before the ending that completes it.
+        val beforeEnding = row.copy(completionShare = 0.93f)
+        assertThat(ProgressRules.inProgress(rewatch, listOf(beforeEnding), watchedUpTo = 2)).isEqualTo(beforeEnding)
+        assertThat(ProgressRules.inProgress(rewatch, listOf(beforeEnding.copy(positionMs = 930)), watchedUpTo = 2)).isNull()
     }
 }

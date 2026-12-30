@@ -154,8 +154,10 @@ data class EpisodeProgressEntity(
     val updatedAt: Long,
     /** The stream last used for this episode, to offer it again. */
     val streamKey: String? = null,
+    /** [EpisodeProgress.completionShare]; null in rows from before version 5. */
+    val completionShare: Float? = null,
 ) {
-    fun toModel() = EpisodeProgress(anilistId, episode, positionMs, durationMs, watched, updatedAt)
+    fun toModel() = EpisodeProgress(anilistId, episode, positionMs, durationMs, watched, updatedAt, completionShare)
 }
 
 /** Outbox of list changes to push to the tracker; one row per anime (later changes replace earlier ones). */

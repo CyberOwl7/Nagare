@@ -151,6 +151,18 @@ class PlayerViewModel @Inject constructor(
     /** The latest position the player reported; a source switch of the same episode resumes there. */
     private var lastPosition: LastPosition? = null
 
+    /**
+     * The same for a file too short to be the episode, which is played from [ClipPosition.streamKey]: only that stream
+     * goes on there when it's opened again, as it says nothing about the episode's own place.
+     */
+    private data class ClipPosition(val at: LastPosition, val streamKey: String)
+
+    private var clipPosition: ClipPosition? = null
+
+    /** Where [r]'s stream goes on, if it's the short file that was playing. */
+    private fun clipPlace(r: PlaybackRequest): Long? =
+        clipPosition?.takeIf { it.at.anilistId == r.anilistId && it.at.episode == r.episode && it.streamKey == r.streamKey }?.at?.ms
+
     /** The media handed to the player as [generation], the request it plays, and what was done for it once. */
     private class Published(val generation: Int, val request: PlaybackRequest, val isRefresher: Boolean) {
         /** Its chapters and skip times were asked for. */
@@ -169,10 +181,11 @@ class PlayerViewModel @Inject constructor(
 
         /**
          * How much of it counts as watched. Until it's known whether there's an ending, only all of it does: resumed
-         * past the threshold, the episode would otherwise complete just before its ending is found.
+         * past the threshold, the episode would otherwise complete just before its ending is found. One that was
+         * completed already doesn't wait: opened again, it isn't partway.
          */
         fun completionShare(threshold: Float, durationMs: Long): Float =
-            if (asking > 0) 1f else ProgressRules.completionShare(threshold, skips, durationMs)
+            if (asking > 0 && !completed) 1f else ProgressRules.completionShare(threshold, skips, durationMs)
     }
 
     /**
@@ -291,12 +304,14 @@ class PlayerViewModel @Inject constructor(
                 val threshold = settings.current().completionThreshold
                 val saved = library.progressFor(concrete.anilistId, concrete.episode)
                 // Of this show: the player reports the one it's leaving once more after this one was asked for.
+                val clipAt = if (run == null) clipPlace(concrete) else null
                 val resumeAt = run?.positionMs
+                    ?: clipAt
                     ?: lastPosition?.takeIf { it.anilistId == concrete.anilistId && it.episode == concrete.episode }?.ms
                     ?: saved?.let { savedPlace(it, threshold) }
                     ?: 0
                 // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
-                val duration = saved?.durationMs?.takeIf { it > 0 } ?: durationMs
+                val duration = saved?.durationMs?.takeIf { it > 0 && clipAt == null } ?: durationMs
                 val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
                 val prepared = coordinator.prepare(concrete, owner = this@PlayerViewModel, resumeAt = resumeShare)
                 // Its torrent was the preload's (another episode of a batch): the stream has it now.
@@ -328,15 +343,18 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Where an episode goes on. Not watched yet, from anywhere: past the threshold, its ending hadn't started. */
+    /**
+     * Where an episode goes on. Not watched yet, from anywhere: past the threshold, its ending hadn't started. Watched
+     * before (a rewatch), from anywhere before its ending.
+     */
     private fun savedPlace(saved: EpisodeProgress, threshold: Float): Long =
-        ProgressRules.resumePosition(saved.positionMs, saved.durationMs, if (saved.watched) threshold else 1f)
+        ProgressRules.resumePosition(saved.positionMs, saved.durationMs, if (saved.watched) maxOf(threshold, saved.completionShare ?: 0f) else 1f)
 
     /** Offers a refresher when [r] starts from its beginning long enough after the episode before it was watched. */
     private suspend fun offerRefresher(a: Anime, r: PlaybackRequest) {
         if (a.isMovie || r.episode <= 1 || refresherSettledFor == r.anilistId to r.episode) return
         val s = settings.current()
-        val at = lastPosition?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode }?.ms
+        val at = clipPlace(r) ?: lastPosition?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode }?.ms
             ?: library.progressFor(r.anilistId, r.episode)?.let { savedPlace(it, s.completionThreshold) }
             ?: 0
         if (at >= Refresher.OFFER_UNTIL_MS) return
@@ -395,11 +413,14 @@ class PlayerViewModel @Inject constructor(
     suspend fun findTranslation(trackLabel: String?): Result<TranslationResults> {
         val r = published?.request ?: request
         val stream = _state.value.current
+        val name = r.fileNameHint ?: stream?.fileName ?: stream?.torrentName
         val playing = PlayingSubtitles(
             infoHash = r.infoHash,
-            fileName = r.fileNameHint ?: stream?.fileName,
-            releaseGroup = r.releaseGroup ?: StreamParser.parseReleaseGroup(r.fileNameHint ?: stream?.fileName),
+            fileName = name,
+            releaseGroup = r.releaseGroup ?: StreamParser.parseReleaseGroup(name),
             trackLabel = trackLabel,
+            // A file's name seldom says so inside a whole season's torrent; the stream's other texts do.
+            bluray = listOfNotNull(name?.let(StreamParser::parseTags), stream?.tags).takeIf { it.isNotEmpty() }?.any { StreamTag.BLURAY in it },
         )
         return attempt { faithful.find(r.anilistId, r.episode, playing, findSubtitles().getOrDefault(emptyList())) }
     }
@@ -565,6 +586,7 @@ class PlayerViewModel @Inject constructor(
     /** Plays [r] instead of what's playing (the player was asked for another episode while open, e.g. from PiP). */
     fun play(r: PlaybackRequest) {
         lastPosition = null
+        clipPosition = null
         refresher = null
         refresherSettledFor = null
         candidatesComplete = true
@@ -579,7 +601,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun startPosition(media: MediaToPlay): Long =
         refresher?.positionMs?.takeIf { publishedAs(media.generation)?.isRefresher == true }
-            ?: lastPosition?.takeIf { it.generation == media.generation }?.ms ?: media.startPositionMs
+            ?: listOfNotNull(clipPosition?.at, lastPosition).firstOrNull { it.generation == media.generation }?.ms ?: media.startPositionMs
 
     /** From the player: [generation]'s media plays, or stopped (paused, buffering, ended). */
     fun onPlayingChanged(generation: Int, playing: Boolean) {
@@ -589,7 +611,8 @@ class PlayerViewModel @Inject constructor(
     /**
      * Called by the player regularly and on pause, for the media of [generation]; writes at most every few seconds
      * unless [force]. Nothing counts until the episode has played for a few seconds, nor ever for a file that can't be
-     * the episode: its place, its watched mark and the stream offered first stay as they were.
+     * the episode: its place, its watched mark and the stream offered first stay as they were. Such a file only goes on
+     * where it was when it's opened again ([clipPosition]).
      */
     fun onProgress(generation: Int, positionMs: Long, durationMs: Long, force: Boolean = false) {
         val a = anime ?: return
@@ -599,7 +622,11 @@ class PlayerViewModel @Inject constructor(
             return
         }
         val r = p.request
-        if (durationMs <= 0 || !ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) return
+        if (durationMs <= 0) return
+        if (!ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) {
+            if (endedGeneration != generation) clipPosition = ClipPosition(LastPosition(generation, r.anilistId, r.episode, positionMs), r.streamKey)
+            return
+        }
         lastPosition = LastPosition(generation, r.anilistId, r.episode, positionMs)
         if (!p.sitting.hasStarted(SystemClock.elapsedRealtime())) return
         if (!p.startRecorded) {
@@ -635,6 +662,7 @@ class PlayerViewModel @Inject constructor(
         val a = anime ?: return
         endedGeneration = generation
         if (!ProgressRules.isWholeEpisode(durationMs, a.durationMinutes)) {
+            clipPosition = null // a retry plays it from the start
             // With another episode on its way, that one shows instead.
             if (!_state.value.loadingNext) onPlayerError(generation, notTheEpisodeMessage(durationMs, a.durationMinutes))
             return

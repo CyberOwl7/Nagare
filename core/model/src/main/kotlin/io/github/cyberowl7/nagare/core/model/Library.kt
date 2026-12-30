@@ -30,6 +30,8 @@ data class EpisodeProgress(
     val durationMs: Long,
     val watched: Boolean,
     val updatedAt: Long,
+    /** The share that had to play to finish it, when it was last played: up to its ending ([ProgressRules.completionShare]). Null when not known. */
+    val completionShare: Float? = null,
 ) {
     val fraction: Float
         get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)

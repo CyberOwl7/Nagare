@@ -209,11 +209,16 @@ tests and rendered screens cover the logic and the layout only.
   in the show's (`aid`); a file there that may be another episode (`SubtitleTrack.sure`) is only used if its timing
   fits. Small groups often give no language (`und`): the text tells. Where the current subtitles have no honorifics at
   all, three lines with them are enough to be better. `TranslationSearch` carries why nothing was found.
-  animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
+  Unasked, only English subtitles are replaced (`mayReplace`). A list of releases that couldn't be read counts as failed,
+  so the answer isn't kept. animetosho.org stopped in May 2026; .net is its successor. Files past 4 MB lose their positioned signs (memory).
 - **What counts as watched:** `ProgressRules.isWholeEpisode` judges a file by its length (at least a quarter of AniList's
   episode length, or a minute when that's unknown), so a debrid service's clip isn't taken for the episode:
   `PlayerViewModel` drops every report about a shorter file, and its end is an error that offers the other streams.
-  `EpisodeSitting` measures the time really played; before 5 s of it nothing is saved, recorded or preloaded.
+  `EpisodeSitting` measures the time really played; before 5 s of it nothing is saved, recorded or preloaded, so an
+  episode never goes on closer than 10 s to its end. A shorter file's place is only kept in memory (`clipPosition`), for
+  its own stream. The share an episode had to reach is saved with its place (`completionShare`, database version 5;
+  null in older rows): on a rewatch, whose rows are watched already, it's what tells "left before the ending" from
+  "finished".
   `PlayerUiState.completed` (the seek bar's `completedColor`) goes by the media: seeking back or changing the source keeps
   it, a rewatch starts without it.
 - **Skip prompts:** `PlayerChrome.handledSkips` holds every segment used, auto-skipped or swiped away; only `dismissedSkips`

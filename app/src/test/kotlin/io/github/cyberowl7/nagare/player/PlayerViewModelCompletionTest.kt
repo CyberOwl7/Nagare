@@ -9,6 +9,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
+import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
@@ -20,6 +21,10 @@ import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
 import io.github.cyberowl7.nagare.core.model.AnimeTitle
+import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.ProgressRules
+import io.github.cyberowl7.nagare.core.model.Stream
+import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.ChapterReader
@@ -156,6 +161,54 @@ class PlayerViewModelCompletionTest {
         assertThat(vm.state.value.error).isNotNull()
         assertThat(saved()).isNull()
         assertThat(events()).isEmpty()
+    }
+
+    @Test
+    fun `a short file goes on where it was when its stream is opened again, but another source doesn't`() {
+        val vm = open()
+        vm.onReady(1, 300_000)
+        vm.play(seconds = 5, endMs = 240_000, durationMs = 300_000)
+        assertThat(vm.reconnect(1)).isTrue()
+        until("it's open again") { vm.state.value.media?.generation == 2 }
+        assertThat(vm.state.value.media!!.startPositionMs).isEqualTo(240_000)
+
+        val other = Stream("a", "A", StreamSource.Http("http://127.0.0.1:9/b.mkv"), "A", "B")
+        vm.switchTo(other)
+        until("the other source is open") { vm.state.value.media?.generation == 3 }
+        assertThat(vm.state.value.media!!.startPositionMs).isEqualTo(0)
+        assertThat(saved()).isNull()
+    }
+
+    @Test
+    fun `a rewatched episode left before its ending goes on there`() {
+        runBlocking {
+            library.setStatus(show, ListStatus.REPEATING)
+            library.setProgress(show, 2)
+            db.progressDao().upsert(EpisodeProgressEntity(show.id, 3, length, length, watched = true, updatedAt = 1))
+        }
+        aniSkip = endingFrom(1_340) // 93 %
+        val vm = open()
+        vm.onReady(1, length)
+        until("the ending is known") { vm.state.value.skips.isNotEmpty() }
+        vm.play(seconds = 10, endMs = 1_296_000)
+        vm.pause(1_296_000)
+        until("its place is saved") { saved()?.positionMs == 1_296_000L }
+        val entry = runBlocking { library.entry(show.id).first() }
+        assertThat(ProgressRules.inProgress(entry, listOf(saved()!!))?.episode).isEqualTo(3)
+        store.clear()
+        assertThat(open().state.value.media!!.startPositionMs).isEqualTo(1_296_000)
+    }
+
+    @Test
+    fun `an episode left in its last seconds goes on early enough to count`() {
+        runBlocking { db.progressDao().upsert(EpisodeProgressEntity(show.id, 3, length - 3_000, length, watched = false, updatedAt = 1)) }
+        val vm = open()
+        assertThat(vm.state.value.media!!.startPositionMs).isEqualTo(length - 10_000)
+        vm.onReady(1, length)
+        settle()
+        vm.play(seconds = 9, endMs = length - 1_000)
+        vm.onEnded(1, length)
+        until("it's saved as watched") { saved()?.watched == true }
     }
 
     @Test

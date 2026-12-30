@@ -118,6 +118,7 @@ class LibraryRepository @Inject constructor(
                 watched = watched,
                 updatedAt = at,
                 streamKey = streamKey ?: existing?.streamKey,
+                completionShare = completionShare,
             ),
         )
         // Crossing the threshold in this sitting (also on a rewatch): History counts it once. An episode that isn't
