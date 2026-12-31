@@ -166,21 +166,12 @@ class SyncRepository @Inject constructor(
             val plan = ListImport.plan(local.values.map { it.toModel() }, list.entries.map { it.entry }, mode)
             for (entry in plan.upserts) {
                 libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
-                if (loggedIn) {
-                    // As in LibraryRepository.save: a removal still waiting is what knows AniList's entry.
-                    val remoteId = syncDao.get(entry.anilistId)?.remoteId
-                    syncDao.upsert(PendingSyncEntity(entry.anilistId, PendingSyncEntity.SAVE, now, remoteId = remoteId))
-                }
+                if (loggedIn) syncDao.queueSave(entry.anilistId, now)
             }
             for (id in plan.deletes) {
                 val existing = local[id] ?: continue
                 libraryDao.delete(id)
-                val remoteId = existing.remoteId ?: syncDao.get(id)?.remoteId
-                if (loggedIn && remoteId != null) {
-                    syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.DELETE, now, remoteId))
-                } else {
-                    syncDao.delete(id)
-                }
+                if (loggedIn) syncDao.queueDelete(id, existing.remoteId, now) else syncDao.delete(id)
             }
             plan
         }

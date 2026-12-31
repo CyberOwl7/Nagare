@@ -71,10 +71,6 @@ class TodayWidget : AppWidgetProvider() {
             redrawWidgets(context, TodayWidget::class.java) { views(context, entries) }
         }
 
-        fun refresh(context: Context) {
-            redrawWidgets(context, TodayWidget::class.java) { views(context, TodayStore.read(context)) }
-        }
-
         private fun views(context: Context, stored: List<TodayEntry>): RemoteViews {
             val now = System.currentTimeMillis() / 1000
             val entries = TodayEntry.forDay(stored, LocalDate.now(), now)

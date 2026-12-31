@@ -134,6 +134,7 @@ import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
+import io.github.cyberowl7.nagare.ui.components.rememberLast
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -145,7 +146,7 @@ import kotlinx.coroutines.launch
 enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, SLEEP, MORE }
 
 /** A short message at the bottom ("Frame saved"), optionally with one action. */
-data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val id: Long = System.nanoTime())
+data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
 
 /** What a gesture is doing, shown in the middle of the screen while it lasts. */
 sealed interface GestureFeedback {
@@ -734,11 +735,9 @@ fun SkipPrompt(
     onDismiss: (SkipSegment) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Keeps the prompt's content while it fades out.
-    val last = remember { object { var segment: SkipSegment? = null } }
-    if (segment != null) last.segment = segment
+    val last = rememberLast(segment)
     AnimatedVisibility(segment != null, modifier, enter = QuickRise, exit = QuickHide) {
-        val s = last.segment ?: return@AnimatedVisibility
+        val s = last ?: return@AnimatedVisibility
         SwipeAway(s, onDismiss = { onDismiss(s) }) {
             PromptPill(
                 Icons.Filled.FastForward,
@@ -774,11 +773,10 @@ fun NextPrompt(visible: Boolean, loading: Boolean, onNext: () -> Unit, onDismiss
 /** "Refresher of episode 6" when the episode after it starts; swiped sideways, it goes. Null [episode]: none to offer. */
 @Composable
 fun RefresherPrompt(episode: Int?, onStart: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    // Keeps the prompt's content while it fades out.
-    val last = remember { object { var episode = 0 } }
-    if (episode != null) last.episode = episode
+    val last = rememberLast(episode)
     AnimatedVisibility(episode != null, modifier, enter = QuickRise, exit = QuickHide) {
-        SwipeAway(last.episode, onDismiss) { PromptPill(Icons.Filled.History, "Refresher of episode ${last.episode}", onStart) }
+        val e = last ?: return@AnimatedVisibility
+        SwipeAway(e, onDismiss) { PromptPill(Icons.Filled.History, "Refresher of episode $e", onStart) }
     }
 }
 
@@ -873,14 +871,12 @@ internal fun completedColor(accent: Color): Color {
 
 @Composable
 private fun TopPopup(text: String?, icon: ImageVector, tint: Color, modifier: Modifier) {
-    // Keeps the text while it fades out.
-    val last = remember { object { var text = "" } }
-    if (text != null) last.text = text
+    val last = rememberLast(text)
     AnimatedVisibility(text != null, modifier, enter = QuickShow + slideInVertically(tween(SHOW_MS)) { -it }, exit = QuickHide + slideOutVertically(tween(HIDE_MS)) { -it }) {
         Surface(color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
-                Text(last.text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+                Text(last.orEmpty(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

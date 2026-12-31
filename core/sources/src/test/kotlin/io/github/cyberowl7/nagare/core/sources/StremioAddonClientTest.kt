@@ -70,7 +70,7 @@ class StremioAddonClientTest {
 
     @Test
     // runBlocking: runTest's virtual clock would fire the aggregator's timeouts while real I/O is pending.
-    fun `aggregator falls back to imdb id and reports failing addons`() = runBlocking {
+    fun `aggregator falls back to imdb id and reports failing addons`() = runBlocking<Unit> {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
@@ -94,7 +94,6 @@ class StremioAddonClientTest {
         )
         assertThat(results.streams).hasSize(2)
         assertThat(results.failures.map { it.addonName }).containsExactly("Broken")
-        assertThat(results.queriedAddons).isEqualTo(2)
     }
 
     @Test(expected = java.io.IOException::class)

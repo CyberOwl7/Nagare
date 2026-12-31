@@ -75,7 +75,7 @@ class KeptAnswersTest {
     /** Show 1 with metadata fetched [ageMs] ago: one episode, called "Old". */
     private suspend fun storeShow(ageMs: Long) {
         db.animeDao().cache(listOf(Anime(id = 1, title = AnimeTitle("Show", null, null), status = AiringStatus.RELEASING)), 0)
-        db.animeDao().updateMapping(1, 9, null, null, 2, System.currentTimeMillis() - ageMs)
+        db.animeDao().updateMapping(1, 9, null, null, 2, null, null, System.currentTimeMillis() - ageMs)
         db.episodeDao().replace(1, listOf(EpisodeEntity.from(1, Episode(1, title = "Old"))))
     }
 

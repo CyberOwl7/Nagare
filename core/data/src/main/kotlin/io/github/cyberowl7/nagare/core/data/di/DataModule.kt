@@ -48,9 +48,6 @@ import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 
-@Qualifier
-annotation class SettingsStore
-
 /** Scope for work that must finish even when the screen that started it goes away (e.g. saving progress). */
 @Qualifier
 annotation class ApplicationScope
@@ -83,11 +80,8 @@ object DataModule {
     @Provides fun watchEventDao(db: NagareDatabase): WatchEventDao = db.watchEventDao()
     @Provides fun addonDao(db: NagareDatabase): AddonDao = db.addonDao()
 
-    @Provides @Singleton @SettingsStore
-    fun settingsStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("settings", "settings")
-
     @Provides @Singleton
-    fun settingsDataStore(@SettingsStore store: DataStore<Preferences>): DataStore<Preferences> = store
+    fun settingsStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("settings", "settings")
 
     @Provides @Singleton @AccountPrefs
     fun accountDataStore(backups: AutoBackups): DataStore<Preferences> = backups.preferences("account", "AniList login", secret = true)

@@ -13,11 +13,6 @@ import io.github.cyberowl7.nagare.core.model.LibraryEntry
 import io.github.cyberowl7.nagare.core.model.ReleaseAlert
 import io.github.cyberowl7.nagare.core.model.ReleaseAlerts
 import io.github.cyberowl7.nagare.core.model.attempt
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,19 +71,10 @@ class ReleaseRepository @Inject constructor(
         if (plan.streamChecks.isNotEmpty() && addons.hasStreamSource()) {
             // A few at a time: one by one, a slow addon (up to its timeout per check) could push a run past
             // WorkManager's limit, and then nothing is recorded and the next run repeats it all.
-            val permits = Semaphore(PARALLEL_STREAM_CHECKS)
-            alerts += coroutineScope {
-                plan.streamChecks.map { check ->
-                    async {
-                        permits.withPermit {
-                            val found = attempt {
-                                withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
-                            }.getOrNull()
-                            found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
-                                ?.let { ReleaseAlert.Streamable(check.anime, check.episode, it) }
-                        }
-                    }
-                }.awaitAll().filterNotNull()
+            alerts += inParallel(plan.streamChecks, PARALLEL_STREAM_CHECKS) { check ->
+                val found = withTimeoutOrNull(STREAM_CHECK_TIMEOUT_MS) { streams.streams(check.anime.id, check.episode, fresh = true).streams }
+                found?.firstOrNull { ReleaseAlerts.meetsThreshold(it, s.alerts, s.stream.preferredGroups) }
+                    ?.let { ReleaseAlert.Streamable(check.anime, check.episode, it) }
             }
         }
 

@@ -82,11 +82,11 @@ tests and rendered screens cover the logic and the layout only.
   inline English), zoom panning, MP4 chapters, fetching a batch's next episode from the playing stream itself (rewrites
   file priorities in the stats loop; needs a device), a measured baseline profile (`baseline-prof.txt` is written by hand).
   The AniList login WebView can't be pulled down to close (Back or its button does).
-- **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`; one
-  `configure(handle, role, file)` for every `TorrentEngine` hand-off (needs the Linux torrent tests); two rate
-  formatters with different units (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes
+- **Cleanups worth a branch:** a coordinator `StateFlow` with `stopSelfResult(startId)` for `StreamingService`
+  (needs a phone); two rate formatters with different units (`NetworkSpeed.formatRate` decimal, the app's `formatRate` binary; unifying changes
   the numbers shown). Looked at and left (2026-12-13): `shareIn` for `LibraryRepository.library` (only the Library tab
-  collects it), the quick stream fetch joining a full one (a full one already serves a quick one). A `stateIn` for
+  collects it), the quick stream fetch joining a full one (a full one already serves a quick one);
+  2026-12-31: one `configure(handle, role, file)` for every `TorrentEngine` hand-off (they differ in nearly every step). A `stateIn` for
   `SettingsRepository.settings` must keep `current()` reading DataStore (`SettingsRepositoryTest`).
 
 ## Decisions (agreed with the owner)
@@ -138,7 +138,7 @@ tests and rendered screens cover the logic and the layout only.
   Downloads have their own screens. A new setting goes on its page and its label in that page's `SettingsSection`
   (SettingsSearch.kt), which the search scrolls by. A page's `item(key = …)`s must match its sections, in order, and stay
   string literals: `SettingsSearchTest` reads them from the source. Each page has its own view model.
-- **Shared pieces for new UI:** in `ui/components`: `ScreenBar`, `ShowRow` with `RowTime`, `QuietText`, `ListHeading`,
+- **Shared pieces for new UI:** in `ui/components`: `ScreenBar`, `ShowRow` with `RowTime`, `QuietText`, `ConfirmDialog`, `ListHeading`,
   `PosterGrid`, `EvenGrid`, `MessageBox` (empty states), `LoadError` (failed loads), `MenuSheet`, `PlainSlider`; in
   `ui/settings`: `SectionCard`, `SwitchRow`, `ChoiceRow`, `PresetRow`, `SliderRow`, `LinkRow`, `TextSetting`, `CardNote`; in
   home/Bars.kt: `TabStrip` (more pages than `PillTabBar` has room for), `barOutline`, `barScrim`.
@@ -360,7 +360,7 @@ tests and rendered screens cover the logic and the layout only.
   reads on Main (`NetworkOnMainThreadException` on a device, not caught by Robolectric).
 - SQLite before 3.32 (API 26–30) allows 999 variables: `AnimeDao.getAll` reads in chunks of 500,
   `EpisodeDao.thumbnails` in chunks of 400 shows (ids plus episode numbers).
-- `AnimeDao.cache` reads and writes in one transaction, so `updateMapping`/`updateArt` running meanwhile (the show
+- `AnimeDao.cache` reads and writes in one transaction, so `updateMapping` running meanwhile (the show
   page fetches details and, for a cached show, episode metadata at once) aren't overwritten with stale values.
 - `ActivityRepository.feed` is shared (`shareIn` on the app scope, replay dropped when unsubscribed): the Continue
   bar, Activity and Schedule used to each re-run the library join and 1,000-row history query on every progress save.

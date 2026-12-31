@@ -15,13 +15,8 @@ import io.github.cyberowl7.nagare.core.sources.AnimeToshoClient
 import io.github.cyberowl7.nagare.core.sources.SubtitleRelease
 import io.github.cyberowl7.nagare.core.sources.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -108,12 +103,12 @@ class FaithfulSubtitleRepository @Inject constructor(
                 .sortedWith(compareByDescending<Pair<Int, SubtitleTrack>> { it.first }.thenByDescending { it.second.release.recommended })
                 .distinctBy { (_, t) -> listOf(t.release.group ?: t.release.title, t.language, t.label, t.fileName.takeUnless { _ -> t.sure }) }
                 .take(MAX_READ)
-            val read = inParallel(fromReleases) { (promise, t) ->
+            val read = inParallel(fromReleases, PARALLEL) { (promise, t) ->
                 val packed = tosho.download(t.url)
                 val lines = dialogue(packed)
                 if (FaithfulSubtitles.saysNoLanguage(t.language) && !FaithfulSubtitles.isEnglishText(lines)) return@inParallel null
                 Read(nameOf(t), promise, FaithfulSubtitles.isHonorificsTrack(t.language, t.label), packed, lines, t.sure)
-            } + inParallel(links.filter { FaithfulSubtitles.isEnglish(it.lang) }.take(MAX_LINKS)) { link ->
+            } + inParallel(links.filter { FaithfulSubtitles.isEnglish(it.lang) }.take(MAX_LINKS), PARALLEL) { link ->
                 val url = link.url.toHttpUrlOrNull() ?: return@inParallel null
                 val packed = tosho.download(url)
                 Read(link.addonName, 0, FaithfulSubtitles.isHonorificsTrack(link.lang, null), packed, dialogue(packed))
@@ -227,12 +222,6 @@ class FaithfulSubtitleRepository @Inject constructor(
     /** Another file of the playing one's group, from the same kind of source: a Blu-ray is timed differently from the broadcast. */
     private fun SubtitleRelease.isTimedLike(p: PlayingSubtitles): Boolean =
         group != null && group.equals(p.releaseGroup, ignoreCase = true) && isBluray(title) == p.bluray
-
-    /** What [read] gives for each item, a few at a time and in order; those that fail are left out. */
-    private suspend fun <T, R : Any> inParallel(items: List<T>, read: suspend (T) -> R?): List<R> = coroutineScope {
-        val gate = Semaphore(PARALLEL)
-        items.map { item -> async { gate.withPermit { attempt { read(item) }.getOrNull() } } }.awaitAll().filterNotNull()
-    }
 
     private companion object {
         const val PARALLEL = 4

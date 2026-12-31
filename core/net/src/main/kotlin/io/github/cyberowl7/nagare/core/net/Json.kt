@@ -23,5 +23,8 @@ fun JsonObject.intLike(key: String): Int? {
     return p.intOrNull ?: p.contentOrNull?.toIntOrNull()
 }
 
+/** The objects in a list; anything else in it is passed over. */
+fun JsonObject.objects(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+
 fun JsonObject.stringList(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()

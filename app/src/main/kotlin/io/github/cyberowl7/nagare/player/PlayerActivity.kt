@@ -61,7 +61,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -89,17 +88,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.CacheEvictor
-import androidx.media3.datasource.cache.CacheSpan
-import androidx.media3.datasource.cache.ContentMetadata
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -128,8 +121,10 @@ import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
+import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
+import io.github.cyberowl7.nagare.ui.components.rememberLast
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
@@ -149,8 +144,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.TreeSet
-import kotlin.concurrent.thread
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -460,7 +453,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     val sleeping = chrome.sleep == SleepTimer.EndOfEpisode && vm.state.value.refresher == null
                     vm.onEnded(loadedGeneration, p.duration.coerceAtLeast(0), autoNext = !sleeping)
                     if (sleeping) {
-                        setSleepTimer(null)
+                        setSleepTimer(SleepTimer.Off)
                         showMessage("Sleep timer: stopped after the episode")
                     }
                 }
@@ -672,15 +665,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         appliedRememberedFor = loadedGeneration
         val saved = r.playback
         saved.audio?.let { PlayerTracks.applyRemembered(p, PlayerTracks.options(tracks, C.TRACK_TYPE_AUDIO), it) }
-        when {
-            saved.subtitlesOff -> PlayerTracks.setSubtitlesOff(p, true)
-            saved.subtitle != null -> {
-                // Subtitles turned off earlier in this sitting come back on for the remembered track.
-                val options = PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT)
-                val own = options.filterNot { it.external }
-                if (TrackMemory.match(saved.subtitle!!, own.map { it.candidate }) != null) PlayerTracks.applyRemembered(p, options, saved.subtitle!!)
-            }
-        }
+        // Subtitles turned off earlier in this sitting come back on for the remembered track.
+        if (saved.subtitlesOff) PlayerTracks.turnSubtitlesOff(p)
+        else saved.subtitle?.let { PlayerTracks.applyRemembered(p, PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT), it) }
         refreshTracks()
         findTranslationUnasked()
     }
@@ -844,17 +831,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         }
     }.getOrNull()
 
-    /** Starts, changes or (null) stops the sleep timer. */
-    private fun setSleepTimer(timer: SleepTimer?) {
+    /** Starts, changes or stops ([SleepTimer.Off]) the sleep timer. */
+    private fun setSleepTimer(timer: SleepTimer) {
         sleepJob?.cancel()
         sleepJob = null
         player?.volume = 1f
-        val t = timer ?: SleepTimer.Off
-        chrome.sleep = t
-        if (t !is SleepTimer.After) return
+        chrome.sleep = timer
+        if (timer !is SleepTimer.After) return
         sleepJob = lifecycleScope.launch {
             while (true) {
-                val left = t.endsAt - SystemClock.elapsedRealtime()
+                val left = timer.endsAt - SystemClock.elapsedRealtime()
                 chrome.sleepLeftMs = left.coerceAtLeast(0)
                 // The last seconds fade the sound out, so it doesn't stop with a jolt.
                 player?.volume = if (left < SLEEP_FADE_MS) (left.toFloat() / SLEEP_FADE_MS).coerceIn(0f, 1f) else 1f
@@ -1560,10 +1546,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     @Composable
     private fun Panels(state: PlayerUiState) {
         val c = chrome
-        // Keeps the content of a closing panel while it animates out.
-        val last = remember { object { var panel = Panel.TRACKS } }
-        if (c.panel != Panel.NONE) last.panel = c.panel
-        val shown = last.panel
+        val shown = rememberLast(c.panel.takeIf { it != Panel.NONE }) ?: Panel.NONE
         val close = { c.panel = Panel.NONE }
         SidePanel(
             visible = c.panel != Panel.NONE,
@@ -1590,7 +1573,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     c,
                     onSelect = ::pickTrack,
                     onSubtitlesOff = {
-                        player?.let { PlayerTracks.setSubtitlesOff(it, true) }
+                        player?.let { PlayerTracks.turnSubtitlesOff(it) }
                         vm.rememberSubtitlesOff()
                     },
                     onStyle = { c.panel = Panel.SUBTITLE_STYLE },
@@ -1616,7 +1599,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     onSkipMode = { m -> save { setSkipMode(m) } },
                     onGesturePage = { c.panel = Panel.GESTURES },
                     onSources = { c.panel = Panel.SOURCES },
-                    boost = c.boost,
                     night = settings.nightMode,
                     onBoost = { level ->
                         c.boost = level
@@ -1667,11 +1649,10 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                     style = MaterialTheme.typography.titleSmall,
                 )
                 val next = state.nextBest
-                Text(
+                QuietText(
                     if (next != null) "Try ${PlayerViewModel.describe(next)}?" else "Pick another source, or keep waiting.",
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 2.dp),
+                    Modifier.padding(top = 2.dp),
+                    Color.White.copy(alpha = 0.8f),
                 )
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (next != null) Button(onClick = vm::tryNextBest) { Text("Switch") }
@@ -1763,124 +1744,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         /** The player slides up over the screen it's opened from, which stays put (no fade, no zoom). */
         fun openAnimation(context: Context): Bundle? =
             ActivityOptions.makeCustomAnimation(context, R.anim.player_enter, R.anim.hold).toBundle()
-    }
-}
-
-/** The disk cache for direct (HTTP) streams: one per process, as SimpleCache requires. */
-@OptIn(UnstableApi::class)
-object MediaCache {
-    private const val MAX_BYTES = 512L shl 20
-
-    /** Smaller than episodes but for the shortest ones, which just download again when played again. */
-    private const val SHORTEST_EPISODE_BYTES = 24L shl 20
-
-    @Volatile private var cache: SimpleCache? = null
-
-    fun get(context: Context): SimpleCache = cache ?: synchronized(this) {
-        cache ?: SimpleCache(
-            File(context.applicationContext.cacheDir, "media"),
-            evictor,
-            StandaloneDatabaseProvider(context.applicationContext),
-        ).also { cache = it }
-    }
-
-    private val evictor = PinningCacheEvictor(MAX_BYTES)
-
-    /**
-     * Keeps everything cached of the stream at [url] (the episode playing) until pinned to another, or to null. What
-     * was pinned before is dropped if it's too short to have been an episode.
-     */
-    fun pin(url: String?) {
-        val before = evictor.pinned
-        evictor.pinned = url
-        if (url != null) releaseAhead(url)
-        val c = cache
-        if (before == null || before == url || c == null) return
-        thread(name = "MediaCacheTidy") {
-            if (isTooShort(ContentMetadata.getContentLength(c.getContentMetadata(before)))) drop(before)
-        }
-    }
-
-    /** Keeps what's fetched of the next episode's [url] too, until it's pinned or [releaseAhead]d. */
-    fun keepAhead(url: String) {
-        evictor.ahead = url
-    }
-
-    fun releaseAhead(url: String) {
-        if (evictor.ahead == url) evictor.ahead = null
-    }
-
-    /**
-     * Whether a file of [length] bytes can't be the episode: until a debrid service has the file, addons send a short
-     * clip saying it's being downloaded, at the link the episode has later. Kept, it would play again instead of it.
-     */
-    fun isTooShort(length: Long): Boolean = length in 0 until SHORTEST_EPISODE_BYTES
-
-    /** Forgets [url]'s bytes and where it led. Deletes files: not on the main thread. */
-    fun drop(url: String) {
-        StreamRedirects.shared.forget(url)
-        cache?.removeResource(url)
-    }
-}
-
-/**
- * Least recently used first, like Media3's [androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor], but
- * never [pinned]: the episode playing stays whole on disk however long it is, so seeking back (or coming back to a
- * paused player) doesn't download it again. Nor [ahead], what's fetched of the next one. The cache may run over
- * [maxBytes] by those until they're unpinned.
- */
-@OptIn(UnstableApi::class)
-internal class PinningCacheEvictor(private val maxBytes: Long) : CacheEvictor {
-    @Volatile var pinned: String? = null
-    @Volatile var ahead: String? = null
-    private val spans = TreeSet<CacheSpan> { a, b ->
-        if (a.lastTouchTimestamp != b.lastTouchTimestamp) a.lastTouchTimestamp.compareTo(b.lastTouchTimestamp) else a.compareTo(b)
-    }
-    private var size = 0L
-    /** Bytes cached per key, so eviction stops at once when only the pinned episode is left. */
-    private val bytesByKey = HashMap<String, Long>()
-
-    override fun requiresCacheSpanTouches() = true
-    override fun onCacheInitialized() = Unit
-
-    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
-        if (length != C.LENGTH_UNSET.toLong()) evict(cache, length)
-    }
-
-    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        track(span)
-        evict(cache, 0)
-    }
-
-    override fun onSpanRemoved(cache: Cache, span: CacheSpan) = untrack(span)
-
-    /** A read: the span moves up in the order. Evicts too, so what was unpinned goes even while nothing is written. */
-    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        untrack(oldSpan)
-        track(newSpan)
-        evict(cache, 0)
-    }
-
-    private fun track(span: CacheSpan) {
-        spans.add(span)
-        size += span.length
-        bytesByKey.merge(span.key, span.length) { a, b -> a + b }
-    }
-
-    private fun untrack(span: CacheSpan) {
-        spans.remove(span)
-        size -= span.length
-        bytesByKey.computeIfPresent(span.key) { _, bytes -> (bytes - span.length).takeIf { it > 0 } }
-    }
-
-    private fun evict(cache: Cache, required: Long) {
-        while (size + required > maxBytes) {
-            val keep = setOfNotNull(pinned, ahead)
-            // Only the pinned ones are left: nothing to evict, without walking their spans.
-            if (keep.isNotEmpty() && size <= keep.sumOf { bytesByKey[it] ?: 0L }) return
-            val oldest = spans.firstOrNull { it.key !in keep } ?: return
-            cache.removeSpan(oldest)
-        }
     }
 }
 

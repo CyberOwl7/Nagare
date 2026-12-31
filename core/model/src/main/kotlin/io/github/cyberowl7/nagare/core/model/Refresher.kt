@@ -65,8 +65,7 @@ object Refresher {
 
     /** The parts of the episode between [skips], without the credits and the preview at its end. */
     private fun story(durationMs: Long, skips: List<SkipSegment>): List<Scene> {
-        // One in the first half isn't the episode's end: an ending song can open a show.
-        val ending = skips.filter { it.type == SkipType.ENDING && it.startMs in durationMs / 2 until durationMs }.maxByOrNull { it.endMs }
+        val ending = ProgressRules.endings(skips, durationMs).maxByOrNull { it.endMs }
         val end = when {
             ending == null -> (durationMs * (1 - CREDITS_SHARE)).toLong()
             durationMs - ending.endMs <= LONGEST_PREVIEW_MS -> ending.startMs

@@ -100,8 +100,7 @@ class MetadataRepository @Inject constructor(
             if (entity != null) {
                 // Only a complete answer counts as fresh; otherwise the next request asks again.
                 val fetchedAt = if (meta.complete) System.currentTimeMillis() else entity.mappingFetchedAt
-                animeDao.updateMapping(anilistId, m.kitsuId, m.imdbId, m.tvdbId, m.malId, fetchedAt)
-                animeDao.updateArt(anilistId, meta.logoUrl, meta.fanartUrl)
+                animeDao.updateMapping(anilistId, m.kitsuId, m.imdbId, m.tvdbId, m.malId, meta.logoUrl, meta.fanartUrl, fetchedAt)
             }
             val episodes = if (meta.episodes.isNotEmpty()) {
                 episodeDao.replace(anilistId, meta.episodes.map { EpisodeEntity.from(anilistId, it) })

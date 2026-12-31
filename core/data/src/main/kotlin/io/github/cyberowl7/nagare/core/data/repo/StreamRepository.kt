@@ -120,7 +120,7 @@ class StreamRepository @Inject constructor(
         val asked = basis.get()
         val anime = catalog.cached(anilistId) ?: catalog.refresh(anilistId)
         val enabled = addons.enabledAddons()
-        if (enabled.isEmpty()) return StreamResults(emptyList(), emptyList(), 0)
+        if (enabled.isEmpty()) return StreamResults(emptyList(), emptyList())
         // Ids don't change, so old metadata finds the streams just as well, as long as it knows the episode (IMDb
         // addons are asked by its season). It's renewed meanwhile.
         val meta = metadata.quickly(anilistId) { m ->

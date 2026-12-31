@@ -39,7 +39,8 @@ data class ActivityFeed(
 /** Turns the library and the watch history into the Activity tab. Pure, so it is unit-tested. */
 object ActivityBuilder {
     private val WATCHING = setOf(ListStatus.CURRENT, ListStatus.REPEATING)
-    private val UPCOMING = setOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
+    /** The lists whose shows are in the schedule. */
+    val UPCOMING = setOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
     private val NOT_UNFINISHED = setOf(ListStatus.COMPLETED, ListStatus.DROPPED, ListStatus.PLANNING, ListStatus.PAUSED)
 
     /**

@@ -11,6 +11,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -84,10 +85,10 @@ class AddonRepository @Inject constructor(
     suspend fun move(addon: Addon, delta: Int) = dao.move(addon.transportUrl, delta)
 
     /** Re-fetches every manifest (addons change their supported types and ids). Failures keep the old data. */
-    suspend fun refreshAll() {
+    suspend fun refreshAll() = coroutineScope {
+        // At once, so that one that doesn't answer doesn't hold up the others.
         dao.getAll().forEach { old ->
-            val fresh = attempt { client.fetchManifest(old.transportUrl) }.getOrNull() ?: return@forEach
-            dao.update(AddonEntity.from(fresh))
+            launch { attempt { client.fetchManifest(old.transportUrl) }.onSuccess { dao.update(AddonEntity.from(it)) } }
         }
     }
 }

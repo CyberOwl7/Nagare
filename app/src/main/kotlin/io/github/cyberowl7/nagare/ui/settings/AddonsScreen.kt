@@ -23,7 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,9 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.core.model.Addon
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.readableInset
 import java.time.LocalDate
 
@@ -90,12 +89,12 @@ fun AddonsScreen(onBack: () -> Unit, vm: AddonsViewModel = hiltViewModel()) {
         }
     }
     removing?.let { addon ->
-        SlideAlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove ${addon.name}?") },
-            text = { Text("To add it again you need its URL, with any settings made on its page.") },
-            confirmButton = { TextButton(onClick = { removing = null; vm.remove(addon) }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Remove ${addon.name}?",
+            text = "To add it again you need its URL, with any settings made on its page.",
+            confirm = "Remove",
+            onDismiss = { removing = null },
+            onConfirm = { vm.remove(addon) },
         )
     }
 }

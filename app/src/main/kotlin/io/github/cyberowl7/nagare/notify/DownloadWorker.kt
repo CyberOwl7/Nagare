@@ -14,6 +14,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
@@ -95,7 +96,7 @@ class DownloadWorker @AssistedInject constructor(
                 lastShown = now
                 shownPaused = p.paused
                 setProgressAsync(workDataOf(KEY_PROGRESS to p.fraction))
-                notify(id, progressNotification(request, p))
+                postNotification(applicationContext, null, id, progressNotification(request, p))
             }
             if (done) {
                 library.rememberStream(request.anilistId, request.episode, request.streamKey)
@@ -196,10 +197,6 @@ class DownloadWorker @AssistedInject constructor(
             .build()
     }
 
-    private fun notify(id: Int, notification: Notification) {
-        postNotification(applicationContext, null, id, notification)
-    }
-
     private fun notifyDone(request: PlaybackRequest) {
         postDone(request, request.episode, "${request.title} is downloaded", "Ready to play, no waiting")
     }
@@ -270,15 +267,26 @@ class DownloadWorker @AssistedInject constructor(
                 .setRequiresBatteryNotLow(true)
                 .setRequiresCharging(chargingOnly)
                 .build()
-            return OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(workDataOf(KEY_REQUEST to request.encode()))
-                .setConstraints(constraints)
-                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-                .addTag(TAG_ALL)
-                .apply { DownloadTags.of(request.anilistId, request.episode, request.title).forEach(::addTag) }
-                .build()
+            val input = workDataOf(KEY_REQUEST to request.encode())
+            return work(TAG_ALL, request.anilistId, request.episode, request.title, input, constraints, delayMs)
         }
+
+        private fun work(
+            tag: String,
+            anilistId: Int,
+            episode: Int,
+            title: String,
+            input: Data,
+            constraints: Constraints,
+            delayMs: Long,
+        ): OneTimeWorkRequest = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(input)
+            .setConstraints(constraints)
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+            .addTag(tag)
+            .apply { DownloadTags.of(anilistId, episode, title).forEach(::addTag) }
+            .build()
 
         /**
          * Queues the download of [episode] of a show, asked for on its page ([title] as the player shows it). Its
@@ -304,16 +312,8 @@ class DownloadWorker @AssistedInject constructor(
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresStorageNotLow(true)
                 .build()
-            return OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(
-                    workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title, KEY_REQUEST to picked?.encode()),
-                )
-                .setConstraints(constraints)
-                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
-                .addTag(TAG_MANUAL)
-                .apply { DownloadTags.of(anilistId, episode, title).forEach(::addTag) }
-                .build()
+            val input = workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title, KEY_REQUEST to picked?.encode())
+            return work(TAG_MANUAL, anilistId, episode, title, input, constraints, delayMs)
         }
 
         private fun uniqueName(anilistId: Int, episode: Int) = "download-$anilistId-$episode"

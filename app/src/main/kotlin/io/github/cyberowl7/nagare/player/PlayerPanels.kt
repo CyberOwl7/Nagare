@@ -87,6 +87,7 @@ import io.github.cyberowl7.nagare.ui.components.DismissBack
 import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.PlainSlider
+import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
@@ -198,7 +199,7 @@ private fun NavRow(
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = if (indented) 36.dp else 0.dp, end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
+            if (detail != null) QuietText(detail, color = Dim)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
     }
@@ -319,11 +320,10 @@ internal fun formatSubtitleDelay(ms: Long): String {
 private fun SubtitleDelayRow(delayMs: Long, remembered: Boolean, onChange: (Long) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         ValueLine("Subtitle delay", formatSubtitleDelay(delayMs))
-        Text(
+        QuietText(
             "Later if they come before the speech, earlier if after. " +
                 if (remembered) "Remembered for this release of the show; other releases start at 0." else "Kept until you leave the player.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.6f),
+            color = Dim,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(-1000L to "\u22121 s", -100L to "\u22120.1 s", 100L to "+0.1 s", 1000L to "+1 s").forEach { (step, label) ->
@@ -333,6 +333,9 @@ private fun SubtitleDelayRow(delayMs: Long, remembered: Boolean, onChange: (Long
         }
     }
 }
+
+/** What explains a control, on the panel's dark ground. */
+private val Dim = Color.White.copy(alpha = 0.6f)
 
 private val TextColors = listOf(
     "White" to 0xFFFFFFFF.toInt(),
@@ -367,23 +370,22 @@ fun LazyListScope.subtitleStylePanel(style: SubtitleStyle, onChange: (SubtitleSt
         }
     }
     header("Background")
-    item(key = "bg") { Chips(Backgrounds.map { it.first }, Backgrounds.firstOrNull { it.second == style.backgroundColor }?.first) { n -> onChange(style.copy(backgroundColor = Backgrounds.first { it.first == n }.second)) } }
+    item(key = "bg") { Chips(Backgrounds, Backgrounds.firstOrNull { it.second == style.backgroundColor }, { it.first }) { onChange(style.copy(backgroundColor = it.second)) } }
     header("Edges")
     item(key = "edge") {
         val names = mapOf(SubtitleEdge.NONE to "None", SubtitleEdge.OUTLINE to "Outline", SubtitleEdge.SHADOW to "Shadow")
-        Chips(names.values.toList(), names[style.edge]) { n -> onChange(style.copy(edge = names.entries.first { it.value == n }.key)) }
+        Chips(SubtitleEdge.entries, style.edge, names::getValue) { onChange(style.copy(edge = it)) }
     }
     item(key = "bold") { SwitchLine("Bold", style.bold) { onChange(style.copy(bold = it)) } }
     item(key = "reset") {
         TextButton(onClick = { onChange(SubtitleStyle()) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Reset to default") }
     }
     item(key = "note") {
-        Text(
+        QuietText(
             "Styled ASS/SSA subtitles keep their own fonts and colours; size and position apply to plain subtitles (SRT, WebVTT). " +
                 "To restyle ASS too, set the subtitle renderer in Settings to Static (no animations).",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier.padding(16.dp),
+            Modifier.padding(16.dp),
+            Dim,
         )
     }
 }
@@ -415,9 +417,9 @@ private fun SubtitlePreview(style: SubtitleStyle) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Chips(options: List<String>, selected: String?, onSelect: (String) -> Unit) {
+private fun <T> Chips(options: List<T>, selected: T?, name: (T) -> String, onSelect: (T) -> Unit) {
     ChipLines {
-        options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(o) }) }
+        options.forEach { o -> FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(name(o)) }) }
     }
 }
 
@@ -426,7 +428,7 @@ private fun SwitchLine(label: String, checked: Boolean, hint: String? = null, on
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label)
-            if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
+            if (hint != null) QuietText(hint, color = Dim)
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
@@ -476,24 +478,19 @@ fun LazyListScope.playbackPanel(
     onSkipMode: (SkipMode) -> Unit,
     onGesturePage: () -> Unit,
     onSources: () -> Unit,
-    boost: Int,
     night: Boolean,
     onBoost: (Int) -> Unit,
     onNight: (Boolean) -> Unit,
 ) {
     header("Speed")
     item(key = "speed") {
-        ChipLines {
-            SPEEDS.forEach { s -> FilterChip(selected = chrome.speed == s, onClick = { onSpeed(s) }, label = { Text(speedLabel(s)) }) }
-        }
+        Chips(SPEEDS, chrome.speed, ::speedLabel, onSpeed)
     }
     header("Sound")
     item(key = "boost") {
         Column {
             Text("Volume boost, for quiet releases", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp))
-            Chips(AudioEffects.BOOST_LEVELS.map { it.label }, AudioEffects.BOOST_LEVELS[boost].label) { n ->
-                onBoost(AudioEffects.BOOST_LEVELS.indexOfFirst { it.label == n })
-            }
+            Chips(AudioEffects.BOOST_LEVELS, AudioEffects.BOOST_LEVELS[chrome.boost], { it.label }) { onBoost(AudioEffects.BOOST_LEVELS.indexOf(it)) }
         }
     }
     if (AudioEffects.nightSupported) {
@@ -504,7 +501,7 @@ fun LazyListScope.playbackPanel(
     header("Picture")
     item(key = "fit") {
         val names = mapOf(VideoFit.FIT to "Fit", VideoFit.CROP to "Fill screen", VideoFit.STRETCH to "Stretch")
-        Chips(names.values.toList(), names[fit]) { n -> onFit(names.entries.first { it.value == n }.key) }
+        Chips(VideoFit.entries, fit, names::getValue, onFit)
     }
     item(key = "zoom") {
         PanelSlider("Zoom", chrome.zoom, 1f..4f, steps = 29, onChange = onZoom)
@@ -519,15 +516,14 @@ fun LazyListScope.playbackPanel(
     header("Openings and endings")
     item(key = "skip") {
         val names = mapOf(SkipMode.OFF to "Off", SkipMode.ASK to "Offer to skip", SkipMode.AUTO to "Skip automatically")
-        Chips(names.values.toList(), names[skipMode]) { n -> onSkipMode(names.entries.first { it.value == n }.key) }
+        Chips(SkipMode.entries, skipMode, names::getValue, onSkipMode)
     }
     item(key = "skip-note") {
-        Text(
+        QuietText(
             "From the file's chapters (\"Opening\", \"Ending\"…), else from AniSkip's community times. " +
                 "With neither, \"Skip opening\" shows with the controls in the first minutes and jumps ${formatClock(UsualOpening.SKIP_MS)} ahead.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            Dim,
         )
     }
     divider("div")
@@ -540,7 +536,7 @@ val SLEEP_MINUTES = listOf(15, 30, 45, 60, 90)
 
 /** Off, the end of the episode, or a number of minutes; while one runs, how long is left. */
 @OptIn(ExperimentalLayoutApi::class)
-fun LazyListScope.sleepPanel(chrome: PlayerChrome, onSet: (SleepTimer?) -> Unit, onMinutes: (Int) -> Unit) {
+fun LazyListScope.sleepPanel(chrome: PlayerChrome, onSet: (SleepTimer) -> Unit, onMinutes: (Int) -> Unit) {
     item(key = "sleep-state") {
         val text = when (val t = chrome.sleep) {
             SleepTimer.Off -> "Pauses playback after a while, fading the sound out first."
@@ -551,7 +547,7 @@ fun LazyListScope.sleepPanel(chrome: PlayerChrome, onSet: (SleepTimer?) -> Unit,
     }
     item(key = "sleep-choices") {
         ChipLines {
-            FilterChip(selected = chrome.sleep == SleepTimer.Off, onClick = { onSet(null) }, label = { Text("Off") })
+            FilterChip(selected = chrome.sleep == SleepTimer.Off, onClick = { onSet(SleepTimer.Off) }, label = { Text("Off") })
             FilterChip(selected = chrome.sleep == SleepTimer.EndOfEpisode, onClick = { onSet(SleepTimer.EndOfEpisode) }, label = { Text("End of episode") })
             SLEEP_MINUTES.forEach { m ->
                 FilterChip(selected = (chrome.sleep as? SleepTimer.After)?.minutes == m, onClick = { onMinutes(m) }, label = { Text("$m min") })
@@ -572,8 +568,7 @@ fun LazyListScope.gesturesPanel(g: PlayerGestures, onChange: (PlayerGestures) ->
 private fun <T> LazyListScope.choice(c: GestureChoice<T>, g: PlayerGestures, onChange: (PlayerGestures) -> Unit) {
     header(c.title)
     item(key = c.title) {
-        val names = c.options.map(c.name)
-        Chips(names, c.name(c.get(g))) { n -> onChange(c.set(g, c.options[names.indexOf(n)])) }
+        Chips(c.options, c.get(g), c.name) { onChange(c.set(g, it)) }
     }
 }
 
@@ -620,7 +615,7 @@ private fun SourceRow(stream: Stream, playing: Boolean, tried: Boolean, onClick:
                 stream.sizeBytes?.let { formatBytes(it) },
                 "Direct".takeIf { stream.source is StreamSource.Http },
             ) + stream.tags.map { it.label }
-            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (facts.isNotEmpty()) QuietText(facts.joinToString(" · "), color = Color.White.copy(alpha = 0.8f), maxLines = 1)
             Text(stream.label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
     }

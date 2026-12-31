@@ -52,8 +52,6 @@ object StreamRanker {
     fun hasFavourite(streams: List<Stream>, lastKey: String?, bingeGroup: String?): Boolean =
         if (bingeGroup != null) streams.any { it.bingeGroup == bingeGroup && !it.isDead() } else lastKey != null && streams.any { it.key == lastKey }
 
-    private fun Stream.isInstant() = source is StreamSource.Http || StreamTag.CACHED in tags
-
     private fun Stream.isDead() = source is StreamSource.Torrent && seeders == 0
 
     private fun groupRank(stream: Stream, prefs: StreamPreferences): Int {
@@ -74,3 +72,6 @@ object StreamRanker {
     private const val ABOVE_MAX_RANK = 10_000
     private const val UNKNOWN_RANK = 20_000
 }
+
+/** Whether it plays without waiting for peers: a direct link, or a torrent its addon has cached. */
+internal fun Stream.isInstant() = source is StreamSource.Http || StreamTag.CACHED in tags

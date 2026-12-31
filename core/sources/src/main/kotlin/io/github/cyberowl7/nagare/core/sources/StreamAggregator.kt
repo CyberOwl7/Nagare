@@ -6,7 +6,7 @@ import io.github.cyberowl7.nagare.core.model.IdMapping
 import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.StreamQueryPlanner
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
-import kotlinx.coroutines.CancellationException
+import io.github.cyberowl7.nagare.core.model.attempt
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,7 +21,6 @@ data class AddonFailure(val addonName: String, val message: String)
 data class StreamResults(
     val streams: List<Stream>,
     val failures: List<AddonFailure>,
-    val queriedAddons: Int,
     /** False when slow addons were left out to start playback sooner ([StreamAggregator.fetch]'s `settleMs`). */
     val complete: Boolean = true,
 )
@@ -82,7 +81,7 @@ class StreamAggregator(
                 }
             }
         }
-        StreamResults(streams, failures, usable.size, complete = received == usable.size)
+        StreamResults(streams, failures, complete = received == usable.size)
     }
 
     /**
@@ -103,13 +102,7 @@ class StreamAggregator(
                     // Every id the show has: a subtitles addon's prefixes weren't stored (they're its streams' ones).
                     val queries = StreamQueryPlanner.plan(addon.copy(streamTypes = emptyList(), streamIdPrefixes = emptyList()), mapping, episode, episodeNumber, isMovie)
                     for (q in queries) {
-                        val found = try {
-                            client.fetchSubtitles(addon, q)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            continue
-                        }
+                        val found = attempt { client.fetchSubtitles(addon, q) }.getOrDefault(emptyList())
                         if (found.isNotEmpty()) return@withTimeoutOrNull found
                     }
                     emptyList()
@@ -128,32 +121,21 @@ class StreamAggregator(
         val queries = StreamQueryPlanner.plan(addon, mapping, episode, episodeNumber, isMovie)
         if (queries.isEmpty()) return Result.success(emptyList())
         return try {
-            Result.success(
+            attempt {
                 withTimeout(perAddonTimeoutMs) {
                     // Try ids in order of preference; stop at the first one that yields streams. A failed id (an addon
                     // that errors on ids it doesn't know) still lets the others be tried.
-                    var failure: Exception? = null
+                    var failure: Throwable? = null
                     for (q in queries) {
-                        val found = try {
-                            client.fetchStreams(addon, q)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            failure = e
-                            continue
-                        }
+                        val found = attempt { client.fetchStreams(addon, q) }.onFailure { failure = it }.getOrDefault(emptyList())
                         if (found.isNotEmpty()) return@withTimeout found
                     }
                     failure?.let { throw it }
                     emptyList()
-                },
-            )
+                }
+            }
         } catch (e: TimeoutCancellationException) {
-            Result.failure(e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(e) // a cancellation to [attempt], but only of this addon
         }
     }
 }

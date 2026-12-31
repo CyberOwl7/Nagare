@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.core.data.backup
 
+import java.io.ByteArrayOutputStream
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
@@ -125,29 +126,20 @@ object BackupArchive {
     }
 
     /** Copies the rest of this stream to [out] and returns how many bytes that was; throws past [max]. */
-    private fun InputStream.copyLimited(out: OutputStream, max: Long): Long {
+    private fun InputStream.copyLimited(out: OutputStream, max: Long, tooLarge: String = "This backup is too large to restore"): Long {
         val buf = ByteArray(8192)
         var total = 0L
         while (true) {
             val n = read(buf)
             if (n < 0) return total
             total += n
-            if (total > max) throw BackupException("This backup is too large to restore")
+            if (total > max) throw BackupException(tooLarge)
             out.write(buf, 0, n)
         }
     }
 
-    private fun InputStream.readLimited(max: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        while (true) {
-            val n = read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            if (out.size() > max) throw BackupException("This backup's manifest is too large")
-        }
-        return out.toByteArray()
-    }
+    private fun InputStream.readLimited(max: Int): ByteArray =
+        ByteArrayOutputStream().also { copyLimited(it, max.toLong(), "This backup's manifest is too large") }.toByteArray()
 
     fun sha256(file: File): String = file.inputStream().use(::sha256)
 
@@ -159,6 +151,6 @@ object BackupArchive {
             if (n < 0) break
             md.update(buf, 0, n)
         }
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return md.digest().toHexString()
     }
 }

@@ -108,7 +108,7 @@ fun PillTabBar(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    position: (() -> Float)? = null,
+    position: () -> Float,
     /** False: icons only (the names are still read out by accessibility services). */
     showLabels: Boolean = true,
     /** Smaller, for the header row. */
@@ -128,7 +128,7 @@ fun PillTabBar(
         BarSurface {
             Row(
                 Modifier.padding(if (compact) COMPACT_BAR_PADDING else BAR_PADDING)
-                    .slidingHighlight(bounds, items.size, highlight) { position?.invoke() ?: selected.toFloat() },
+                    .slidingHighlight(bounds, items.size, highlight) { position() },
                 horizontalArrangement = Arrangement.spacedBy(TAB_SPACING),
             ) {
                 items.forEachIndexed { index, item ->
@@ -140,7 +140,7 @@ fun PillTabBar(
                     )
                     val showLabel = mode == TabLabels.All || (mode == TabLabels.SelectedOnly && isSelected)
                     // With room for one label, it moves with the highlight: this one closes as the next one opens.
-                    fun open(): Float = (1f - abs((position?.invoke() ?: selected.toFloat()) - index)).coerceIn(0f, 1f)
+                    fun open(): Float = (1f - abs(position() - index)).coerceIn(0f, 1f)
                     // Measured outside the Hint: its modifier goes on a box inside the tooltip's own, where the
                     // position is always 0 and the highlight would stay on the first entry.
                     Box(Modifier.onPlaced { bounds[index] = it.positionInParent().x to it.size.width.toFloat() }) {
@@ -371,14 +371,13 @@ fun Modifier.claimSideSwipes(
 }
 
 /**
- * The start screen's sideways swipes, split by where the finger lands ([split]: a fraction of the height, from the
- * top). Each half swipes the bar on its side: the tab bar's half changes tabs, the other the tab's pages (whose bar
+ * The start screen's sideways swipes, split by where the finger lands. Each half swipes the bar on its side: the tab bar's half changes tabs, the other the tab's pages (whose bar
  * is in the header, on top). With the tab bar on top too, the top half changes tabs. [inverted] turns that around.
  */
-data class SwipeZones(val split: Float = 0.5f, val inverted: Boolean = false) {
+data class SwipeZones(val inverted: Boolean = false) {
     fun swipesTabs(y: Float, height: Float, tabBarAtTop: Boolean): Boolean {
         if (height <= 0f) return true
-        val top = y < height * split
+        val top = y < height / 2
         return (top == tabBarAtTop) != inverted
     }
 }

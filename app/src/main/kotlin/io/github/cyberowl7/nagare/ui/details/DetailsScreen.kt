@@ -121,6 +121,7 @@ import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
+import io.github.cyberowl7.nagare.ui.components.formatTenths
 import io.github.cyberowl7.nagare.ui.components.icon
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -609,7 +610,7 @@ private fun ListButton(state: DetailsState, vm: DetailsViewModel, modifier: Modi
         Icon(if (state.entry != null) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd, null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(
-            state.entry?.let { e -> e.status.label + (e.rating?.let { " · ★ ${formatScore(it)}" } ?: "") } ?: "Add to library",
+            state.entry?.let { e -> e.status.label + (e.rating?.let { " · ★ ${formatTenths(it)}" } ?: "") } ?: "Add to library",
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -632,7 +633,7 @@ private fun ListButton(state: DetailsState, vm: DetailsViewModel, modifier: Modi
         if (menuEntry[0] != null) {
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             MenuItem(
-                text = { Text(menuEntry[0]?.rating?.let { "Your score: ${formatScore(it)} / 10" } ?: "Rate it") },
+                text = { Text(menuEntry[0]?.rating?.let { "Your score: ${formatTenths(it)} / 10" } ?: "Rate it") },
                 onClick = {
                     menu = false
                     scoring = true

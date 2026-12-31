@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -142,13 +143,10 @@ data class SearchResults(val query: String = "", val loading: Boolean = false, v
 data class DiscoverState(
     val rows: DiscoverRows = DiscoverRows(),
     val search: SearchResults = SearchResults(),
-    val inLibrary: Set<Int> = emptySet(),
     /** Which list each library show is on, for search results' badges. */
     val statuses: Map<Int, ListStatus> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     val feed: FeedLayout = FeedLayout(),
-    /** Shows marked "Hide" (the action card): left out of rows and search. */
-    val hidden: Set<Int> = emptySet(),
     /** Rows scroll sideways; off, each shows what fits and "See all" opens the rest. */
     val rowScroll: Boolean = true,
 )
@@ -184,7 +182,7 @@ class DiscoverViewModel @Inject constructor(
         // hidden shows always; search leaves out hidden shows.
         fun fresh(list: List<Anime>) = list.filter { (!p.feed.hideInLibrary || it.id !in ids) && it.id !in p.hidden }
         val rows = r.copy(rows = r.rows.mapValues { fresh(it.value) }, genreRows = r.genreRows.mapValues { fresh(it.value) })
-        DiscoverState(rows, s.copy(items = s.items.filter { it.id !in p.hidden }), ids, statuses, p.lang, p.feed, p.hidden, p.rowScroll)
+        DiscoverState(rows, s.copy(items = s.items.filter { it.id !in p.hidden }), statuses, p.lang, p.feed, p.rowScroll)
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverState())
 
@@ -321,6 +319,16 @@ fun DiscoverScreen(
         val r = state.rows
         val feed = state.feed
         val hero = remember(r, feed) { if (feed.isVisible(FeedSection.HERO)) heroShows(r.rows[BrowseKind.TRENDING].orEmpty()) else emptyList() }
+        /** A row of shows under its [title], placeholders until it's there; nothing when it stays empty. */
+        fun LazyListScope.rail(id: String, title: String, shows: List<Anime>, loading: Boolean, onAll: () -> Unit) {
+            if (shows.isNotEmpty()) {
+                item(key = "h$id", contentType = "heading") { SectionHeader(title, action = "See all", onAction = onAll) }
+                item(key = "r$id", contentType = "rail") { PosterRail(shows, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
+            } else if (loading) {
+                item(key = "h$id", contentType = "heading") { SectionHeader(title) }
+                item(key = "p$id") { PlaceholderRail(scroll = scroll) }
+            }
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (r.error != null && r.rows.isEmpty()) {
                 item { LoadError(r.error, vm::refresh, Modifier.padding(top = 48.dp)) }
@@ -328,14 +336,8 @@ fun DiscoverScreen(
             for (row in feed.visibleRows) {
                 val genre = row.genre
                 if (genre != null) {
-                    val list = r.genreRows[genre].orEmpty()
-                    if (list.isNotEmpty()) {
-                        item(key = "hg$genre", contentType = "heading") { SectionHeader(genre, action = "See all", onAction = { onBrowse(BrowseKind.GENRE, genre) }) }
-                        item(key = "rg$genre", contentType = "rail") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
-                    } else if (r.loading || genre !in r.genreRows && r.error == null) {
-                        item(key = "hg$genre", contentType = "heading") { SectionHeader(genre) }
-                        item(key = "pg$genre") { PlaceholderRail(scroll = scroll) }
-                    }
+                    val loading = r.loading || genre !in r.genreRows && r.error == null
+                    rail("g$genre", genre, r.genreRows[genre].orEmpty(), loading) { onBrowse(BrowseKind.GENRE, genre) }
                     continue
                 }
                 when (val section = row.section!!) {
@@ -378,13 +380,7 @@ fun DiscoverScreen(
                     else -> {
                         val kind = section.browseKind
                         val list = r.rows[kind].orEmpty().let { if (kind == BrowseKind.TRENDING) withoutHero(it, hero) else it }
-                        if (r.loading && list.isEmpty()) {
-                            item(key = "h$kind", contentType = "heading") { SectionHeader(kind.title) }
-                            item(key = "p$kind") { PlaceholderRail(scroll = scroll) }
-                        } else if (list.isNotEmpty()) {
-                            item(key = "h$kind", contentType = "heading") { SectionHeader(kind.title, action = "See all", onAction = { onBrowse(kind, null) }) }
-                            item(key = "r$kind", contentType = "rail") { PosterRail(list, state.titleLanguage, { onOpen(it.id) }, subtitle = ::metaLine, scroll = scroll) }
-                        }
+                        rail("$kind", kind.title, list, r.loading) { onBrowse(kind, null) }
                     }
                 }
             }

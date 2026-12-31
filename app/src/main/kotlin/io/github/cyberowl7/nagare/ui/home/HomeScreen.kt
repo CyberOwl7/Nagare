@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -156,7 +157,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     var dismissedContinue by rememberSaveable { mutableStateOf<Int?>(null) }
     val selection = remember { AnimeSelection() }
     // An empty library has no lists to name yet, only somewhere to start.
-    val hasShows = libraryVm.state.collectAsStateWithLifecycle().value.items.isNotEmpty()
+    val library = libraryVm.state.collectAsStateWithLifecycle()
+    val hasShows by remember { derivedStateOf { library.value.items.isNotEmpty() } }
 
     fun select(tab: HomeTab) {
         barVisible = true
@@ -239,7 +241,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
         val target = dragged
         dragged = null
         if (target != null) {
-            val page = settlePage(target.currentPage + target.currentPageOffsetFraction, dragStart, velocity, flingVelocity, target.pageCount)
+            val page = settlePage(target.position, dragStart, velocity, flingVelocity, target.pageCount)
             settle = scope.launch { target.animateScrollToPage(page) }
         }
     }
@@ -321,7 +323,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                         LibraryListsBar(
                             tabPages.currentPage,
                             onSelect = { selectPage(HomeTab.LIBRARY, it) },
-                            position = { tabPages.currentPage + tabPages.currentPageOffsetFraction },
+                            position = { tabPages.position },
                             sort = librarySort,
                             onSort = { librarySort = it },
                             vm = libraryVm,
@@ -337,6 +339,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
             }
 
             val tabItems = tabs.map { PillItem(it.icon, it.title) }
+            val tabBar = @Composable { PillTabBar(tabItems, pager.currentPage, ::selectOrTop, position = { pager.position }, showLabels = false) }
             // Top: the header row (the tab's name, its pages and its actions), and the tab bar when it's on top.
             val pages = pagesOf(current)
             val pageItems = pageItems(current)
@@ -351,7 +354,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
             ) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val nameMax = maxWidth * 0.4f
-                    val showName = pageItems.size <= 1 || maxWidth >= NAME_MIN_WIDTH * density.fontScale
+                    val showName = pageItems.isEmpty() || maxWidth >= NAME_MIN_WIDTH * density.fontScale
                     Row(
                         Modifier.heightIn(min = HEADER_SPACE - HEADER_PAD * 2),
                         verticalAlignment = Alignment.CenterVertically,
@@ -364,12 +367,12 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             )
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            if (pageItems.size > 1) {
+                            if (pageItems.isNotEmpty()) {
                                 PillTabBar(
                                     items = pageItems,
                                     selected = pages.currentPage,
                                     onSelect = { selectPage(current, it) },
-                                    position = { pages.currentPage + pages.currentPageOffsetFraction },
+                                    position = { pages.position },
                                     compact = true,
                                 )
                             }
@@ -395,7 +398,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 }
                 if (barAtTop) {
                     SlidingBar(!selection.active, top = true) {
-                        PillTabBar(tabItems, pager.currentPage, ::selectOrTop, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
+                        tabBar()
                     }
                 }
             }
@@ -427,7 +430,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                 }
                 if (!barAtTop) {
                     SlidingBar(!selection.active, top = false, Modifier.padding(top = 8.dp)) {
-                        PillTabBar(tabItems, pager.currentPage, ::selectOrTop, position = { pager.currentPage + pager.currentPageOffsetFraction }, showLabels = false)
+                        tabBar()
                     }
                 }
             }
@@ -435,7 +438,10 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     }
 }
 
-private val HomeTab.title: String
+/** Where the pager is, a swipe in progress included. */
+private val PagerState.position: Float get() = currentPage + currentPageOffsetFraction
+
+internal val HomeTab.title: String
     get() = when (this) {
         HomeTab.ACTIVITY -> "Activity"
         HomeTab.DISCOVER -> "Discover"
@@ -449,10 +455,10 @@ private val HomeTab.icon
         HomeTab.LIBRARY -> Icons.Filled.VideoLibrary
     }
 
+/** The pages of a tab that has several, for the header; Library's lists have a line of their own. */
 private fun pageItems(tab: HomeTab): List<PillItem> = when (tab) {
     HomeTab.ACTIVITY -> listOf(PillItem(Icons.Filled.PlayCircle, "Now"), PillItem(Icons.Filled.History, "History"))
-    HomeTab.DISCOVER -> listOf(PillItem(Icons.Filled.Explore, "Discover"))
-    HomeTab.LIBRARY -> listOf(PillItem(Icons.Filled.VideoLibrary, "Library")) // Its lists have a line of their own.
+    HomeTab.DISCOVER, HomeTab.LIBRARY -> emptyList()
 }
 
 /** A floating "continue watching" card: the latest show with episodes left, one tap to play. */

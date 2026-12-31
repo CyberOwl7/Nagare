@@ -7,6 +7,9 @@ import io.github.cyberowl7.nagare.core.model.StreamQuery
 import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.net.getString
+import io.github.cyberowl7.nagare.core.net.int
+import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
 import io.github.cyberowl7.nagare.core.net.stringList
 import kotlinx.serialization.json.Json
@@ -15,10 +18,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -72,13 +72,11 @@ class StremioAddonClient(private val http: OkHttpClient) {
         )
     }
 
-    suspend fun fetchStreams(addon: Addon, query: StreamQuery): List<Stream> {
-        val streams = fetchResource(addon, "stream", query)["streams"] as? JsonArray ?: return emptyList()
-        return streams.mapNotNull { (it as? JsonObject)?.let { obj -> parseStream(addon, obj) } }
-    }
+    suspend fun fetchStreams(addon: Addon, query: StreamQuery): List<Stream> =
+        fetchResource(addon, "stream", query).objects("streams").mapNotNull { parseStream(addon, it) }
 
     internal fun parseStream(addon: Addon, obj: JsonObject): Stream? {
-        val hints = obj["behaviorHints"] as? JsonObject
+        val hints = obj.obj("behaviorHints")
         val filename = hints?.string("filename")
         val name = obj.string("name") ?: addon.name
         // Newer addons put the long text in "description"; older ones in "title".
@@ -88,7 +86,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
             infoHash != null -> StreamSource.Torrent(
                 // Not a hex v1 hash (garbage, or base32): the engine can't open it.
                 infoHash = infoHash.lowercase().takeIf { StreamSource.isInfoHash(it) } ?: return null,
-                fileIdx = (obj["fileIdx"] as? JsonPrimitive)?.intOrNull,
+                fileIdx = obj.int("fileIdx"),
                 trackers = obj.stringList("sources").mapNotNull { src ->
                     src.takeIf { it.startsWith("tracker:") }?.removePrefix("tracker:")
                 },
@@ -98,7 +96,7 @@ class StremioAddonClient(private val http: OkHttpClient) {
             // at the app's own files.
             isWebUrl(obj.string("url")) -> StreamSource.Http(
                 url = obj.string("url")!!,
-                headers = ((hints?.get("proxyHeaders") as? JsonObject)?.get("request") as? JsonObject)
+                headers = hints?.obj("proxyHeaders")?.obj("request")
                     ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap()
                     ?: emptyMap(),
             )

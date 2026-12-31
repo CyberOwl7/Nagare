@@ -104,14 +104,14 @@ private class AmbientFrames {
     /** One capture at a time: a cancelled one's blur keeps running on [pixels] until it finishes. */
     private val busy = Mutex()
 
-    suspend fun capture(view: SurfaceView): Boolean = busy.withLock {
+    suspend fun capture(view: SurfaceView) = busy.withLock {
         val target = buffers[back]
         val result = suspendCancellableCoroutine { cont ->
             runCatching {
                 PixelCopy.request(view, target, { cont.resume(it) }, Handler(Looper.getMainLooper()))
             }.onFailure { cont.resume(PixelCopy.ERROR_UNKNOWN) }
         }
-        if (result != PixelCopy.SUCCESS) return@withLock false
+        if (result != PixelCopy.SUCCESS) return@withLock
         target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         // The CPU work, off the main thread. Only the arrays: the bitmaps stay on the main thread, where [release]
         // recycles them (cancelled here, it throws on the way back, before touching them).
@@ -124,7 +124,6 @@ private class AmbientFrames {
         target.setPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         front = target
         back = 1 - back
-        true
     }
 
     fun release() {
@@ -154,15 +153,15 @@ internal class AmbientBlur(private val w: Int, private val h: Int) {
         }
         repeat(3) {
             for (ch in channels) {
-                for (y in 0 until h) boxLine(ch, y * w, 1, w, radius, tmp)
-                for (x in 0 until w) boxLine(ch, x, w, h, radius, tmp)
+                for (y in 0 until h) boxLine(ch, y * w, 1, w, radius)
+                for (x in 0 until w) boxLine(ch, x, w, h, radius)
             }
         }
         for (i in argb.indices) argb[i] = (0xFF shl 24) or (r[i] shl 16) or (g[i] shl 8) or b[i]
     }
 
     /** A running-sum box blur along one line of [n] values starting at [start], [step] apart. */
-    private fun boxLine(ch: IntArray, start: Int, step: Int, n: Int, radius: Int, tmp: IntArray) {
+    private fun boxLine(ch: IntArray, start: Int, step: Int, n: Int, radius: Int) {
         for (i in 0 until n) tmp[i] = ch[start + i * step]
         val width = 2 * radius + 1
         var sum = 0

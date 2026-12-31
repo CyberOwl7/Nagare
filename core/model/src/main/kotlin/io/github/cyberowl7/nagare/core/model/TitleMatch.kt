@@ -134,19 +134,16 @@ class TitleQuery(raw: String) {
             q.length >= 3 && t.contains(q) -> 0.65
             else -> {
                 val allowed = allowedEdits(q.length)
-                if (allowed == 0) {
-                    0.0
-                } else {
-                    // A typo in the whole word, or in the part typed so far.
-                    val whole = editDistance(q, t, allowed)
-                    val prefix = if (t.length > q.length) editDistance(q, t.substring(0, q.length), allowed) else whole
-                    when {
-                        whole <= allowed -> 0.75 * (1 - whole.toDouble() / maxOf(q.length, t.length))
-                        prefix <= allowed -> 0.6 * (1 - prefix.toDouble() / q.length)
-                        else -> 0.0
-                    }
-                }
+                if (allowed == 0) 0.0 else near(q, t, allowed, whole = 0.75)
             }
+        }
+
+        /** [q] as [t] with at most [allowed] typos: of the whole of it (worth up to [whole]), or of the part typed so far. */
+        private fun near(q: String, t: String, allowed: Int, whole: Double): Double {
+            val edits = editDistance(q, t, allowed)
+            if (edits <= allowed) return whole * (1 - edits.toDouble() / maxOf(q.length, t.length))
+            val prefixEdits = if (t.length > q.length) editDistance(q, t.substring(0, q.length), allowed) else edits
+            return if (prefixEdits <= allowed) 0.6 * (1 - prefixEdits.toDouble() / q.length) else 0.0
         }
 
         /** "aot" for "Attack on Titan", "kny" for "Kimetsu no Yaiba". */
@@ -164,14 +161,7 @@ class TitleQuery(raw: String) {
         private fun typo(q: Form, t: Form): Double {
             val qc = q.compact
             if (qc.length < 4) return 0.0
-            val allowed = allowedEdits(qc.length) + qc.length / 10
-            val whole = editDistance(qc, t.compact, allowed)
-            val prefix = if (t.compact.length > qc.length) editDistance(qc, t.compact.substring(0, qc.length), allowed) else whole
-            return when {
-                whole <= allowed -> 0.7 * (1 - whole.toDouble() / maxOf(qc.length, t.compact.length))
-                prefix <= allowed -> 0.6 * (1 - prefix.toDouble() / qc.length)
-                else -> 0.0
-            }
+            return near(qc, t.compact, allowedEdits(qc.length) + qc.length / 10, whole = 0.7)
         }
 
         private fun allowedEdits(length: Int): Int = when {

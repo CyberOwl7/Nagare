@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.ui.activity
 
 import com.google.common.truth.Truth.assertThat
+import io.github.cyberowl7.nagare.ui.components.formatTenths
 import org.junit.Test
 
 class HistoryStatsFormatTest {
@@ -13,8 +14,8 @@ class HistoryStatsFormatTest {
 
     @Test
     fun `pace drops a zero tenth`() {
-        assertThat(formatPerWeek(2.0)).isEqualTo("2")
-        assertThat(formatPerWeek(1.5)).isEqualTo("1.5")
-        assertThat(formatPerWeek(0.25)).isEqualTo("0.3")
+        assertThat(formatTenths(2.0)).isEqualTo("2")
+        assertThat(formatTenths(1.5)).isEqualTo("1.5")
+        assertThat(formatTenths(0.25)).isEqualTo("0.3")
     }
 }

@@ -9,6 +9,7 @@ import io.github.cyberowl7.nagare.core.net.bool
 import io.github.cyberowl7.nagare.core.net.getString
 import io.github.cyberowl7.nagare.core.net.int
 import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -99,18 +100,16 @@ class AnimeToshoClient(
     suspend fun tracks(release: SubtitleRelease, numbers: Set<Int>): List<SubtitleTrack> {
         val url = feed.newBuilder().addQueryParameter("show", "torrent").addQueryParameter("id", "${release.id}").build()
         val root = parse(http.getString(url)) as? JsonObject ?: return emptyList()
-        val files = (root["files"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val files = root.objects("files")
         val batch = files.size > 1
         val chosen = if (batch) files.filter { EpisodeNumberParser.parse(it.name.substringAfterLast('/')) in numbers } else files
         val sure = !batch || chosen.size == 1 && numbers.size == 1
         // A release of one file has its tracks beside the file instead of in it since late 2026.
-        val beside = if (batch) emptyList() else attachments(root).mapNotNull { track(release, chosen.firstOrNull()?.name ?: release.title, sure, it) }
-        return (beside + chosen.flatMap { file -> attachments(file).mapNotNull { track(release, file.name, sure, it) } }).distinctBy { it.url }
+        val beside = if (batch) emptyList() else root.objects("attachments").mapNotNull { track(release, chosen.firstOrNull()?.name ?: release.title, sure, it) }
+        return (beside + chosen.flatMap { file -> file.objects("attachments").mapNotNull { track(release, file.name, sure, it) } }).distinctBy { it.url }
     }
 
     private val JsonObject.name: String get() = string("filename").orEmpty()
-
-    private fun attachments(o: JsonObject): List<JsonObject> = (o["attachments"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
     private fun track(release: SubtitleRelease, fileName: String, sure: Boolean, o: JsonObject): SubtitleTrack? {
         val info = o.obj("info") ?: return null

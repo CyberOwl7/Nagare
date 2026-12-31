@@ -229,7 +229,7 @@ class PieceReader(
             f.seek(start)
             f.readFully(bytes)
         }
-        val actual = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+        val actual = MessageDigest.getInstance("SHA-1").digest(bytes).toHexString()
         if (actual.equals(expectedHex, ignoreCase = true)) null
         else "${bytes.count { it == 0.toByte() }} of ${bytes.size} bytes are zero, first at ${bytes.indexOfFirst { it == 0.toByte() }}"
     } catch (e: IOException) {

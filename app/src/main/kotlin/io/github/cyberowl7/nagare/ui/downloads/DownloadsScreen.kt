@@ -17,8 +17,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,13 +41,13 @@ import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.player.PlaybackRequest
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.ListHeading
 import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.ShowRow
-import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import java.util.UUID
 import javax.inject.Inject
@@ -227,23 +225,17 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
     }
 
     deleting?.let { d ->
-        SlideAlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete download?") },
-            text = {
-                val what = if (d.othersInTorrent == 0) "${d.entry.title} (${formatBytes(d.bytes)}) is deleted"
-                else "${d.entry.title} comes in one download with ${d.othersInTorrent} other " +
-                    "episode${if (d.othersInTorrent == 1) "" else "s"} listed here: all of it (${formatBytes(d.torrentBytes)}) is deleted"
-                Text("$what from this device. Watching it later streams it again.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    vm.delete(d) { ok -> if (!ok) Toast.makeText(context, "It's in use right now; try again after watching", Toast.LENGTH_LONG).show() }
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
-        )
+        val what = if (d.othersInTorrent == 0) "${d.entry.title} (${formatBytes(d.bytes)}) is deleted"
+        else "${d.entry.title} comes in one download with ${d.othersInTorrent} other " +
+            "episode${if (d.othersInTorrent == 1) "" else "s"} listed here: all of it (${formatBytes(d.torrentBytes)}) is deleted"
+        ConfirmDialog(
+            title = "Delete download?",
+            text = "$what from this device. Watching it later streams it again.",
+            confirm = "Delete",
+            onDismiss = { deleting = null },
+        ) {
+            vm.delete(d) { ok -> if (!ok) Toast.makeText(context, "It's in use right now; try again after watching", Toast.LENGTH_LONG).show() }
+        }
     }
 }
 

@@ -33,6 +33,7 @@ import io.github.cyberowl7.nagare.core.model.NetworkProfile
 import io.github.cyberowl7.nagare.core.model.SpeedSample
 import io.github.cyberowl7.nagare.core.sources.SpeedTestClient
 import io.github.cyberowl7.nagare.net.SpeedTestState
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
@@ -154,12 +155,12 @@ fun NetworksScreen(onBack: () -> Unit, vm: NetworksViewModel = hiltViewModel()) 
     }
 
     if (confirmTest) {
-        SlideAlertDialog(
-            onDismissRequest = { confirmTest = false },
-            title = { Text("Test on a metered network?") },
-            text = { Text("The test moves about ${(SpeedTestClient.DOWNLOAD_BUDGET + SpeedTestClient.UPLOAD_BUDGET) / 1_000_000} MB, which counts towards your data plan.") },
-            confirmButton = { TextButton(onClick = { confirmTest = false; vm.runTest() }) { Text("Test") } },
-            dismissButton = { TextButton(onClick = { confirmTest = false }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Test on a metered network?",
+            text = "The test moves about ${(SpeedTestClient.DOWNLOAD_BUDGET + SpeedTestClient.UPLOAD_BUDGET) / 1_000_000} MB, which counts towards your data plan.",
+            confirm = "Test",
+            onDismiss = { confirmTest = false },
+            onConfirm = { vm.runTest() },
         )
     }
     editing?.let { p -> EditNetwork(p, onDismiss = { editing = null }, onRename = { vm.rename(p.id, it) }, onForget = { vm.forget(p.id) }) }
