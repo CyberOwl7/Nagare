@@ -3,6 +3,45 @@
 All notable changes to Nagare. Entries are collected from `changelog.d/` fragments at release time
 (`Publish release`, i.e. `scripts/run.ps1 publish`); don't edit this file on a branch.
 
+## 0.7.32 - 2026-12-31
+
+### Added
+- "Skip opening" for episodes whose opening isn't marked in the video or on AniSkip: tap it as the opening starts and it jumps 1:25 ahead, with Undo. It only shows together with the player's controls, in the first six minutes, and not with skipping set to Off.
+- Downloaded episodes play straight from disk without looking for streams first, so they start at once and also play offline, or on mobile data with torrents set to Wi-Fi only.
+- Deleting one downloaded episode of a season torrent leaves the season's other episodes alone.
+
+### Changed
+- The player's controls appear and disappear much faster. A tap hides them at once instead of waiting to see whether a second one comes, showing them waits less, the fades are shorter, and untouched they go after 3 seconds instead of 4.
+- Schedule: today loads and shows first. With "All shows" on, the coming days fill in after it instead of everything
+  waiting for the whole week, and if they fail to load, today stays and they can be tried again.
+- Episodes you download yourself stay until you delete them. They no longer count towards the episode cache limit, which still covers automatic downloads and what streaming keeps; what isn't a download goes first.
+- Three episodes download at a time instead of a whole season at once, so the first ones are ready sooner.
+- Downloads moved out of the folder Android empties when storage runs low. What's already on the phone moves along.
+- Refreshing the stream sources asks them all at once, so one that doesn't answer no longer holds up the others.
+
+### Fixed
+- On phones with a camera cut-out, the play and seek buttons, messages and loading screen were off the middle of the picture
+- The buffering spinner and the unlock button are now exactly in the middle, and a torrent's buffering numbers no longer cover the seek buttons
+- Schedule: it no longer says "Nothing airs today" while it is still checking what aired earlier today.
+- Schedule: with "All shows" on, shows airing at exactly midnight today were left out.
+- Downloading a long season deleted its earlier episodes once it was past the cache limit.
+- Several downloads together could fill the storage, as each checked the free space without counting the others.
+- A download interrupted by Nagare being closed fetched again what it already had.
+- Opening a kept episode of a season torrent could re-check the whole torrent first.
+- Half-fetched episodes counted at their full size towards the cache limit and in "Episodes on disk".
+- Streams left behind by a crash stayed on disk; they're deleted after a day.
+- A long direct (debrid) stream could fill the storage; its oldest part now makes room.
+- Rewatching: an episode left shortly before its ending keeps its place and stays in Continue watching, instead of starting over.
+- An episode opened again in its last seconds goes on a little earlier, so that it's marked as watched at its end.
+- A video too short to be the episode goes on where it was after a lost connection, instead of from its start.
+- "Prefer faithful translations" no longer replaces subtitles in other languages when no subtitle language is set, nor picks another language's track with honorifics.
+- A faithful translation timed for the TV broadcast is no longer taken as fitting a Blu-ray whose file name doesn't say it is one.
+- Searching for a faithful translation again after part of the search failed looks everywhere again, instead of repeating the incomplete answer.
+- Torrents: other devices on your home network that have the same torrent are now found on phones that ignore their
+  announcements to save battery.
+- Torrents: after moving to another network (from mobile data to Wi-Fi, for example), finding peers works on the new one
+  without restarting the app.
+
 ## 0.7.31 - 2026-12-27
 
 ### Added
