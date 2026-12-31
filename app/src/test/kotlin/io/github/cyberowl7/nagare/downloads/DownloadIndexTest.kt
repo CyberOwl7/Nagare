@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
+import io.github.cyberowl7.nagare.core.data.di.DataModule
+import io.github.cyberowl7.nagare.player.PlaybackRequest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -37,5 +39,31 @@ class DownloadIndexTest {
         index.prune { it != "b".repeat(40) }
         assertThat(index.entries.first()).isEmpty()
         assertThat(DownloadIndex(AutoBackups(context)).entries.first()).isEmpty()
+    }
+
+    @Test
+    fun `an entry from before downloads kept their stream still reads, and a new one keeps it`() = runTest {
+        val old = """[{"infoHash":"${"c".repeat(40)}","anilistId":7,"episode":3,"title":"Show","sizeBytes":1,"downloadedAt":2}]"""
+        java.io.File(context.filesDir, "downloads.json").writeText(old)
+        val index = DownloadIndex(AutoBackups(context))
+        val entry = index.entries.first().single()
+        assertThat(entry.request).isNull()
+        assertThat(entry.asked).isNull()
+
+        val request = PlaybackRequest(7, 4, "Show", "bt:${"d".repeat(40)}:2", infoHash = "d".repeat(40), fileIdx = 2)
+        index.record(entry('d', 4).copy(request = request, asked = true))
+        assertThat(DownloadIndex(AutoBackups(context)).entries.first().last().request).isEqualTo(request)
+    }
+
+    @Test
+    fun `kept torrents move out of the cache folder, also when some are there already`() {
+        val from = java.io.File(context.cacheDir, "torrents")
+        val to = java.io.File(context.noBackupFilesDir, "torrents")
+        java.io.File(from, "one").mkdirs()
+        DataModule.moveTorrents(from, to)
+        java.io.File(from, "two").mkdirs()
+        DataModule.moveTorrents(from, to)
+        assertThat(to.list()!!.toList()).containsExactly("one", "two")
+        assertThat(from.exists()).isFalse()
     }
 }

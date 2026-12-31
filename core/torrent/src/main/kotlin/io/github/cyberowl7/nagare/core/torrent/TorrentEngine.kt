@@ -174,6 +174,8 @@ class TorrentEngine(
      * network are only worth listening for in between. Called under a lock, so it mustn't call the engine or throw.
      */
     private val onTorrentsPresent: (Boolean) -> Unit = {},
+    /** What a file takes on disk. A half-fetched one is as long as the whole episode, with holes that take nothing. */
+    private val sizeOnDisk: (File) -> Long = File::length,
 ) {
     // A failure in background work (a removal or preload hitting an invalid handle or a full disk) is logged: with
     // no handler, an uncaught exception here would crash the app in the middle of an episode.
@@ -227,6 +229,8 @@ class TorrentEngine(
     internal var preloadTtlMs: Long = PRELOAD_TTL_MS
     /** How long a whole preload may take to complete; shorter in tests. */
     internal var wholePreloadMaxMs: Long = WHOLE_PRELOAD_MAX_MS
+    /** How often a download writes down which pieces it has; shorter in tests. */
+    internal var savePiecesEveryMs: Long = SAVE_PIECES_MS
 
     /** The running session's download and upload limits in bytes per second, for tests. */
     internal fun rateLimits(): Pair<Int, Int>? =
@@ -431,6 +435,8 @@ class TorrentEngine(
      * Opens [source] for streaming [episode] and returns once the file is known and served.
      * Only one torrent streams at a time; opening another closes the previous one.
      * [resumeAt] is the share of the play time where playback will start (0 to 1), when it resumes partway.
+     * With [diskOnly] the torrent stays paused and nothing is sent or fetched for it: for an episode that's whole on
+     * disk ([isOnDisk]) on a network torrents mustn't use. It fails if something of it is missing after all.
      */
     suspend fun open(
         source: StreamSource.Torrent,
@@ -438,11 +444,12 @@ class TorrentEngine(
         displayName: String?,
         metadataTimeoutMs: Long = 90_000,
         resumeAt: Double? = null,
+        diskOnly: Boolean = false,
     ): TorrentStream {
         var opened: TorrentStream? = null
         try {
             return withContext(Dispatchers.IO) {
-                openOnIo(source, episode, displayName, metadataTimeoutMs, resumeAt).also { opened = it }
+                openOnIo(source, episode, displayName, metadataTimeoutMs, resumeAt, diskOnly).also { opened = it }
             }
         } catch (e: CancellationException) {
             // Cancelled just as the stream became ready: nobody will play or close it, so don't leave it streaming.
@@ -457,6 +464,7 @@ class TorrentEngine(
         displayName: String?,
         metadataTimeoutMs: Long,
         resumeAt: Double?,
+        diskOnly: Boolean,
     ): TorrentStream {
         val openedAt = System.currentTimeMillis()
         val hash = source.validHash ?: throw failOpen(IOException("Not a torrent info hash: ${source.infoHash}"), "")
@@ -509,7 +517,7 @@ class TorrentEngine(
             preloaded?.job?.cancel()
 
             return try {
-                stream(handle, dir, hash, source, episode, openedAt, resumeAt, keptBefore)
+                stream(handle, dir, hash, source, episode, openedAt, resumeAt, keptBefore, diskOnly)
             } catch (e: Exception) {
                 // Metadata arrived, but there's nothing to play in it: don't leave the whole torrent downloading.
                 leaveSession(hash, opening, keepFiles = keepOnFailure)
@@ -541,10 +549,17 @@ class TorrentEngine(
         openedAt: Long,
         resumeAt: Double?,
         keptBefore: Boolean,
+        diskOnly: Boolean,
     ): TorrentStream {
         val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
         val storage = info.files()
         val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
+
+        if (diskOnly) {
+            // Not auto-managed: the queue would resume it.
+            handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+            handle.pause()
+        }
 
         // Only the chosen file is downloaded, in order; its first and last pieces first (container headers and indexes).
         val priorities = onlyFile(storage.numFiles(), file.index)
@@ -556,7 +571,13 @@ class TorrentEngine(
         handle.prioritizePieces(wholeFile(info, file.index))
         handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         handle.setDownloadLimit(0) // a preload held back while another torrent played keeps its limit otherwise
-        handle.resume()
+        if (diskOnly) {
+            // Just added, libtorrent is still looking over the files.
+            val whole = withTimeoutOrNull(DISK_CHECK_TIMEOUT_MS) { while (handle.doneBytes(file.index) < file.size) delay(20) }
+            if (whole == null) throw IOException("This episode isn't complete on this device, and torrents are set to Wi-Fi only")
+        } else {
+            handle.resume()
+        }
 
         // The pieces the player reads before the first frame, in the order it reads them: resuming, also the resume point's.
         val offset = storage.fileOffset(file.index)
@@ -669,7 +690,13 @@ class TorrentEngine(
                     // A hybrid v1/v2 torrent's metadata carries both hashes; the magnet only the v1 one.
                     params.swig().setInfo_hashes(info.swig().info_hashes())
                     // Pieces kept from an earlier run: libtorrent only checks the files' sizes instead of hashing them all.
-                    loadHavePieces(hash, info.numPieces())?.let { params.swig().set_have_pieces(it) }
+                    loadHavePieces(hash, info.numPieces())?.let { have ->
+                        params.swig().set_have_pieces(have)
+                        // Pieces of an episode that isn't wanted are in the part file, and its own file is missing. Unless
+                        // told so, libtorrent takes that for damage and hashes the whole torrent before it starts.
+                        val files = info.files()
+                        params.filePriorities(Array(files.numFiles()) { if (File(dir, files.filePath(it)).isFile) Priority.DEFAULT else Priority.IGNORE })
+                    }
                     val error = error_code()
                     val added = session.swig().add_torrent(params.swig(), error)
                     if (!error.failed() && added.is_valid) return TorrentHandle(added).also { settle(hash, waiter) }
@@ -734,17 +761,29 @@ class TorrentEngine(
                 any = true
             }
             val file = haveFile(hash)
-            if (any) file.writeBytes(intBytes(n) + bits) else file.delete()
+            if (any) writeHavePieces(file, n, bits) else file.delete()
         }
     }
 
-    private fun loadHavePieces(hash: String, numPieces: Int): bitfield? = runCatching {
-        val bytes = haveFile(hash).takeIf { it.isFile }?.readBytes() ?: return null
-        if (bytes.size != 4 + (numPieces + 7) / 8 || readInt(bytes) != numPieces) return null
-        bitfield(numPieces, false).apply {
-            for (p in 0 until numPieces) if ((bytes[4 + p / 8].toInt() and (0x80 ushr (p % 8))) != 0) set_bit(p)
-        }
+    /** Written aside and moved into place: cut short (the app killed), the list would be lost, and the pieces with it. */
+    private fun writeHavePieces(file: File, numPieces: Int, bits: ByteArray) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeBytes(intBytes(numPieces) + bits)
+        if (!tmp.renameTo(file)) throw IOException("Couldn't save which pieces are on disk")
+    }
+
+    /** The saved piece list of [hash], a bit per piece from the first byte's highest; null if there's none that fits. */
+    private fun readHavePieces(hash: String, numPieces: Int): ByteArray? = runCatching {
+        haveFile(hash).takeIf { it.isFile }?.readBytes()
+            ?.takeIf { it.size == 4 + (numPieces + 7) / 8 && readInt(it) == numPieces }
+            ?.copyOfRange(4, 4 + (numPieces + 7) / 8)
     }.getOrNull()
+
+    private fun ByteArray.hasPiece(p: Int) = (this[p / 8].toInt() and (0x80 ushr (p % 8))) != 0
+
+    private fun loadHavePieces(hash: String, numPieces: Int): bitfield? = readHavePieces(hash, numPieces)?.let { bits ->
+        runCatching { bitfield(numPieces, false).apply { for (p in 0 until numPieces) if (bits.hasPiece(p)) set_bit(p) } }.getOrNull()
+    }
 
     private fun intBytes(v: Int): ByteArray = ByteBuffer.allocate(4).putInt(v).array()
     private fun readInt(b: ByteArray) = ByteBuffer.wrap(b).int
@@ -782,7 +821,8 @@ class TorrentEngine(
                 tmp.writeBytes(bytes)
                 tmp.renameTo(file)
                 // Keep the most recent ones only.
-                file.parentFile?.listFiles { f -> f.name.endsWith(".torrent") }
+                // Those of torrents on disk stay whatever their age: without it an episode doesn't play offline.
+                file.parentFile?.listFiles { f -> f.name.endsWith(".torrent") && !haveFile(f.name.removeSuffix(".torrent")).isFile }
                     ?.sortedByDescending { it.lastModified() }
                     ?.drop(MAX_SAVED_METADATA)
                     ?.forEach { it.delete() }
@@ -792,9 +832,12 @@ class TorrentEngine(
 
     /**
      * Downloads [source]'s file for [episode] whole, in the background, and keeps it on disk (within the cache
-     * limit), so playing it later starts at once and needs no peers. Pieces are fetched rarest first, which fills a
+     * limit, unless [asked]), so playing it later starts at once and needs no peers. Pieces are fetched rarest first, which fills a
      * whole file fastest. From the moment another torrent starts opening until its stream closes, the download
      * pauses so the stream gets the bandwidth, and it resumes as soon as the stream is gone.
+     *
+     * [asked]: the user asked for this one, so once complete it stays until they delete it. The others go by the cache
+     * limit, after everything that isn't a download.
      *
      * Returns true once the file is complete, false when it can't go on now: the torrent is streaming or already
      * downloading, or the user started watching it meanwhile ([open] takes the torrent over); try again later.
@@ -805,6 +848,7 @@ class TorrentEngine(
         episode: Int?,
         displayName: String?,
         metadataTimeoutMs: Long = DOWNLOAD_METADATA_TIMEOUT_MS,
+        asked: Boolean = false,
         onProgress: (DownloadProgress) -> Unit = {},
     ): Boolean = withContext(Dispatchers.IO) {
         val hash = source.validHash ?: throw IOException("Not a torrent info hash: ${source.infoHash}")
@@ -835,7 +879,11 @@ class TorrentEngine(
             val info = handle.torrentFile() ?: throw IOException("Torrent metadata missing")
             val file = selectFile(info, source, episode) ?: throw IOException("Torrent has no playable file")
             // Checked before fetching: a full disk would otherwise stop libtorrent with a file error part way.
-            if (!fitsOnDisk(hash, handle, file.index, file.size)) {
+            // What was merely kept from streaming makes way for it.
+            if (!reserveSpace(hash, download, handle, file.index, file.size)) {
+                makeRoom(MIN_FREE_BYTES + file.size - handle.doneBytes(file.index) + reservedElsewhere(hash) - dir.usableSpace)
+            }
+            if (!reserveSpace(hash, download, handle, file.index, file.size)) {
                 throw NotEnoughSpaceException("Not enough free space for ${file.size / (1L shl 20)} MB (keeping ${MIN_FREE_BYTES shr 30} GB free)")
             }
             synchronized(claimLock) {
@@ -849,6 +897,8 @@ class TorrentEngine(
             }
             var paused: Boolean? = null
             val watch = DownloadWatch(DOWNLOAD_STALL_MS, System.currentTimeMillis())
+            var savedAt = System.nanoTime()
+            var savedBytes = -1L
             while (owns(hash, download)) {
                 val seen = streamChanges.value
                 val yielding = yieldsToStream(hash)
@@ -859,9 +909,18 @@ class TorrentEngine(
                 val done = handle.doneBytes(file.index)
                 val st = handle.status()
                 onProgress(DownloadProgress(done, file.size, if (yielding) 0 else st.downloadPayloadRate().toLong(), st.numPeers(), yielding))
+                download.reserved = (file.size - done).coerceAtLeast(0)
                 if (done >= file.size) {
+                    markDownload(dir, asked)
                     dir.setLastModified(System.currentTimeMillis())
                     return@withContext true
+                }
+                // The pieces so far are also written down now and then: what a run got before the app was killed was
+                // downloaded again, as only a torrent that left the session had its list saved.
+                if (done != savedBytes && System.nanoTime() - savedAt >= savePiecesEveryMs * 1_000_000) {
+                    saveHavePieces(hash, handle)
+                    savedAt = System.nanoTime()
+                    savedBytes = done
                 }
                 // libtorrent stops a torrent on a disk or file error and waits; so would this loop, until the worker
                 // was stopped. The pieces so far stay for the next attempt.
@@ -897,7 +956,10 @@ class TorrentEngine(
     }
 
     /** A torrent [download] is fetching whole. [open] takes it over when the user starts watching it. */
-    private class Download : Owner
+    private class Download : Owner {
+        /** What it still has to write: other downloads can't count on that space. */
+        @Volatile var reserved = 0L
+    }
 
     /**
      * Fetches an episode the user is likely to play next (the next episode on a show page, or the one after the
@@ -1029,8 +1091,21 @@ class TorrentEngine(
     private fun fitsOnDisk(hash: String, handle: TorrentHandle, fileIndex: Int, bytes: Long): Boolean {
         val dir = File(saveDir, hash).apply { mkdirs() }
         val have = runCatching { handle.doneBytes(fileIndex) }.getOrDefault(0L)
-        return dir.usableSpace - (bytes - have).coerceAtLeast(0) >= MIN_FREE_BYTES
+        return dir.usableSpace - reservedElsewhere(hash) - (bytes - have).coerceAtLeast(0) >= MIN_FREE_BYTES
     }
+
+    /** What downloads of other torrents than [hash] still have to write. */
+    private fun reservedElsewhere(hash: String): Long =
+        synchronized(claimLock) { owners.entries.sumOf { (h, o) -> if (h != hash && o is Download) o.reserved else 0L } }
+
+    /**
+     * Whether the file fits ([fitsOnDisk]); then [download] has the space it still needs set aside. In one step: episodes
+     * queued together each saw the same free space, and filled the disk between them.
+     */
+    private fun reserveSpace(hash: String, download: Download, handle: TorrentHandle, fileIndex: Int, bytes: Long): Boolean =
+        synchronized(claimLock) {
+            fitsOnDisk(hash, handle, fileIndex, bytes).also { if (it) download.reserved = bytes }
+        }
 
     /** Whether a preload of [hash] should hold back: another torrent is opening, or playing and still downloading. */
     private fun preloadYields(hash: String): Boolean = synchronized(claimLock) {
@@ -1198,16 +1273,71 @@ class TorrentEngine(
         val done = CompletableDeferred<Unit>()
     }
 
-    /** Deletes the oldest kept torrents until the cache fits [TorrentSettings.cacheLimitBytes]; not those in use. */
+    /**
+     * Deletes kept torrents until they fit [TorrentSettings.cacheLimitBytes], the oldest first: what streaming left
+     * behind before downloads. Not those in use, nor downloads the user asked for, which don't count towards the
+     * limit either: the episodes of a season deleted each other once it was past the limit.
+     */
     fun trimCache() {
-        val inUse = inUseHashes()
-        val dirs = saveDir.listFiles()?.filter { it.isDirectory && it.name !in inUse } ?: return
+        val dirs = unusedDirs().filter { downloadMark(it) != Mark.ASKED }
         val sizes = dirs.associateWith { it.treeSize() }
         var total = sizes.values.sum()
-        for (dir in dirs.sortedBy { it.lastModified() }) {
+        for (dir in dirs.sortedWith(compareBy({ downloadMark(it) != null }, { it.lastModified() }))) {
             if (total <= settings.cacheLimitBytes) break
             if (deleteUnclaimed(dir)) total -= sizes.getValue(dir)
         }
+    }
+
+    /** Deletes what isn't a download, oldest first, until [bytes] are freed; nothing if all of it wouldn't be enough. */
+    private fun makeRoom(bytes: Long) {
+        val sizes = unusedDirs().filter { downloadMark(it) == null }.associateWith { it.treeSize() }
+        if (sizes.values.sum() < bytes) return
+        var left = bytes
+        for (dir in sizes.keys.sortedBy { it.lastModified() }) {
+            if (left <= 0) return
+            if (deleteUnclaimed(dir)) left -= sizes.getValue(dir)
+        }
+    }
+
+    /**
+     * Once, as the app starts: deletes what a killed process left behind, which nothing else would. That's folders
+     * being deleted, and those without a piece list (streams that were never closed) after a day; then trims.
+     */
+    fun tidy(settings: TorrentSettings) {
+        applySettings(settings)
+        val before = System.currentTimeMillis() - LEFTOVER_MS
+        unusedDirs(deleting = true).forEach { dir ->
+            if (dir.name.endsWith(DELETING_SUFFIX) || !haveFile(dir.name).isFile && dir.lastModified() < before) deleteUnclaimed(dir)
+        }
+        trimCache()
+    }
+
+    private fun unusedDirs(deleting: Boolean = false): List<File> {
+        val inUse = inUseHashes()
+        return saveDir.listFiles().orEmpty().filter { it.isDirectory && it.name !in inUse && (deleting || !it.name.endsWith(DELETING_SUFFIX)) }
+    }
+
+    /** What kind of download a torrent's folder holds. */
+    private enum class Mark { AUTOMATIC, ASKED }
+
+    private fun downloadMark(dir: File): Mark? =
+        runCatching { File(dir, MARK_FILE).takeIf { it.isFile }?.readText()?.let { t -> Mark.entries.firstOrNull { it.name == t } } }.getOrNull()
+
+    /** A batch with one episode the user asked for stays, whatever else is in it. */
+    private fun markDownload(dir: File, asked: Boolean) {
+        if (downloadMark(dir) == Mark.ASKED) return
+        runCatching { File(dir, MARK_FILE).writeText((if (asked) Mark.ASKED else Mark.AUTOMATIC).name) }
+            .onFailure { DebugLog.error("torrent", "couldn't mark a download", it) }
+    }
+
+    /** Keeps what's on disk of torrent [hash] as a download the user asked for: one from before they were told apart. */
+    fun keepDownload(hash: String) {
+        cacheDir(hash)?.let { markDownload(it, asked = true) }
+    }
+
+    /** Torrent [hash] is no download any more (its episode was downloaded from another one): the cache limit may take it. */
+    fun forgetDownload(hash: String) {
+        cacheDir(hash)?.let { File(it, MARK_FILE).delete() }
     }
 
     /** Deletes everything except torrents in use: opening, streaming, preloading, downloading or leaving the session. */
@@ -1237,6 +1367,77 @@ class TorrentEngine(
         return dir.name !in inUseHashes() && deleteUnclaimed(dir)
     }
 
+    /** Whether [source]'s file for [episode] is on disk whole, by the pieces written down when it was last let go. */
+    fun isOnDisk(source: StreamSource.Torrent, episode: Int?): Boolean {
+        val hash = source.validHash ?: return false
+        if (!haveFile(hash).isFile) return false // before any native code
+        val info = loadMetadata(hash) ?: return false
+        val file = selectFile(info, source, episode) ?: return false
+        val bits = readHavePieces(hash, info.numPieces()) ?: return false
+        return File(File(saveDir, hash), info.files().filePath(file.index)).length() == file.size &&
+            piecesOf(info, file).all { bits.hasPiece(it) }
+    }
+
+    private fun piecesOf(info: TorrentInfo, file: TorrentFile): IntRange {
+        val offset = info.files().fileOffset(file.index)
+        return (offset / info.pieceLength()).toInt()..((offset + file.size - 1) / info.pieceLength()).toInt()
+    }
+
+    /**
+     * Deletes [source]'s file for [episode] and leaves the torrent's other episodes as they are. False when the torrent
+     * is in use, or isn't known well enough to tell its files apart, and all of it stays.
+     *
+     * The pieces the file shares with the ones next to it hold those files' first or last bytes too, and count only
+     * whole: they stay, in a file as long as the old one that is otherwise a hole. Shorter, libtorrent would distrust
+     * the whole torrent and hash all of it.
+     */
+    fun deleteEpisode(source: StreamSource.Torrent, episode: Int?): Boolean {
+        val hash = source.validHash ?: return false
+        val dir = cacheDir(hash) ?: return true
+        if (hash in inUseHashes()) return false
+        val info = loadMetadata(hash) ?: return false
+        val file = selectFile(info, source, episode) ?: return false
+        val pieces = piecesOf(info, file)
+        val offset = info.files().fileOffset(file.index)
+        val length = info.pieceLength().toLong()
+        val shared = buildList {
+            if (offset % length != 0L) add(pieces.first)
+            if ((offset + file.size) % length != 0L && offset + file.size < info.totalSize()) add(pieces.last)
+        }.distinct()
+        // Under the lock, so nothing opens the torrent meanwhile; it copies two pieces at most.
+        return synchronized(claimLock) {
+            if (owners.containsKey(hash)) return false
+            val bits = readHavePieces(hash, info.numPieces()) ?: return false
+            val old = File(dir, info.files().filePath(file.index))
+            val new = File(old.path + DELETING_SUFFIX)
+            try {
+                if (old.isFile) {
+                    RandomAccessFile(old, "r").use { from ->
+                        RandomAccessFile(new, "rw").use { to ->
+                            to.setLength(file.size)
+                            for (p in shared) if (bits.hasPiece(p)) {
+                                val start = (p * length - offset).coerceAtLeast(0)
+                                val part = ByteArray((((p + 1) * length - offset).coerceAtMost(file.size) - start).toInt())
+                                from.seek(start)
+                                from.readFully(part)
+                                to.seek(start)
+                                to.write(part)
+                            }
+                        }
+                    }
+                }
+                // The list first: killed in between, the episode is only fetched again, not taken for whole.
+                for (p in pieces) if (p !in shared) bits[p / 8] = (bits[p / 8].toInt() and (0x80 ushr (p % 8)).inv()).toByte()
+                writeHavePieces(haveFile(hash), info.numPieces(), bits)
+                !old.isFile || new.renameTo(old)
+            } catch (e: IOException) {
+                new.delete()
+                DebugLog.error("torrent", "couldn't delete one episode of $hash", e)
+                false
+            }
+        }
+    }
+
     /**
      * Deletes [dir] in [saveDir], a torrent's that wasn't in use a moment ago; false when it has been claimed since.
      * Checked again and moved aside under the claim lock, so a download or stream claiming the torrent now either
@@ -1255,7 +1456,7 @@ class TorrentEngine(
         return true
     }
 
-    private fun File.treeSize(): Long = walkBottomUp().filter(File::isFile).sumOf(File::length)
+    private fun File.treeSize(): Long = walkBottomUp().filter(File::isFile).sumOf { sizeOnDisk(it) }
 
     /** Bytes of file [file] on disk, in whole verified pieces. */
     private fun TorrentHandle.doneBytes(file: Int): Long = fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file) ?: 0L
@@ -1406,6 +1607,12 @@ class TorrentEngine(
         /** File priorities normally apply within milliseconds; don't hold a stream back if that's never seen. */
         const val FILE_PRIORITY_TIMEOUT_MS = 1_000L
         const val HAVE_FILE = ".nagare-pieces"
+        /** Marks a folder as a finished download, and whose idea it was ([Mark]). */
+        const val MARK_FILE = ".nagare-download"
+        const val SAVE_PIECES_MS = 30_000L
+        /** How old a stream's leftovers are before [tidy] deletes them. */
+        const val LEFTOVER_MS = 24 * 60 * 60_000L
+        const val DISK_CHECK_TIMEOUT_MS = 5_000L
         const val MAX_SAVED_METADATA = 300
         /** libtorrent's `write_flags::allow_missing_piece_layer`. */
         const val ALLOW_MISSING_PIECE_LAYER = 1

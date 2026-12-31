@@ -19,6 +19,8 @@ import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.launcher.ContinueRefreshWorker
 import io.github.cyberowl7.nagare.core.data.di.DataModule
+import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
+import io.github.cyberowl7.nagare.downloads.Downloads
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
 import io.github.cyberowl7.nagare.debug.DebugMode
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
@@ -61,6 +63,10 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     @Inject lateinit var autoBackup: dagger.Lazy<AutoBackupRunner>
 
+    @Inject lateinit var downloads: dagger.Lazy<Downloads>
+
+    @Inject lateinit var torrents: dagger.Lazy<TorrentEngine>
+
     /** Runs artwork downloads; set from Settings in [onCreate], without blocking start-up to read them. */
     private val artworkDispatcher = Dispatcher().also { limitArtwork(it, AppSettings().rateLimits.artworkParallel) }
 
@@ -82,6 +88,10 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         debugMode.start()
         // Torrents moved off shared storage (see DataModule.torrentDir); free what the old folder holds.
         appScope.launch(Dispatchers.IO) { DataModule.legacyTorrentDir(this@NagareApp)?.takeIf { it.exists() }?.deleteRecursively() }
+        appScope.launch(Dispatchers.IO) {
+            downloads.get().keepOlder()
+            torrents.get().tidy(settings.current().torrent)
+        }
         // The fast disk engine is the default; after Nagare crashed in it, the plain one takes over (Settings).
         appScope.launch(Dispatchers.IO) {
             val now = System.currentTimeMillis()

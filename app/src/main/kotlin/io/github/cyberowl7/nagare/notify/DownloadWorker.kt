@@ -26,6 +26,7 @@ import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.cyberowl7.nagare.R
+import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.data.repo.StreamRepository
@@ -37,7 +38,7 @@ import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.DownloadProgress
 import io.github.cyberowl7.nagare.core.torrent.NotEnoughSpaceException
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
-import io.github.cyberowl7.nagare.downloads.DownloadIndex
+import io.github.cyberowl7.nagare.downloads.Downloads
 import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
@@ -46,6 +47,7 @@ import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -62,13 +64,38 @@ class DownloadWorker @AssistedInject constructor(
     private val settings: SettingsRepository,
     private val library: LibraryRepository,
     private val streams: StreamRepository,
-    private val index: DownloadIndex,
+    private val downloads: Downloads,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         val s = settings.current()
         // Background downloads stop with their setting; ones the user asked for on a show page don't.
         if (!manual && !s.alerts.autoDownload) return Result.success()
+        // A season queued at once would otherwise search and download all together, each episode at a crawl and none
+        // done for long. Before the search, whose answer is only good for a while.
+        if (!turns.tryAcquire()) return awaitTurn(manual, s)
+        return try {
+            download(manual, s)
+        } finally {
+            turns.release()
+        }
+    }
+
+    /** Queues this download again as it is, to look for its turn in [TURN_RETRY_MS]. */
+    private fun awaitTurn(manual: Boolean, s: AppSettings): Result {
+        val picked = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() }
+        val anilistId = inputData.getInt(KEY_ANIME, -1)
+        val episode = inputData.getInt(KEY_EPISODE, -1)
+        val title = inputData.getString(KEY_TITLE)
+        val work = when {
+            !manual -> autoWork(picked ?: return Result.failure(), s.alerts.downloadWhileChargingOnly, TURN_RETRY_MS)
+            anilistId > 0 && episode > 0 && title != null -> manualWork(anilistId, episode, title, s.wifiOnly, TURN_RETRY_MS, picked)
+            else -> return Result.failure()
+        }
+        return queueAgain(if (manual) anilistId else picked!!.anilistId, if (manual) episode else picked!!.episode, work)
+    }
+
+    private suspend fun download(manual: Boolean, s: AppSettings): Result {
         val request = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() }
             ?: manualRequest()
             ?: return noStream(manual)
@@ -88,7 +115,7 @@ class DownloadWorker @AssistedInject constructor(
             var lastShown = 0L
             var shownPaused: Boolean? = null
             var size = 0L
-            val done = engine.download(source, request.episode, request.title) { p ->
+            val done = engine.download(source, request.episode, request.title, asked = manual) { p ->
                 size = p.totalBytes
                 val now = System.currentTimeMillis()
                 // Pausing for a stream (and resuming) shows at once; progress at most every 2 s.
@@ -101,7 +128,12 @@ class DownloadWorker @AssistedInject constructor(
             if (done) {
                 library.rememberStream(request.anilistId, request.episode, request.streamKey)
                 source.validHash?.let { hash ->
-                    index.record(DownloadedEpisode(hash, request.anilistId, request.episode, request.title, size, System.currentTimeMillis()))
+                    downloads.record(
+                        DownloadedEpisode(
+                            hash, request.anilistId, request.episode, request.title, size, System.currentTimeMillis(),
+                            request = request, asked = manual,
+                        ),
+                    )
                 }
                 notifyDone(request)
                 Result.success()
@@ -137,8 +169,12 @@ class DownloadWorker @AssistedInject constructor(
     private fun requeue(request: PlaybackRequest, manual: Boolean, wifiOnly: Boolean, chargingOnly: Boolean): Result {
         val work = if (manual) manualWork(request.anilistId, request.episode, inputData.getString(KEY_TITLE) ?: request.title, wifiOnly, BUSY_RETRY_MS, picked = request)
         else autoWork(request, chargingOnly, BUSY_RETRY_MS)
+        return queueAgain(request.anilistId, request.episode, work)
+    }
+
+    private fun queueAgain(anilistId: Int, episode: Int, work: OneTimeWorkRequest): Result {
         WorkManager.getInstance(applicationContext)
-            .enqueueUniqueWork(uniqueName(request.anilistId, request.episode), ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+            .enqueueUniqueWork(uniqueName(anilistId, episode), ExistingWorkPolicy.APPEND_OR_REPLACE, work)
         return Result.success()
     }
 
@@ -233,6 +269,13 @@ class DownloadWorker @AssistedInject constructor(
         private const val MAX_ATTEMPTS = 4
         /** How soon a download whose torrent is busy looks again. */
         private const val BUSY_RETRY_MS = 60_000L
+
+        /** Downloads at a time: enough that one without peers doesn't hold up the rest. */
+        private const val MAX_AT_ONCE = 3
+        private val turns = Semaphore(MAX_AT_ONCE)
+
+        /** How soon a download waiting for its turn looks again. */
+        private const val TURN_RETRY_MS = 2 * 60_000L
         private const val DONE_ID = 1
 
         /**

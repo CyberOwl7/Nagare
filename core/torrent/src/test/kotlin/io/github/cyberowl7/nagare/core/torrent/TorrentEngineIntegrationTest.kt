@@ -361,6 +361,103 @@ class TorrentEngineIntegrationTest {
         assertThat(e.cachedBytes(source.infoHash)).isEqualTo(0)
     }
 
+    /** Waits until [hash]'s torrent has left [e]'s session. */
+    private fun awaitGone(e: TorrentEngine, hash: String) {
+        val deadline = System.currentTimeMillis() + 20_000
+        while (inSession(e, hash) && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        assertThat(inSession(e, hash)).isFalse()
+    }
+
+    @Test
+    fun `a downloaded episode plays from disk alone, with the torrent paused`() = runBlocking {
+        // Big, so that not all of the other episode is in before it's told apart; what is lands in the part file.
+        val seeded = seedBatch(ep2Bytes = 40_000_000)
+        val cache = tmp.newFolder("cache")
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.hash)
+        val first = engine(seeded, cache, metadata)
+        assertThat(first.isOnDisk(source, 1)).isFalse()
+        assertThat(first.download(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        first.stop()
+        seeder?.stop()
+
+        val second = engine(cache = cache, metadata = metadata)
+        assertThat(second.isOnDisk(source, 1)).isTrue()
+        assertThat(second.isOnDisk(source, 2)).isFalse()
+        val stream = second.open(source, episode = 1, displayName = "Show", metadataTimeoutMs = 2_000, diskOnly = true)
+        assertThat(stream.handle.status(org.libtorrent4j.TorrentHandle.QUERY_PIECES).flags().and_(org.libtorrent4j.TorrentFlags.PAUSED).non_zero()).isTrue()
+        assertSameBytes(readAll(stream.url), seeded.ep1.readBytes())
+        second.close(stream)
+        awaitGone(second, source.infoHash)
+
+        // Not all there: said at once, instead of a stream that never starts.
+        val failure = runCatching { second.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, diskOnly = true) }.exceptionOrNull()
+        assertThat(failure).hasMessageThat().contains("isn't complete")
+        assertThat(second.isOnDisk(source, 1)).isTrue()
+    }
+
+    @Test
+    fun `one episode of a batch is deleted and the other stays whole`() = deletesOneEpisode(seedBatch(v1Only = true))
+
+    @Test
+    fun `one episode of a hybrid batch is deleted and the other stays whole`() = deletesOneEpisode(seedBatch())
+
+    private fun deletesOneEpisode(seeded: Seeded) = runBlocking {
+        val cache = tmp.newFolder("cache")
+        val metadata = tmp.newFolder("metadata")
+        val source = StreamSource.Torrent(seeded.hash)
+        val e = engine(seeded, cache, metadata)
+        for (ep in 1..2) assertThat(e.download(source, episode = ep, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        assertThat(e.isOnDisk(source, 1) && e.isOnDisk(source, 2)).isTrue()
+
+        assertThat(e.deleteEpisode(source, 1)).isTrue()
+        assertThat(e.isOnDisk(source, 1)).isFalse()
+        assertThat(e.isOnDisk(source, 2)).isTrue()
+        val kept = File(cache, "${source.infoHash}/Show/${seeded.ep1.name}").readBytes()
+        assertThat(kept.take(1_000_000).all { it == 0.toByte() }).isTrue()
+
+        // The other plays from disk alone, shared piece included, and the deleted one can be had again.
+        val stream = e.open(source, episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, diskOnly = true)
+        assertThat(e.deleteEpisode(source, 2)).isFalse()
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+        awaitGone(e, source.infoHash)
+        assertThat(e.download(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        assertSameBytes(File(cache, "${source.infoHash}/Show/${seeded.ep1.name}").readBytes(), seeded.ep1.readBytes())
+    }
+
+    @Test
+    fun `a download writes down its pieces while it runs`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 8_000_000)
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        e.savePiecesEveryMs = 0
+        e.setNetworkLimits(1_000, null) // 8 seconds of downloading
+        val source = StreamSource.Torrent(seeded.hash)
+        val pieces = File(cache, "${source.infoHash}/${TorrentEngine.HAVE_FILE}")
+        val download = launch(Dispatchers.IO) { e.download(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000) }
+        withTimeout(20_000) { while (!pieces.isFile) delay(20) }
+        // What a killed app leaves behind: the list is there although the torrent never left the session.
+        assertThat(download.isActive).isTrue()
+        assertThat(inSession(e, source.infoHash)).isTrue()
+        download.cancelAndJoin()
+    }
+
+    @Test
+    fun `a download asked for outlives the cache limit`() = runBlocking {
+        val seeded = seedBatch()
+        val cache = tmp.newFolder("cache")
+        val e = engine(seeded, cache)
+        val source = StreamSource.Torrent(seeded.hash)
+        val dir = File(cache, source.infoHash)
+        assertThat(e.download(source, episode = 1, displayName = "Show", metadataTimeoutMs = 30_000, asked = true)).isTrue()
+        // An automatic one of the same batch doesn't make it less so.
+        assertThat(e.download(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000)).isTrue()
+        e.applySettings(TorrentSettings(cacheLimitBytes = 1))
+        e.trimCache()
+        assertThat(dir.isDirectory).isTrue()
+    }
+
     @Test
     fun `until its start-up pieces are in, nothing else of the episode is asked for, and a jump moves the hold`() = runBlocking {
         // With 80+ peers each on another piece, the first one took 26 s at 2 MB/s (owner's debug log).

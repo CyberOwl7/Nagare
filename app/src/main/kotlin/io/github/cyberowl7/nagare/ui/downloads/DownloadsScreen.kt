@@ -39,6 +39,7 @@ import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.downloads.DownloadIndex
 import io.github.cyberowl7.nagare.downloads.DownloadTags
 import io.github.cyberowl7.nagare.downloads.DownloadedEpisode
+import io.github.cyberowl7.nagare.downloads.Downloads
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
@@ -60,7 +61,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** A download that's queued or running. */
 data class QueuedDownload(
@@ -77,9 +77,12 @@ data class QueuedDownload(
 
 /**
  * An episode on disk: its own size ([bytes]), and what its torrent takes ([torrentBytes]) with [othersInTorrent] other
- * episodes listed from the same one (a batch); deleting it deletes the whole torrent.
+ * episodes listed from the same one (a batch). Deleting it leaves those, unless [takesOthers]: a download from before
+ * 0.7.32 doesn't say which of the torrent's files it is.
  */
-data class KeptDownload(val entry: DownloadedEpisode, val bytes: Long, val torrentBytes: Long = bytes, val othersInTorrent: Int = 0)
+data class KeptDownload(val entry: DownloadedEpisode, val bytes: Long, val torrentBytes: Long = bytes, val othersInTorrent: Int = 0) {
+    val takesOthers: Boolean get() = othersInTorrent > 0 && entry.request == null
+}
 
 data class DownloadsState(
     val loaded: Boolean = false,
@@ -121,6 +124,7 @@ class DownloadsViewModel @Inject constructor(
     private val engine: TorrentEngine,
     private val index: DownloadIndex,
     private val catalog: CatalogRepository,
+    private val downloads: Downloads,
 ) : ViewModel() {
     private val work = WorkManager.getInstance(context)
 
@@ -175,14 +179,7 @@ class DownloadsViewModel @Inject constructor(
 
     /** Deletes [d]'s files; false when its torrent is in use (playing, say) and stays. */
     fun delete(d: KeptDownload, done: (Boolean) -> Unit) = viewModelScope.launch {
-        val deleted = withContext(Dispatchers.IO) {
-            engine.deleteCached(d.entry.infoHash).also { ok ->
-                // Other episodes of the same torrent (a season batch) went with it. The index writes its file: off
-                // the main thread.
-                if (ok) index.prune { it != d.entry.infoHash }
-            }
-        }
-        done(deleted)
+        done(downloads.delete(d.entry, alone = d.othersInTorrent == 0))
     }
 }
 
@@ -210,7 +207,8 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             if (state.queued.isNotEmpty()) {
                 item(key = "h-queued") { ListHeading("Downloading") }
-                items(state.queued, key = { "q-${it.id}" }) { q -> QueuedRow(q, state.shows[q.anilistId], onCancel = { vm.cancel(q.id) }) }
+                val othersRun = state.queued.any { it.running }
+                items(state.queued, key = { "q-${it.id}" }) { q -> QueuedRow(q, state.shows[q.anilistId], othersRun, onCancel = { vm.cancel(q.id) }) }
             }
             if (state.kept.isNotEmpty()) {
                 item(key = "h-kept") { ListHeading("On this device · ${formatBytes(state.keptBytes)}") }
@@ -218,14 +216,15 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
                     KeptRow(k, state.shows[k.entry.anilistId], onPlay = { onPlay(k.entry.anilistId, k.entry.episode) }, onDelete = { deleting = k })
                 }
                 item(key = "note") {
-                    QuietText("Downloads live in the torrent cache: its limit (Settings → Storage) applies, oldest first.", Modifier.padding(16.dp))
+                    QuietText("Episodes you download stay until you delete them. Automatic downloads make room for newer ones past the " +
+                            "episode cache limit (Settings → Storage), oldest first.", Modifier.padding(16.dp))
                 }
             }
         }
     }
 
     deleting?.let { d ->
-        val what = if (d.othersInTorrent == 0) "${d.entry.title} (${formatBytes(d.bytes)}) is deleted"
+        val what = if (!d.takesOthers) "${d.entry.title} (${formatBytes(d.bytes)}) is deleted"
         else "${d.entry.title} comes in one download with ${d.othersInTorrent} other " +
             "episode${if (d.othersInTorrent == 1) "" else "s"} listed here: all of it (${formatBytes(d.torrentBytes)}) is deleted"
         ConfirmDialog(
@@ -240,11 +239,12 @@ fun DownloadsScreen(onBack: () -> Unit, onPlay: (anilistId: Int, episode: Int) -
 }
 
 @Composable
-private fun QueuedRow(q: QueuedDownload, show: Anime?, onCancel: () -> Unit) {
+private fun QueuedRow(q: QueuedDownload, show: Anime?, othersRun: Boolean, onCancel: () -> Unit) {
     val (title, episode) = PlaybackRequest.split(q.title)
     val state = when {
         q.running && q.progress != null -> "${(q.progress * 100).toInt()}%"
         q.running -> "Starting…"
+        othersRun -> "Waiting for its turn"
         q.manual -> "Waiting for a connection"
         else -> "Waiting for Wi-Fi"
     }

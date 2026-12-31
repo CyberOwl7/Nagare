@@ -540,7 +540,7 @@ private fun LazyListScope.storagePage(vm: SettingsViewModel, s: AppSettings, dis
                 customUnit = "GB",
                 toCustom = { if (it == 0) "" else "%.1f".format(it / 1024.0) },
                 fromCustom = { text -> text.replace(',', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() } },
-                hint = if (s.torrent.keepFiles || s.alerts.autoDownload) "Oldest episodes are deleted past this"
+                hint = if (s.torrent.keepFiles || s.alerts.autoDownload) "Oldest episodes are deleted past this; ones you downloaded yourself stay"
                 else "Applies when \"Keep downloaded episodes\" or automatic downloads are on",
             ) { v -> vm.update { setCacheLimitMb(v) } }
             SizeRow("Episodes on disk", disk.episodes) { vm.clearCache() }

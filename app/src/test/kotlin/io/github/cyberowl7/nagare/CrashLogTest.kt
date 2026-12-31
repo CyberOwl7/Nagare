@@ -61,7 +61,7 @@ class CrashLogTest {
     fun `torrents are kept off shared storage`() {
         // On shared storage the media storage process serves libtorrent's mapped files, and its crashes took Nagare down.
         val dir = DataModule.torrentDir(context)
-        assertThat(dir.canonicalPath).startsWith(context.cacheDir.canonicalPath)
+        assertThat(dir.canonicalPath).startsWith(context.dataDir.canonicalPath)
         assertThat(dir.canonicalPath).doesNotContain(context.externalCacheDir!!.canonicalPath)
     }
 }
