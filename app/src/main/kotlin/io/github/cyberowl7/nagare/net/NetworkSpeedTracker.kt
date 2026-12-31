@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -36,7 +37,8 @@ sealed interface SpeedTestState {
 
 /**
  * Ties networks to torrent streaming: notes each network used, gives the torrent engine that network's rate limits,
- * records the speed streams sustain on it, and runs speed tests against it. Started with the app.
+ * tells it when the device's address changes, records the speed streams sustain on it, and runs speed tests against it.
+ * Started with the app.
  */
 @Singleton
 class NetworkSpeedTracker @Inject constructor(
@@ -78,6 +80,10 @@ class NetworkSpeedTracker @Inject constructor(
         scope.launch {
             profile.map { it?.downloadLimitKiBps to it?.uploadLimitKiBps }.distinctUntilChanged()
                 .collect { (down, up) -> engine.setNetworkLimits(down, up) }
+        }
+        scope.launch {
+            monitor.current.mapNotNull { it?.addresses?.ifEmpty { null } }.distinctUntilChanged()
+                .collect { engine.networkChanged() }
         }
         scope.launch { engine.stats.collect(::onStats) }
     }

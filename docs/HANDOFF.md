@@ -28,7 +28,8 @@ tests and rendered screens cover the logic and the layout only.
     night mode (5.1 tracks with the FFmpeg decoder)
   - subtitles: the delay, a file loaded in libass overlay mode, lines already showing after a seek
     (`MkvSubtitleCatchUp`), a faithful translation swapped in while playing (by hand and by the setting)
-  - torrents: whole next-episode preloads (metered switch, disk check), the downloads' busy wait, stall and disk-space
+  - torrents: a peer on the home network found over Wi-Fi, and after switching from mobile data to Wi-Fi mid-session;
+    whole next-episode preloads (metered switch, disk check), the downloads' busy wait, stall and disk-space
     failures, the shared streaming/media notification ID (with the media notification turned off mid-stream, a stale one
     may stay until the stream stops), `PinningCacheEvictor`
   - launcher shortcuts, both widgets and their refresh, release notifications in the background (Doze can delay WorkManager)
@@ -57,6 +58,8 @@ tests and rendered screens cover the logic and the layout only.
   1.9.0+1). Then check `CatchUpMatroskaExtractor` (relies on 1.8.0's `MatroskaExtractor` hooks) and that
   `PlayerActivity.buildPlayer` still does the steps of ass-media's `buildWithAssSupport`. Media3 1.8 can't read
   zlib-compressed subtitle tracks at all.
+- **Raising `targetSdk` to 37:** Android 17 then blocks the local network until the user allows `ACCESS_LOCAL_NETWORK` (a
+  runtime permission): home-network addons and torrent peers there need it. At 36 it's granted along with `INTERNET`.
 - **Interpretation to confirm:** "prompt to select another episode if loading seems slow" was read as *another
   source* (`PlayerViewModel.watchForSlowStreams`). Revisit if the owner meant something else.
 - **Known limits, accepted:**
@@ -295,6 +298,13 @@ tests and rendered screens cover the logic and the layout only.
 - **Ownership:** one `owners` map (guarded by `claimLock`) with a sealed `Owner` (`Opening`, `Streaming`, `Preload`,
   `Download`, `Teardown`). `claim` returns the displaced owner, which from then on sees it no longer owns the
   torrent; `active` and `inUseHashes` derive from the map.
+- **Peers on the home network** (libtorrent's local peer discovery) announce by multicast, which Android's Wi-Fi may drop unless an app
+  holds a `MulticastLock`: `DataModule.multicastSwitch` holds one while `owners` isn't empty (`onTorrentsPresent`). Without it
+  peers were still found when the other client connects to the phone, but not when only the phone could connect.
+- **Changing networks:** libtorrent's Android build can't watch the network (no netlink: `ip_notifier.cpp` answers
+  "not supported"), and the session outlives network changes. `NetworkSpeedTracker` calls `TorrentEngine.networkChanged`
+  when the default network's addresses change, or DHT, UDP trackers, uTP and local discovery stay on the old address.
+  Desktop libtorrent does notice, so the JVM tests can't show it.
 - **Preload:** the next-up episode (first 8 MB + last 1 MB) from the show page; at most 2,
   10-minute TTL, unmetered networks only, setting `TorrentSettings.preload`. `open()` and `download()` claim a
   preload under `claimLock` and join its add (concurrent adds of one hash share a metadata waiter, `joinOrAdd`)
