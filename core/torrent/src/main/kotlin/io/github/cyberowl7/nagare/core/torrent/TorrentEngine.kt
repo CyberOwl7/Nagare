@@ -169,6 +169,11 @@ class TorrentEngine(
     private val stateFile: File? = null,
     /** Where torrents' metadata is kept, so a torrent opened before starts without waiting for peers to send it. */
     private val metadataDir: File? = null,
+    /**
+     * Told true when the session gets its first torrent and false once its last one has left: other devices on the
+     * network are only worth listening for in between. Called under a lock, so it mustn't call the engine or throw.
+     */
+    private val onTorrentsPresent: (Boolean) -> Unit = {},
 ) {
     // A failure in background work (a removal or preload hitting an invalid handle or a full disk) is logged: with
     // no handler, an uncaught exception here would crash the app in the middle of an episode.
@@ -311,6 +316,15 @@ class TorrentEngine(
     fun setNetworkLimits(downloadKiBps: Int?, uploadKiBps: Int?) {
         networkLimits = downloadKiBps to uploadKiBps
         applySettings(settings)
+    }
+
+    /**
+     * The device's addresses changed (another network, or a new address on this one): listen on the new ones. On Android
+     * libtorrent doesn't notice by itself (its build there has no way to watch the network), and DHT, UDP trackers, uTP
+     * and local peer discovery would stay tied to the old address. Addresses that are still there keep their sockets.
+     */
+    fun networkChanged() {
+        running?.reopenNetworkSockets()
     }
 
     fun applySettings(settings: TorrentSettings) {
@@ -1041,12 +1055,17 @@ class TorrentEngine(
 
     /** Makes [owner] the owner of [hash] and returns the one it displaced, which from now on leaves it alone. */
     private fun claim(hash: String, owner: Owner): Owner? = synchronized(claimLock) {
+        if (owners.isEmpty()) onTorrentsPresent(true)
         owners.put(hash, owner).also { streamChanges.update { it + 1 } }
     }
 
     /** Gives up [hash] if [owner] still has it; false when another owner has taken it over. */
     private fun release(hash: String, owner: Owner): Boolean = synchronized(claimLock) {
-        owners.remove(hash, owner).also { if (it) streamChanges.update { v -> v + 1 } }
+        owners.remove(hash, owner).also { removed ->
+            if (!removed) return@also
+            streamChanges.update { it + 1 }
+            if (owners.isEmpty()) onTorrentsPresent(false)
+        }
     }
 
     private fun owns(hash: String, owner: Owner): Boolean = synchronized(claimLock) { owners[hash] === owner }

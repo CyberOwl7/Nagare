@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.core.data.di
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
@@ -27,6 +28,7 @@ import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import io.github.cyberowl7.nagare.core.data.db.WatchEventDao
 import io.github.cyberowl7.nagare.core.data.repo.SyncRequester
 import io.github.cyberowl7.nagare.core.data.sync.SyncScheduler
+import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.core.sources.AniSkipClient
 import io.github.cyberowl7.nagare.core.sources.AnimeMappingClient
 import io.github.cyberowl7.nagare.core.sources.AnimeToshoClient
@@ -144,7 +146,23 @@ object DataModule {
             server,
             stateFile = File(context.filesDir, "torrent-session.state"),
             metadataDir = File(context.filesDir, "torrent-metadata"),
+            onTorrentsPresent = multicastSwitch(context),
         )
+
+    /**
+     * Lets Wi-Fi multicast through while there are torrents: many phones drop it otherwise, and with it other devices'
+     * announcements (libtorrent's local peer discovery). Off the rest of the time, since it costs battery.
+     */
+    private fun multicastSwitch(context: Context): (Boolean) -> Unit {
+        val lock by lazy {
+            context.getSystemService(WifiManager::class.java)?.createMulticastLock("Nagare:peers")?.apply { setReferenceCounted(false) }
+        }
+        return { on ->
+            // Only peers on the home network depend on it: a phone that refuses still streams from everyone else.
+            runCatching { if (on) lock?.acquire() else lock?.release() }
+                .onFailure { DebugLog.error("torrent", "Wi-Fi multicast lock", it) }
+        }
+    }
 
     @Provides @Singleton
     fun syncScheduler(@ApplicationContext context: Context) = SyncScheduler { WorkManager.getInstance(context) }

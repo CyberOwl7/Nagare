@@ -11,7 +11,7 @@
     <!-- Background downloads of new episodes run as WorkManager foreground work. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Lets libtorrent find peers on the local network (LSD). -->
+    <!-- For the multicast lock, which lets libtorrent hear peers on the local network (DataModule). -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application

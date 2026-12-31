@@ -29,6 +29,8 @@ data class CurrentNetwork(
     /** Android's rough estimate of the link's speed, bytes per second (null = none). */
     val systemDownBytesPerSec: Long?,
     val systemUpBytesPerSec: Long?,
+    /** The device's own addresses on it; empty until Android reports them. */
+    val addresses: Set<String>,
 )
 
 /** Follows the default network with no permission beyond network state: no location, no phone state. */
@@ -112,6 +114,7 @@ class NetworkMonitor @Inject constructor(@param:ApplicationContext private val c
             metered = metered,
             systemDownBytesPerSec = c.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { it * 125L },
             systemUpBytesPerSec = c.linkUpstreamBandwidthKbps.takeIf { it > 0 }?.let { it * 125L },
+            addresses = lp?.linkAddresses.orEmpty().mapNotNullTo(mutableSetOf()) { it.address.hostAddress },
         )
     }
 

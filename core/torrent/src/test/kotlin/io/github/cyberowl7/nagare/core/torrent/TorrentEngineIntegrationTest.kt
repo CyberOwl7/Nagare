@@ -244,6 +244,36 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
+    fun `says when the session has torrents, once for all of them`() = runBlocking {
+        val seeded = seedBatch()
+        val present = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val e = TorrentEngine(tmp.newFolder("cache"), onTorrentsPresent = present::add).also { engine = it }
+        e.extraPeers = listOf("127.0.0.1:${seeded.port}")
+        e.start()
+        assertThat(present).isEmpty()
+        val stream = e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000)
+        e.preload(StreamSource.Torrent("0123456789abcdef0123456789abcdef01234567"), 1, "Nobody")
+        e.close(stream)
+        // Closed and opened again within the grace period: it never left.
+        e.close(e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000))
+        assertThat(present).containsExactly(true)
+        e.cancelPreload(StreamSource.Torrent("0123456789abcdef0123456789abcdef01234567"))
+        withTimeout(20_000) { while (present.size < 2) delay(50) }
+        assertThat(present).containsExactly(true, false).inOrder()
+    }
+
+    @Test
+    fun `a stream goes on when the network's addresses changed`() = runBlocking {
+        val seeded = seedBatch()
+        val e = engine(seeded)
+        e.networkChanged() // no session yet
+        val stream = e.open(StreamSource.Torrent(seeded.hash), 2, "Show", metadataTimeoutMs = 30_000)
+        e.networkChanged()
+        assertSameBytes(readAll(stream.url), seeded.ep2.readBytes())
+        e.close(stream)
+    }
+
+    @Test
     fun `metadata timeout says no peers, cancellation stays a cancellation`() = runBlocking {
         val nativeError = runCatching { org.libtorrent4j.LibTorrent.version() }.exceptionOrNull()
         assumeTrue("libtorrent native library unavailable", nativeError == null)
