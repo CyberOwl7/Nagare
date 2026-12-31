@@ -9,10 +9,9 @@ import io.github.cyberowl7.nagare.core.net.await
 import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.double
 import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -53,9 +52,7 @@ class AniSkipClient(
 
     internal fun parse(body: String): List<SkipSegment> {
         val root = json.parseToJsonElement(body).jsonObject
-        val results = root["results"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return emptyList()
-        return results.mapNotNull { r ->
-            val o = r as? JsonObject ?: return@mapNotNull null
+        return root.objects("results").mapNotNull { o ->
             val type = TYPES[o.string("skipType")] ?: return@mapNotNull null
             val interval = o.obj("interval") ?: return@mapNotNull null
             val start = interval.double("startTime") ?: return@mapNotNull null

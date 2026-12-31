@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.cyberowl7.nagare.core.anilist.AniListAuth
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.ui.components.Artwork
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
@@ -189,23 +190,19 @@ private fun AccountCard(state: AniListUiState, vm: AniListViewModel) {
         )
     }
     if (confirmLogout) {
-        SlideAlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out of AniList?") },
-            text = { Text("Your library and history stay on this device. Logging in again later merges them with AniList.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmLogout = false
-                    // Also forget the login page's session, so the next login can use another account.
-                    runCatching {
-                        CookieManager.getInstance().removeAllCookies(null)
-                        WebStorage.getInstance().deleteAllData()
-                    }
-                    vm.logout()
-                }) { Text("Log out") }
-            },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
-        )
+        ConfirmDialog(
+            title = "Log out of AniList?",
+            text = "Your library and history stay on this device. Logging in again later merges them with AniList.",
+            confirm = "Log out",
+            onDismiss = { confirmLogout = false },
+        ) {
+            // Also forget the login page's session, so the next login can use another account.
+            runCatching {
+                CookieManager.getInstance().removeAllCookies(null)
+                WebStorage.getInstance().deleteAllData()
+            }
+            vm.logout()
+        }
     }
 }
 
@@ -226,6 +223,8 @@ private fun statusLine(state: AniListUiState): String {
 private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: () -> Unit, vm: AniListViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Not launchUrl directly: without a browser, that throws and closes the app.
+    val browserLogin: () -> Unit = { scope.launch { vm.browserLoginUrl()?.let { openInBrowser(context, it) } } }
     SectionCard("Log in") {
         CardNote(
             "Logging in sends what you watch to your AniList list and brings your list here: progress, statuses and scores, " +
@@ -234,15 +233,7 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
         if (state.canLogIn) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = onOpenLogin) { Text("Log in with AniList") }
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            // Not launchUrl directly: without a browser, that throws and closes the app.
-                            vm.browserLoginUrl()?.let { openInBrowser(context, it) }
-                        }
-                    },
-                    modifier = Modifier.padding(start = 8.dp),
-                ) { Text("Use the browser") }
+                TextButton(onClick = browserLogin, modifier = Modifier.padding(start = 8.dp)) { Text("Use the browser") }
             }
             CardNote(
                 "The login page opens inside Nagare and works with any client. \"Use the browser\" needs the client's redirect " +
@@ -264,10 +255,7 @@ private fun LoginOptions(state: AniListUiState, login: LoginState, onOpenLogin: 
             // Not saveable: that would hand the token to Android with the screen's state.
             var token by remember { mutableStateOf("") }
             Step(1, "Open AniList's authorization page and approve Nagare.") {
-                OutlinedButton(
-                    onClick = { scope.launch { vm.browserLoginUrl()?.let { openInBrowser(context, it) } } },
-                    enabled = state.canLogIn,
-                ) { Text("Get a token") }
+                OutlinedButton(onClick = browserLogin, enabled = state.canLogIn) { Text("Get a token") }
             }
             Step(
                 2,
@@ -355,18 +343,14 @@ private fun ImportSection(state: AniListUiState, vm: AniListViewModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) { Text("Import") }
         if (confirmReplace) {
-            SlideAlertDialog(
-                onDismissRequest = { confirmReplace = false },
-                title = { Text("Replace your library?") },
-                text = {
-                    Text(
-                        "It becomes a copy of ${user.trim()}'s list, and shows that aren't on it are removed" +
-                            (if (state.loggedIn) ", from your AniList account too. " else ". ") +
-                            "A copy of the library as it is now goes to Settings, Backup and history, Automatic copies.",
-                    )
-                },
-                confirmButton = { TextButton(onClick = { confirmReplace = false; import(ListImport.Mode.REPLACE) }) { Text("Replace") } },
-                dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
+            ConfirmDialog(
+                title = "Replace your library?",
+                text = "It becomes a copy of ${user.trim()}'s list, and shows that aren't on it are removed" +
+                    (if (state.loggedIn) ", from your AniList account too. " else ". ") +
+                    "A copy of the library as it is now goes to Settings, Backup and history, Automatic copies.",
+                confirm = "Replace",
+                onDismiss = { confirmReplace = false },
+                onConfirm = { import(ListImport.Mode.REPLACE) },
             )
         }
     }

@@ -303,13 +303,8 @@ class PlayerViewModel @Inject constructor(
                 if (_state.value.candidates.isEmpty() || !candidatesComplete) loadCandidatesQuietly(concrete)
                 val threshold = settings.current().completionThreshold
                 val saved = library.progressFor(concrete.anilistId, concrete.episode)
-                // Of this show: the player reports the one it's leaving once more after this one was asked for.
                 val clipAt = if (run == null) clipPlace(concrete) else null
-                val resumeAt = run?.positionMs
-                    ?: clipAt
-                    ?: lastPosition?.takeIf { it.anilistId == concrete.anilistId && it.episode == concrete.episode }?.ms
-                    ?: saved?.let { savedPlace(it, threshold) }
-                    ?: 0
+                val resumeAt = run?.positionMs ?: placeOf(concrete, saved, threshold)
                 // Where in the file that is, as a share of the play time: a torrent fetches it with the file's start.
                 val duration = saved?.durationMs?.takeIf { it > 0 && clipAt == null } ?: durationMs
                 val resumeShare = if (resumeAt > 0 && duration > 0) resumeAt.toDouble() / duration else null
@@ -343,9 +338,17 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** Where [r] goes on: where it was a moment ago, else where [saved] left it. */
+    private fun placeOf(r: PlaybackRequest, saved: EpisodeProgress?, threshold: Float): Long =
+        clipPlace(r)
+            // Of this show: the player reports the one it's leaving once more after this one was asked for.
+            ?: lastPosition?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode }?.ms
+            ?: saved?.let { savedPlace(it, threshold) }
+            ?: 0
+
     /**
-     * Where an episode goes on. Not watched yet, from anywhere: past the threshold, its ending hadn't started. Watched
-     * before (a rewatch), from anywhere before its ending.
+     * Where an episode left at [saved] goes on. Not watched yet, from anywhere: past the threshold, its ending hadn't
+     * started. Watched before (a rewatch), from anywhere before its ending.
      */
     private fun savedPlace(saved: EpisodeProgress, threshold: Float): Long =
         ProgressRules.resumePosition(saved.positionMs, saved.durationMs, if (saved.watched) maxOf(threshold, saved.completionShare ?: 0f) else 1f)
@@ -354,10 +357,7 @@ class PlayerViewModel @Inject constructor(
     private suspend fun offerRefresher(a: Anime, r: PlaybackRequest) {
         if (a.isMovie || r.episode <= 1 || refresherSettledFor == r.anilistId to r.episode) return
         val s = settings.current()
-        val at = clipPlace(r) ?: lastPosition?.takeIf { it.anilistId == r.anilistId && it.episode == r.episode }?.ms
-            ?: library.progressFor(r.anilistId, r.episode)?.let { savedPlace(it, s.completionThreshold) }
-            ?: 0
-        if (at >= Refresher.OFFER_UNTIL_MS) return
+        if (placeOf(r, library.progressFor(r.anilistId, r.episode), s.completionThreshold) >= Refresher.OFFER_UNTIL_MS) return
         val ago = Refresher.due(library.progressFor(r.anilistId, r.episode - 1), s.refresherAfterHours, System.currentTimeMillis()) ?: return
         DebugLog.log("player") { "episode ${r.episode - 1} was watched ${ago / 3_600_000} h ago: offering a refresher" }
         _state.update { it.copy(refresherOffer = r.episode - 1) }
@@ -739,12 +739,8 @@ class PlayerViewModel @Inject constructor(
      */
     private fun dropPreloadUnless(r: PlaybackRequest) {
         val p = preloaded ?: return
-        if (r.sameEpisode(request)) {
-            // Still settles a preload left for this episode by an auto request that never resolved.
-            if (!r.isAuto) settlePreload(r)
-            return
-        }
-        if (p.sameEpisode(r)) {
+        if (r.sameEpisode(request) || p.sameEpisode(r)) {
+            // For the same episode too: a preload left for it by an auto request that never resolved.
             if (!r.isAuto) settlePreload(r)
             return
         }

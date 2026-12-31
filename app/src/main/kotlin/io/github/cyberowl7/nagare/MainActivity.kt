@@ -119,10 +119,8 @@ class MainActivity : ComponentActivity() {
             val dark = isAppInDarkTheme(current.themeMode)
             LaunchedEffect(dark) {
                 val transparent = android.graphics.Color.TRANSPARENT
-                enableEdgeToEdge(
-                    statusBarStyle = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
-                    navigationBarStyle = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
-                )
+                val bars = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(bars, bars)
             }
             NagareTheme(current) {
                 ProvideUiSize(current.uiSize) {
@@ -186,17 +184,17 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    private fun handleIntent(intent: Intent?) {
+    private fun handleIntent(intent: Intent) {
         // From a release notification: open the show, or start the episode.
-        val animeId = intent?.getIntExtra(EXTRA_OPEN_ANIME, -1) ?: -1
+        val animeId = intent.getIntExtra(EXTRA_OPEN_ANIME, -1)
         if (animeId > 0) {
             // Only Nagare's own widgets, shortcuts and notifications may start an episode: this activity is exported.
-            val episode = intent?.takeIf { ShowIntents.mayPlay(this, it) }?.getIntExtra(EXTRA_PLAY_EPISODE, -1)?.takeIf { it > 0 }
+            val episode = intent.takeIf { ShowIntents.mayPlay(this, it) }?.getIntExtra(EXTRA_PLAY_EPISODE, -1)?.takeIf { it > 0 }
             val route = DetailsRoute(animeId, episode)
-            intent?.removeExtra(EXTRA_OPEN_ANIME)
+            intent.removeExtra(EXTRA_OPEN_ANIME)
             nav?.navigate(route) ?: run { pendingDetails = route }
         }
-        val data = intent?.data ?: return
+        val data = intent.data ?: return
         when (data.scheme) {
             // Not in this activity's scope: turning the phone would stop the login halfway, and its answer works once.
             "nagare" -> appScope.launch(Dispatchers.Main) {

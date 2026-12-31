@@ -39,7 +39,7 @@ object ListImport {
                     upserts += r
                     added++
                 }
-                same(l, r) -> Unit
+                SyncMerge.sameContent(l, r) -> Unit
                 mode == Mode.REPLACE || takesRemote(l, r) -> {
                     upserts += r.copy(score = r.score ?: l.score.takeIf { mode == Mode.MERGE })
                     updated++
@@ -54,6 +54,4 @@ object ListImport {
         remote.progress != local.progress -> remote.progress > local.progress
         else -> remote.updatedAt > local.updatedAt
     }
-
-    private fun same(a: LibraryEntry, b: LibraryEntry) = a.status == b.status && a.progress == b.progress && a.score == b.score
 }

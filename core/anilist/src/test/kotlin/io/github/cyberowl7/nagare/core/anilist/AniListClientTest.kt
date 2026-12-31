@@ -132,10 +132,8 @@ class AniListClientTest {
 
     @Test
     fun `parses oauth redirect`() {
-        val t = AniListAuth.parseRedirect("nagare://anilist-auth#access_token=abc.def&token_type=Bearer&expires_in=100", 1000)
-        assertThat(t).isEqualTo(AniListAuth.Token("abc.def", 101_000))
-        assertThat(AniListAuth.parseRedirect("nagare://anilist-auth#error=access_denied", 0)).isNull()
-        assertThat(AniListAuth.parseRedirect("https://evil/#access_token=x", 0)).isNull()
+        val t = AniListAuth.parseCallback("nagare://anilist-auth#access_token=abc.def&token_type=Bearer&expires_in=100", 1000)
+        assertThat(t).isEqualTo(AniListAuth.Callback.Success(AniListAuth.Token("abc.def", 101_000)))
     }
 
     @Test

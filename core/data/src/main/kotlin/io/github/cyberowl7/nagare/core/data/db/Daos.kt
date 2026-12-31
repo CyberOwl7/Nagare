@@ -35,7 +35,7 @@ interface AnimeDao {
 
     /**
      * Caches [items], skipping rows that would only get a new updatedAt (every write re-runs each query joined to
-     * the anime table). One transaction: the mapping and artwork that [updateMapping] and [updateArt] write
+     * the anime table). One transaction: the mapping and artwork that [updateMapping] writes
      * meanwhile (the show page asks for details and episode metadata at once) aren't overwritten with what was read.
      */
     @Transaction
@@ -46,12 +46,12 @@ interface AnimeDao {
         if (changed.isNotEmpty()) upsert(changed)
     }
 
-    @Query("UPDATE anime SET kitsuId = :kitsuId, imdbId = :imdbId, tvdbId = :tvdbId, malId = COALESCE(:malId, malId), mappingFetchedAt = :fetchedAt WHERE id = :id")
-    suspend fun updateMapping(id: Int, kitsuId: Int?, imdbId: String?, tvdbId: Int?, malId: Int?, fetchedAt: Long)
-
-    /** Keeps known artwork when an answer has none. */
-    @Query("UPDATE anime SET logoUrl = COALESCE(:logoUrl, logoUrl), fanartUrl = COALESCE(:fanartUrl, fanartUrl) WHERE id = :id")
-    suspend fun updateArt(id: Int, logoUrl: String?, fanartUrl: String?)
+    /** Keeps the known MAL id and artwork when an answer has none. */
+    @Query(
+        "UPDATE anime SET kitsuId = :kitsuId, imdbId = :imdbId, tvdbId = :tvdbId, malId = COALESCE(:malId, malId), " +
+            "logoUrl = COALESCE(:logoUrl, logoUrl), fanartUrl = COALESCE(:fanartUrl, fanartUrl), mappingFetchedAt = :fetchedAt WHERE id = :id",
+    )
+    suspend fun updateMapping(id: Int, kitsuId: Int?, imdbId: String?, tvdbId: Int?, malId: Int?, logoUrl: String?, fanartUrl: String?, fetchedAt: Long)
 }
 
 @Dao
@@ -236,6 +236,22 @@ interface SyncDao {
     @Query("DELETE FROM pending_sync")
     suspend fun clear()
 
+    /** Queues the entry to be saved on the tracker. A removal still waiting is what knows the tracker's entry. */
+    @Transaction
+    suspend fun queueSave(anilistId: Int, now: Long) =
+        upsert(PendingSyncEntity(anilistId, PendingSyncEntity.SAVE, now, remoteId = get(anilistId)?.remoteId))
+
+    /**
+     * Queues the removal of the tracker's entry: [remoteId], or the one a removal still waiting knows (removed and added
+     * again with neither sent yet). False when it never reached the tracker, so that there's nothing to undo there.
+     */
+    @Transaction
+    suspend fun queueDelete(anilistId: Int, remoteId: Long?, now: Long): Boolean {
+        val known = remoteId ?: get(anilistId)?.remoteId
+        if (known != null) upsert(PendingSyncEntity(anilistId, PendingSyncEntity.DELETE, now, known)) else delete(anilistId)
+        return known != null
+    }
+
     /**
      * After [LibraryDao.forgetRemote]: makes this fit for another account's list, or for a later state of the same one.
      * A change waiting is merged like the entries, a removal waiting is dropped (at worst the show comes back from the
@@ -321,9 +337,6 @@ data class WatchEventRow(
 
 @Dao
 interface WatchEventDao {
-    @androidx.room.Insert
-    suspend fun insert(event: WatchEventEntity): Long
-
     @androidx.room.Insert
     suspend fun insertAll(events: List<WatchEventEntity>)
 

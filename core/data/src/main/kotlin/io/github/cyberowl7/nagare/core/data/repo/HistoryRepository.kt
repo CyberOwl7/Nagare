@@ -30,17 +30,15 @@ class HistoryRepository @Inject constructor(
 ) {
     val local: Flow<List<HistoryItem>> = dao.observeRecent(LIMIT).map { rows -> rows.map { HistoryItem(it.event.toModel(), it.anime?.toModel()) } }
 
-    suspend fun record(anime: Anime, type: WatchEventType, episode: Int? = null, detail: String? = null, synced: Boolean = true) {
-        if (catalog.cached(anime.id) == null) catalog.cache(listOf(anime))
-        dao.insert(WatchEventEntity(anilistId = anime.id, episode = episode, type = type.name, detail = detail, at = System.currentTimeMillis(), synced = synced))
-    }
+    suspend fun record(anime: Anime, type: WatchEventType, episode: Int? = null, detail: String? = null, synced: Boolean = true) =
+        recordAll(anime, type, listOf(episode), detail, synced)
 
     /** The same event for several [episodes], in one write. */
-    suspend fun recordAll(anime: Anime, type: WatchEventType, episodes: List<Int>, synced: Boolean = true) {
+    suspend fun recordAll(anime: Anime, type: WatchEventType, episodes: List<Int?>, detail: String? = null, synced: Boolean = true) {
         if (episodes.isEmpty()) return
         if (catalog.cached(anime.id) == null) catalog.cache(listOf(anime))
         val now = System.currentTimeMillis()
-        dao.insertAll(episodes.map { WatchEventEntity(anilistId = anime.id, episode = it, type = type.name, detail = null, at = now, synced = synced) })
+        dao.insertAll(episodes.map { WatchEventEntity(anilistId = anime.id, episode = it, type = type.name, detail = detail, at = now, synced = synced) })
     }
 
     /** An episode's start, once per sitting: not again when the same episode was started in the last half hour. */

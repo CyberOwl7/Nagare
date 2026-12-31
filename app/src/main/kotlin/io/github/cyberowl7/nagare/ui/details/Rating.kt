@@ -26,6 +26,7 @@ import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import javax.inject.Inject
 import javax.inject.Singleton
+import io.github.cyberowl7.nagare.ui.components.formatTenths
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,12 +66,6 @@ class RatingPrompts @Inject constructor(@ApplicationContext context: Context, ba
         /** [ids] with [id] moved to the end (the newest), the oldest dropped past [MAX]. */
         fun keep(ids: List<Int>, id: Int): List<Int> = (ids - id + id).takeLast(MAX)
     }
-}
-
-/** "8", "7.5": a score out of 10 as shown. */
-internal fun formatScore(score: Double): String {
-    val tenths = (score * 10).roundToInt()
-    return if (tenths % 10 == 0) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
 }
 
 /** Ten stars, one point each; the filled ones up to [score]. */
@@ -115,7 +110,7 @@ fun ScoreDialog(score: Double?, onPick: (Double?) -> Unit, onDismiss: () -> Unit
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    score?.let { "${formatScore(it)} out of 10" } ?: "Not rated",
+                    score?.let { "${formatTenths(it)} out of 10" } ?: "Not rated",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

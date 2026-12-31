@@ -7,7 +7,6 @@ import io.github.cyberowl7.nagare.core.data.db.EpisodeProgressEntity
 import io.github.cyberowl7.nagare.core.data.db.LibraryDao
 import io.github.cyberowl7.nagare.core.data.db.LibraryEntryEntity
 import io.github.cyberowl7.nagare.core.data.db.NagareDatabase
-import io.github.cyberowl7.nagare.core.data.db.PendingSyncEntity
 import io.github.cyberowl7.nagare.core.data.db.ProgressDao
 import io.github.cyberowl7.nagare.core.data.db.SyncDao
 import io.github.cyberowl7.nagare.core.model.Anime
@@ -229,14 +228,7 @@ class LibraryRepository @Inject constructor(
                 syncDao.keepLocal(anilistId, existing, now) // the next sync mustn't bring it back
                 return@withTransaction false
             }
-            // Removed and added again with neither sent yet: the tracker's entry is known only from that removal.
-            val remoteId = existing.remoteId ?: syncDao.get(anilistId)?.remoteId
-            if (remoteId != null) {
-                syncDao.upsert(PendingSyncEntity(anilistId, PendingSyncEntity.DELETE, now, remoteId))
-            } else {
-                syncDao.delete(anilistId) // never reached the tracker: nothing to undo there
-            }
-            remoteId != null
+            syncDao.queueDelete(anilistId, existing.remoteId, now)
         } ?: return
         catalog.cached(anilistId)?.let { history.record(it, WatchEventType.REMOVED, synced = sync) }
         if (toSend) syncRequester.requestSync()
@@ -254,11 +246,7 @@ class LibraryRepository @Inject constructor(
         val id = entry.anilistId
         val now = System.currentTimeMillis()
         db.withTransaction {
-            if (sync) {
-                syncDao.upsert(PendingSyncEntity(id, PendingSyncEntity.SAVE, now, remoteId = syncDao.get(id)?.remoteId))
-            } else {
-                syncDao.keepLocal(id, libraryDao.get(id), now)
-            }
+            if (sync) syncDao.queueSave(id, now) else syncDao.keepLocal(id, libraryDao.get(id), now)
             libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
         }
         if (sync) syncRequester.requestSync()

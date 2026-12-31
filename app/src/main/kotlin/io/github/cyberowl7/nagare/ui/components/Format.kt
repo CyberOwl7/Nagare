@@ -11,6 +11,7 @@ import io.github.cyberowl7.nagare.core.data.ClockFormat
 import io.github.cyberowl7.nagare.core.data.DateStyle
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.UnfinishedShow
+import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -178,3 +179,9 @@ fun timeLeftLabel(progress: EpisodeProgress?): String? {
 }
 
 fun episodeRange(from: Int, to: Int): String = if (from == to) "Episode $from" else "Episodes $from–$to"
+
+/** To one decimal, and none when it's whole: "8", "7.5" (a score out of 10, episodes per week). */
+internal fun formatTenths(value: Double): String {
+    val tenths = (value * 10).roundToInt()
+    return if (tenths % 10 == 0) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
+}

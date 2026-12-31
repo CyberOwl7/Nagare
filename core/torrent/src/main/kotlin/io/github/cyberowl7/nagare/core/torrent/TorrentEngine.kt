@@ -138,11 +138,11 @@ class TorrentStream internal constructor(
     internal val reader: PieceReader,
     internal val handle: TorrentHandle,
     /** The hash libtorrent's alerts carry for this torrent; differs from [infoHash] for hybrid v1/v2 torrents. */
-    internal val alertKey: String = infoHash,
+    internal val alertKey: String,
     /** Keeps the swarm on the pieces the player waits for: the start-up pieces, a seek's target, a stuck piece. */
-    internal val hold: PieceHold? = null,
+    internal val hold: PieceHold,
     /** Data that was on disk before this stream (a background download, a kept episode): stays when it closes. */
-    internal val keptBefore: Boolean = false,
+    internal val keptBefore: Boolean,
 ) {
     /** The whole file is downloaded, so it needs no more bandwidth (a preload may have it then). */
     @Volatile
@@ -179,6 +179,9 @@ class TorrentEngine(
     private var sessionOrNull: SessionManager? = null
     private val session: SessionManager
         @Synchronized get() = sessionOrNull ?: SessionManager(false).also { sessionOrNull = it }
+
+    /** The session while it runs: a stopped one can't be asked anything. */
+    private val running: SessionManager? get() = sessionOrNull?.takeIf { it.isRunning }
     // Alerts' handles point into alert memory that libtorrent frees after dispatch, so waiters only get a signal
     // and the handle is looked up from the session.
     private val metadataWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -222,10 +225,10 @@ class TorrentEngine(
 
     /** The running session's download and upload limits in bytes per second, for tests. */
     internal fun rateLimits(): Pair<Int, Int>? =
-        sessionOrNull?.takeIf { it.isRunning }?.settings()?.let { it.downloadRateLimit() to it.uploadRateLimit() }
+        running?.settings()?.let { it.downloadRateLimit() to it.uploadRateLimit() }
 
     /** The session's handle for [hash] (a preload's, say), for tests. */
-    internal fun handleFor(hash: String): TorrentHandle? = sessionOrNull?.takeIf { it.isRunning }?.let { findHandle(hash) }
+    internal fun handleFor(hash: String): TorrentHandle? = findHandle(hash)
 
     private val listener = object : AlertListener {
         override fun types(): IntArray = intArrayOf(
@@ -312,7 +315,7 @@ class TorrentEngine(
 
     fun applySettings(settings: TorrentSettings) {
         this.settings = settings
-        sessionOrNull?.takeIf { it.isRunning }?.applySettings(buildSettings(settings))
+        running?.applySettings(buildSettings(settings))
     }
 
     /** Starts the session ahead of time (e.g. when a show page opens) so DHT has peers ready when playback starts. */
@@ -402,7 +405,7 @@ class TorrentEngine(
         val file = stateFile ?: return
         scope.launch {
             runCatching {
-                val bytes = sessionOrNull?.takeIf { it.isRunning }?.saveState() ?: return@runCatching
+                val bytes = running?.saveState() ?: return@runCatching
                 val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeBytes(bytes)
                 tmp.renameTo(file)
@@ -794,10 +797,8 @@ class TorrentEngine(
         start()
         val download = Download()
         val displaced = synchronized(claimLock) {
-            when (owners[hash]) {
-                is Owner.Opening, is Owner.Streaming, is Download -> return@withContext false
-                else -> claim(hash, download) // a preload of it is taken over, a closed one called back
-            }
+            if (downloadBusy(source)) return@withContext false
+            claim(hash, download) // a preload of it is taken over, a closed one called back
         }
         try {
             if (displaced is Teardown) displaced.reclaimOrAwait()
@@ -841,7 +842,7 @@ class TorrentEngine(
                     if (yielding) handle.pause() else handle.resume()
                     paused = yielding
                 }
-                val done = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file.index) ?: 0L
+                val done = handle.doneBytes(file.index)
                 val st = handle.status()
                 onProgress(DownloadProgress(done, file.size, if (yielding) 0 else st.downloadPayloadRate().toLong(), st.numPeers(), yielding))
                 if (done >= file.size) {
@@ -976,7 +977,7 @@ class TorrentEngine(
                         }
                     }
                     if (all && !complete) {
-                        complete = (handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file.index) ?: 0L) >= file.size
+                        complete = handle.doneBytes(file.index) >= file.size
                         if (complete) {
                             // Waits to be played from now on as long as a plain preload; its file is kept after that.
                             until = minOf(until, System.nanoTime() + preloadTtlMs * 1_000_000)
@@ -1013,7 +1014,7 @@ class TorrentEngine(
      */
     private fun fitsOnDisk(hash: String, handle: TorrentHandle, fileIndex: Int, bytes: Long): Boolean {
         val dir = File(saveDir, hash).apply { mkdirs() }
-        val have = runCatching { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(fileIndex) }.getOrNull() ?: 0L
+        val have = runCatching { handle.doneBytes(fileIndex) }.getOrDefault(0L)
         return dir.usableSpace - (bytes - have).coerceAtLeast(0) >= MIN_FREE_BYTES
     }
 
@@ -1108,7 +1109,7 @@ class TorrentEngine(
         // session once it's stopped: libtorrent crashes the process then.
         runBlocking { scope.coroutineContext.job.children.toList().forEach { it.cancelAndJoin() } }
         server.stop()
-        sessionOrNull?.takeIf { it.isRunning }?.let { session ->
+        running?.let { session ->
             stateFile?.let { file -> runCatching { session.saveState()?.let(file::writeBytes) } }
             session.stop()
         }
@@ -1151,7 +1152,7 @@ class TorrentEngine(
 
     /** Removes [hash] from the session and waits until libtorrent is done with it (and its files, unless kept). */
     private suspend fun removeTorrent(hash: String, keepFiles: Boolean) {
-        val session = sessionOrNull?.takeIf { it.isRunning }
+        val session = running
         val handle = session?.let { findHandle(hash) }
         if (session != null && handle != null) {
             val waiter = RemovalWaiter(deletingFiles = !keepFiles)
@@ -1182,7 +1183,7 @@ class TorrentEngine(
     fun trimCache() {
         val inUse = inUseHashes()
         val dirs = saveDir.listFiles()?.filter { it.isDirectory && it.name !in inUse } ?: return
-        val sizes = dirs.associateWith { dir -> dir.walkBottomUp().filter(File::isFile).sumOf(File::length) }
+        val sizes = dirs.associateWith { it.treeSize() }
         var total = sizes.values.sum()
         for (dir in dirs.sortedBy { it.lastModified() }) {
             if (total <= settings.cacheLimitBytes) break
@@ -1199,17 +1200,14 @@ class TorrentEngine(
     /** Torrents whose files stay: owned, or still in the session (an owner that just let go is removing it). */
     private fun inUseHashes(): Set<String> {
         val owned = synchronized(claimLock) { owners.keys.toSet() }
-        if (sessionOrNull?.isRunning != true) return owned
+        if (running == null) return owned
         return owned + saveDir.list().orEmpty().filter { findHandle(it) != null }
     }
 
-    fun cacheSizeBytes(): Long = saveDir.walkBottomUp().filter(File::isFile).sumOf(File::length)
+    fun cacheSizeBytes(): Long = saveDir.treeSize()
 
     /** Bytes kept on disk for torrent [hash] (a downloaded episode); 0 when nothing is. */
-    fun cachedBytes(hash: String): Long {
-        val dir = cacheDir(hash) ?: return 0
-        return dir.walkBottomUp().filter(File::isFile).sumOf(File::length)
-    }
+    fun cachedBytes(hash: String): Long = cacheDir(hash)?.treeSize() ?: 0
 
     /**
      * Deletes what's kept of torrent [hash] (the Downloads screen). False when it's in use (opening, streaming,
@@ -1238,6 +1236,11 @@ class TorrentEngine(
         return true
     }
 
+    private fun File.treeSize(): Long = walkBottomUp().filter(File::isFile).sumOf(File::length)
+
+    /** Bytes of file [file] on disk, in whole verified pieces. */
+    private fun TorrentHandle.doneBytes(file: Int): Long = fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(file) ?: 0L
+
     /** The directory of torrent [hash], if it's a valid hash and something is kept there. */
     private fun cacheDir(hash: String): File? {
         val h = hash.lowercase().takeIf { StreamSource.isInfoHash(it) } ?: return null
@@ -1248,8 +1251,8 @@ class TorrentEngine(
         findHandle(hash)?.takeIf { it.torrentFile() != null }
 
     private fun findHandle(hash: String): TorrentHandle? {
-        val running = sessionOrNull?.takeIf { it.isRunning } ?: return null // a stopped session can't be asked
-        return runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { running.find(it) }?.takeIf { it.isValid }
+        val session = running ?: return null
+        return runCatching { Sha1Hash.parseHex(hash) }.getOrNull()?.let { session.find(it) }?.takeIf { it.isValid }
     }
 
     /**
@@ -1316,9 +1319,9 @@ class TorrentEngine(
                     // Mostly skipped once the file is complete (the call covers every file in the torrent), but
                     // re-checked now and then in case pieces were lost.
                     val fileDone = if (!readsFileProgress(stream.fileComplete, tick++)) stream.file.size
-                    else stream.handle.fileProgress(TorrentHandle.PIECE_GRANULARITY).getOrNull(stream.file.index) ?: 0L
+                    else stream.handle.doneBytes(stream.file.index)
                     stream.fileComplete = fileDone >= stream.file.size
-                    stream.hold?.releaseIfDone()
+                    stream.hold.releaseIfDone()
                     if (DebugLog.enabled) logPiecesInFlight(stream)
                     val buffered = stream.reader.bufferedAheadBytes()
                     val state = when {

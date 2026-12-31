@@ -175,17 +175,8 @@ private fun colourScheme(colour: ColourTheme, hemisphere: Hemisphere, blackDark:
 }
 
 /** The swatch colour of [colour] in Settings (Dynamic: Material You's primary where there is one). */
-fun swatchOf(colour: ColourTheme, hemisphere: Hemisphere, dark: Boolean, context: Context): Color {
-    val resolved = resolvedColour(colour, hemisphere)
-    val palette = PALETTES[resolved]
-    return when {
-        palette != null -> if (dark) palette.dark.accent else palette.light.accent
-        resolved == ColourTheme.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
-        dark -> Dark.primary
-        else -> Light.primary
-    }
-}
+fun swatchOf(colour: ColourTheme, hemisphere: Hemisphere, dark: Boolean, context: Context): Color =
+    colourScheme(colour, hemisphere, blackDark = false, dark, context).primary
 
 /** Dark mode on near-black surfaces faintly tinted with the accent, stepping up evenly to the highest container. */
 private fun ColorScheme.deepDark(): ColorScheme {

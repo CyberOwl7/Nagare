@@ -6,10 +6,9 @@ import io.github.cyberowl7.nagare.core.net.USER_AGENT
 import io.github.cyberowl7.nagare.core.net.await
 import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.bool
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -55,8 +54,7 @@ class GitHubReleaseClient(
         if (o.bool("draft") == true || o.bool("prerelease") == true) return null
         val tag = o.string("tag_name") ?: return null
         val page = o.string("html_url") ?: return null
-        val apk = (o["assets"] as? JsonArray).orEmpty()
-            .mapNotNull { it as? JsonObject }
+        val apk = o.objects("assets")
             .firstOrNull { it.string("name")?.endsWith(".apk", ignoreCase = true) == true }
             ?.string("browser_download_url")
         return LatestRelease(tag, page, apk, o.string("body").orEmpty())

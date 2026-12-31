@@ -81,7 +81,6 @@ import kotlinx.coroutines.launch
 class AnimeSelection {
     private val items = mutableStateMapOf<Int, Anime>()
     val active: Boolean get() = items.isNotEmpty()
-    val size: Int get() = items.size
     val shows: List<Anime> get() = items.values.toList()
     fun contains(id: Int) = id in items
     fun toggle(anime: Anime) {
@@ -171,7 +170,7 @@ class ShowActionsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShowActionsState())
 
     /** The actions that make sense for [shows] as they are now. */
-    fun available(shows: List<Anime>, s: ShowActionsState = state.value): List<ShowAction> {
+    fun available(shows: List<Anime>, s: ShowActionsState): List<ShowAction> {
         val ids = shows.map { it.id }
         fun all(set: Set<Int>) = ids.isNotEmpty() && ids.all { it in set }
         val statuses = ids.mapNotNull { s.statuses[it] }

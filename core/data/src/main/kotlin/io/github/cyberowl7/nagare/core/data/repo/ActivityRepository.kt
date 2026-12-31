@@ -105,14 +105,12 @@ class ActivityRepository @Inject constructor(
 
     private suspend fun airedBetween(fromSec: Long, toSec: Long): List<AiredEpisode> {
         val ids = libraryDao.getAll()
-            .filter { ListStatus.parse(it.status) in SCHEDULED }
+            .filter { ListStatus.parse(it.status) in ActivityBuilder.UPCOMING }
             .map { it.anilistId }
         return aniList.airedBetween(ids, fromSec, toSec)
     }
 
     internal companion object {
-        val SCHEDULED = setOf(ListStatus.CURRENT, ListStatus.REPEATING, ListStatus.PLANNING, ListStatus.PAUSED)
-
         /** How finely the feed follows playback: progress is saved every 5 s, and rebuilding the feed each time is waste. */
         const val FEED_STEP_MS = 60_000L
 

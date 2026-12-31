@@ -2,6 +2,8 @@ package io.github.cyberowl7.nagare.ui.components
 
 import android.view.Window
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -32,6 +34,18 @@ fun SlideAlertDialog(
         dismissButton = dismissButton,
         title = title,
         text = text,
+    )
+}
+
+/** "Are you sure": closes ([onDismiss]) either way, and does it ([onConfirm]) on the button named [confirm]. */
+@Composable
+fun ConfirmDialog(title: String, text: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    SlideAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

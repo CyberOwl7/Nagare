@@ -34,6 +34,7 @@ import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.changesWaiting
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.label
+import io.github.cyberowl7.nagare.ui.home.title
 
 /** Where Settings' rows lead when it isn't one of its own pages. */
 data class SettingsLinks(
@@ -119,7 +120,7 @@ private fun PageRow(page: SettingsPage, state: SettingsState, s: AppSettings, di
 /** How a page is set now, or what's on it, under its name. */
 private fun SettingsPage.summary(state: SettingsState, s: AppSettings, disk: DiskUsage): String = when (this) {
     SettingsPage.APPEARANCE -> "${themeLabel(s.themeMode)}, ${colourLabel(s.colourTheme)}, text at ${s.textScale}%"
-    SettingsPage.HOME -> "Opens on ${homeTabLabel(s.defaultTab)}; tab bar, swipes and lists"
+    SettingsPage.HOME -> "Opens on ${s.defaultTab.title}; tab bar, swipes and lists"
     SettingsPage.ANILIST -> {
         val account = state.account
         when {

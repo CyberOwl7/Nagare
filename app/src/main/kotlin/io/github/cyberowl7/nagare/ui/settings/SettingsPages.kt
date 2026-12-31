@@ -69,12 +69,14 @@ import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.player.GestureChoice
 import io.github.cyberowl7.nagare.player.GestureLabels
 import io.github.cyberowl7.nagare.ui.components.AppFormats
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.LocalFormats
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
 import io.github.cyberowl7.nagare.ui.components.SlideAlertDialog
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.label
+import io.github.cyberowl7.nagare.ui.home.title
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
 import io.github.cyberowl7.nagare.update.UpdateCheck
 import io.github.cyberowl7.nagare.update.openRelease
@@ -195,7 +197,7 @@ private fun LazyListScope.homePage(vm: SettingsViewModel, s: AppSettings) {
             ChoiceRow("Tab bar", TabBarPosition.entries, s.tabBarPosition, ::tabBarLabel) { p ->
                 vm.update { setTabBarPosition(p) }
             }
-            ChoiceRow("Open on", HomeTab.entries, s.defaultTab, ::homeTabLabel) { t -> vm.update { setDefaultTab(t) } }
+            ChoiceRow("Open on", HomeTab.entries, s.defaultTab, { it.title }) { t -> vm.update { setDefaultTab(t) } }
             SwitchRow(
                 "Swap swipe areas",
                 s.swipeZonesInverted,
@@ -578,12 +580,12 @@ private fun LazyListScope.backupPage(vm: SettingsViewModel) {
             var confirm by remember { mutableStateOf(false) }
             SettingRow("Clear watch history", "Resume positions and watched marks on this device", Modifier.clickable { confirm = true })
             if (confirm) {
-                SlideAlertDialog(
-                    onDismissRequest = { confirm = false },
-                    title = { Text("Clear watch history?") },
-                    text = { Text("Removes resume positions and watched marks on this device. Your list and AniList stay as they are.") },
-                    confirmButton = { TextButton(onClick = { confirm = false; vm.clearHistory() }) { Text("Clear") } },
-                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                ConfirmDialog(
+                    title = "Clear watch history?",
+                    text = "Removes resume positions and watched marks on this device. Your list and AniList stay as they are.",
+                    confirm = "Clear",
+                    onDismiss = { confirm = false },
+                    onConfirm = { vm.clearHistory() },
                 )
             }
         }
@@ -694,12 +696,12 @@ private fun BackupRows(vm: SettingsViewModel) {
         }
     }
     confirmRestore?.let { uri ->
-        SlideAlertDialog(
-            onDismissRequest = { confirmRestore = null },
-            title = { Text("Restore this backup?") },
-            text = { Text("It replaces the library, history, addons and settings here. What's here now is kept until the next restore, so this can be undone.") },
-            confirmButton = { TextButton(onClick = { confirmRestore = null; vm.restoreBackup(uri) }) { Text("Restore") } },
-            dismissButton = { TextButton(onClick = { confirmRestore = null }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Restore this backup?",
+            text = "It replaces the library, history, addons and settings here. What's here now is kept until the next restore, so this can be undone.",
+            confirm = "Restore",
+            onDismiss = { confirmRestore = null },
+            onConfirm = { vm.restoreBackup(uri) },
         )
     }
     if (chooseCopy) {
@@ -722,12 +724,12 @@ private fun BackupRows(vm: SettingsViewModel) {
         )
     }
     if (confirmUndo) {
-        SlideAlertDialog(
-            onDismissRequest = { confirmUndo = false },
-            title = { Text("Undo the last restore?") },
-            text = { Text("Brings back the data from before it. What's here now is kept in its place, so this can be undone too.") },
-            confirmButton = { TextButton(onClick = { confirmUndo = false; vm.undoRestore() }) { Text("Undo") } },
-            dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("Cancel") } },
+        ConfirmDialog(
+            title = "Undo the last restore?",
+            text = "Brings back the data from before it. What's here now is kept in its place, so this can be undone too.",
+            confirm = "Undo",
+            onDismiss = { confirmUndo = false },
+            onConfirm = { vm.undoRestore() },
         )
     }
     ready?.let { text ->
@@ -764,12 +766,6 @@ private fun sizeLabel(v: UiSize) = when (v) {
 private fun tabBarLabel(p: TabBarPosition) = when (p) {
     TabBarPosition.BOTTOM -> "Bottom"
     TabBarPosition.TOP -> "Top"
-}
-
-internal fun homeTabLabel(t: HomeTab) = when (t) {
-    HomeTab.ACTIVITY -> "Activity"
-    HomeTab.DISCOVER -> "Discover"
-    HomeTab.LIBRARY -> "Library"
 }
 
 private fun leadLabel(minutes: Int) = when {

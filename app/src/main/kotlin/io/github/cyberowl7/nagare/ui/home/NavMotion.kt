@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -15,21 +14,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
-import kotlinx.coroutines.launch
+import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
 
 /**
  * How screens come and go (after Ultraviolet's NavMotion): every page comes up from the bottom as a card over the
@@ -90,65 +84,22 @@ fun AnimatedVisibilityScope.CardFrame(content: @Composable () -> Unit) {
  * otherwise it springs back (also when [onDismiss] returns false: nothing went back).
  */
 @Composable
-fun PullToDismiss(onDismiss: () -> Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val offset = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val height = remember { floatArrayOf(0f) }
-    val flingVelocity = with(LocalDensity.current) { DISMISS_VELOCITY.toPx() }
-    var dismissed = remember { booleanArrayOf(false) }
-    val connection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // Pulled down already: pushing up first moves the page back, before the list scrolls.
-                if (offset.value > 0f && available.y < 0f && source == NestedScrollSource.UserInput) {
-                    val used = maxOf(available.y, -offset.value)
-                    scope.launch { offset.snapTo(offset.value + used) }
-                    return Offset(0f, used)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                // The list is at its top and the finger keeps pulling down.
-                if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                    scope.launch { offset.snapTo(offset.value + available.y) }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (offset.value <= 0f) return Velocity.Zero
-                if (!dismissed[0] && (offset.value > height[0] * DISMISS_FRACTION || available.y > flingVelocity)) {
-                    dismissed[0] = true
-                    // Not gone (a transition was still running): spring back instead of staying half pulled down.
-                    if (!onDismiss()) {
-                        dismissed[0] = false
-                        offset.animateTo(0f, Motion.move())
-                    }
-                } else if (!dismissed[0]) {
-                    offset.animateTo(0f, Motion.move())
-                }
-                return available
-            }
-        }
-    }
+fun PullToDismiss(onDismiss: () -> Boolean, content: @Composable () -> Unit) {
+    val drag = rememberDismissDrag(onDismiss = onDismiss)
     Box(
-        modifier.fillMaxSize()
-            .onSizeChanged { height[0] = it.height.toFloat() }
+        // Only through the lists in it: a page isn't dragged by its other parts, as a sheet is (Modifier.dismissDrag).
+        Modifier.fillMaxSize()
+            .onSizeChanged { drag.size = it.height.toFloat() }
             .graphicsLayer {
-                translationY = offset.value
-                val r = if (offset.value > 0f) CARD_CORNER.toPx() else 0f
+                translationY = drag.offset
+                val r = if (drag.offset > 0f) CARD_CORNER.toPx() else 0f
                 shape = RoundedCornerShape(r)
                 clip = r > 0f
             }
-            .nestedScroll(connection),
+            .nestedScroll(drag.nestedScroll),
     ) { content() }
 }
 
 private val CARD_CORNER = 28.dp
 private val CARD_SHADOW = 16.dp
 private const val SCRIM_ALPHA = 0.32f
-/** Pulled down this far (a share of the page's height), the page goes back on release. */
-private const val DISMISS_FRACTION = 0.18f
-private val DISMISS_VELOCITY = 1200.dp

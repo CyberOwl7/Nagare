@@ -21,6 +21,7 @@ import io.github.cyberowl7.nagare.core.net.int
 import io.github.cyberowl7.nagare.core.net.limitedString
 import io.github.cyberowl7.nagare.core.net.long
 import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
 import io.github.cyberowl7.nagare.core.net.stringList
 import io.github.cyberowl7.nagare.core.net.BackgroundRequests
@@ -43,6 +44,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -127,8 +129,6 @@ class AniListClient(
 
     suspend fun trending(page: Int = 1): AnimePage = browse(Browse.Trending, page)
 
-    suspend fun seasonal(season: Season, year: Int, page: Int = 1): AnimePage = browse(Browse.Seasonal(season, year), page)
-
     suspend fun currentSeason(page: Int = 1): AnimePage = browse(Browse.current(), page)
 
     suspend fun popular(page: Int = 1): AnimePage = browse(Browse.Popular, page)
@@ -160,7 +160,7 @@ class AniListClient(
      */
     suspend fun feed(pinnedGenres: List<String>): BrowseFeed {
         val genres = pinnedGenres.distinct()
-        val kinds = listOf(Browse.Trending, Browse.current(), Browse.next(), Browse.TopRated, Browse.Popular)
+        val kinds = Browse.feedRows()
         val all = kinds + genres.map { Browse.Genre(it) }
         (all.map { it.key(1) } + GENRES_KEY).forEach { recall(it) }
         val allKept = all.all { cached(it.key(1), BROWSE_TTL_MS) != null } && cached(GENRES_KEY, GENRES_TTL_MS) != null
@@ -188,7 +188,7 @@ class AniListClient(
      */
     suspend fun savedFeed(pinnedGenres: List<String>): BrowseFeed? {
         val genres = pinnedGenres.distinct()
-        val pages = (listOf(Browse.Trending, Browse.current(), Browse.next(), Browse.TopRated, Browse.Popular) + genres.map { Browse.Genre(it) })
+        val pages = (Browse.feedRows() + genres.map { Browse.Genre(it) })
             .map { b -> recall(b.key(1), SAVED_FEED_MAX_MS)?.let(::parsePage) }
         if (pages.all { it == null }) return null
         val (trending, season, next, top, popular) = pages.map { it ?: AnimePage(emptyList(), false) }
@@ -232,6 +232,9 @@ class AniListClient(
         fun key(page: Int) = "browse#$name#$page"
 
         companion object {
+            /** Discover's rows, in the order [BrowseFeed] takes them. */
+            fun feedRows(): List<Browse> = listOf(Trending, current(), next(), TopRated, Popular)
+
             fun current(): Browse = Season.of(LocalDate.now(ZoneOffset.UTC)).let { (s, y) -> Seasonal(s, y) }
             fun next(): Browse = Season.next(LocalDate.now(ZoneOffset.UTC)).let { (s, y) -> Seasonal(s, y) }
         }
@@ -252,7 +255,7 @@ class AniListClient(
                 if (isRejection(e)) combineIds = false else if (!isTooMuch(e)) throw e
             }
         }
-        return coroutineScope { byIdsSeparately(chunks) }
+        return byIdsSeparately(chunks)
     }
 
     private suspend fun byIdsSeparately(chunks: List<List<Int>>): List<Anime> = coroutineScope {
@@ -262,7 +265,7 @@ class AniListClient(
                     null,
                     "query (\$ids: [Int]) { Page(perPage: 50) { pageInfo { hasNextPage } " +
                         "media(id_in: \$ids, type: ANIME) { ...media } } } $MEDIA_FRAGMENT",
-                    vars { putJsonArray("ids") { chunk.forEach { add(JsonPrimitive(it)) } } },
+                    vars { putInts("ids", chunk) },
                 ).items
             }
         }.awaitAll().flatten()
@@ -272,7 +275,7 @@ class AniListClient(
         val q = "query (" + group.indices.joinToString(", ") { "\$i$it: [Int]" } + ") { " +
             group.indices.joinToString(" ") { "c$it: Page(perPage: 50) { media(id_in: \$i$it, type: ANIME) { ...media } }" } +
             " } $MEDIA_FRAGMENT"
-        val data = read(q, vars { group.forEachIndexed { i, c -> putJsonArray("i$i") { c.forEach { add(JsonPrimitive(it)) } } } }, 0)
+        val data = read(q, vars { group.forEachIndexed { i, c -> putInts("i$i", c) } }, 0)
         return group.indices.flatMap { i -> (data.obj("c$i")?.get("media") as? JsonArray).orEmpty().map { parseMedia(it.jsonObject) } }
     }
 
@@ -304,7 +307,7 @@ class AniListClient(
                     "pageInfo { hasNextPage } airingSchedules(${idsArg}airingAt_greater: \$from, " +
                     "airingAt_lesser: \$to, sort: ${if (newestFirst) "TIME_DESC" else "TIME"}) { episode airingAt media { isAdult ...media } } } } $MEDIA_FRAGMENT",
                 vars {
-                    if (ids != null) putJsonArray("ids") { ids.forEach { add(JsonPrimitive(it)) } }
+                    if (ids != null) putInts("ids", ids)
                     put("from", fromSec)
                     put("to", toSec)
                     put("page", page)
@@ -312,7 +315,7 @@ class AniListClient(
                 // The past ends now, so the same read never comes twice.
                 if (newestFirst) 0 else AIRINGS_TTL_MS,
             ).obj("Page") ?: break
-            scheduleItems(data).forEach { o ->
+            data.objects("airingSchedules").forEach { o ->
                 val media = o.obj("media") ?: return@forEach
                 // Shows on the user's own list stay, whatever they are.
                 if (ids == null && media.bool("isAdult") == true) return@forEach
@@ -326,9 +329,6 @@ class AniListClient(
         val once = out.distinctBy { it.anime.id to it.episode }
         return if (newestFirst) once.asReversed() else once
     }
-
-    private fun scheduleItems(page: JsonObject): List<JsonObject> =
-        (page["airingSchedules"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
     /** The show page: [anime] plus related anime (seasons, movies, side stories), recommendations and studios. */
     suspend fun details(id: Int): AnimeDetails {
@@ -373,7 +373,7 @@ class AniListClient(
                 "recommendations(perPage: 10, sort: RATING_DESC) { nodes { rating mediaRecommendation { isAdult ...media } } } } } } " +
                 MEDIA_FRAGMENT,
             // Sorted: the same shows in another order (one was watched since) are the same question.
-            vars { putJsonArray("ids") { ids.distinct().take(25).sorted().forEach { add(JsonPrimitive(it)) } } },
+            vars { putInts("ids", ids.distinct().take(25).sorted()) },
             RECOMMENDATIONS_TTL_MS,
             keep = true,
         )
@@ -767,6 +767,10 @@ class AniListClient(
             "coverImage { extraLarge large color } bannerImage description(asHtml: false) format status episodes " +
             "duration season seasonYear genres averageScore nextAiringEpisode { episode airingAt } }"
     }
+}
+
+private fun JsonObjectBuilder.putInts(key: String, values: List<Int>) {
+    putJsonArray(key) { values.forEach { add(JsonPrimitive(it)) } }
 }
 
 private fun JsonElement?.isNullish() = this == null || this is JsonNull

@@ -35,7 +35,6 @@ android {
         // AniList client ID for the OAuth login (not a secret: implicit grant). Users can also set one in Settings.
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${setting("ANILIST_CLIENT_ID", "nagare.anilistClientId") ?: ""}\"")
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -151,10 +150,8 @@ dependencies {
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
-    implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
-    debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 
     implementation(libs.hilt.android)

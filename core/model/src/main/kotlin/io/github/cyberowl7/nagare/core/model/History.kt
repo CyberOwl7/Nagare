@@ -86,10 +86,7 @@ object HistoryCompare {
             if (!e.synced) tags += HistoryTag.LOCAL_ONLY
             if (e.type == WatchEventType.COUNTED && e.episode != null && (counted[e.anilistId to e.episode] ?: e.at) < e.at) tags += HistoryTag.REWATCH
             if (byShow != null && e.synced && e.type in countsOnAniList) {
-                val matches = byShow[e.anilistId].orEmpty().any { a ->
-                    val after = a.createdAt * 1000 >= e.at - CLOCK_SLACK_MS && a.createdAt * 1000 <= e.at + MATCH_WINDOW_MS
-                    after && (a.completes || (e.episode != null && a.episodes?.contains(e.episode) == true))
-                }
+                val matches = byShow[e.anilistId].orEmpty().any { it.shows(e) }
                 tags += if (matches) HistoryTag.ON_ANILIST else HistoryTag.NOT_ON_ANILIST
             }
             e.id to tags
@@ -100,13 +97,14 @@ object HistoryCompare {
     fun remoteTags(remote: List<RemoteActivity>, events: List<WatchEvent>): Map<Long, Set<HistoryTag>> {
         val byShow = events.groupBy { it.anilistId }
         return remote.associate { a ->
-            val local = byShow[a.anime.id].orEmpty().any { e ->
-                e.type in countsOnAniList && a.createdAt * 1000 >= e.at - CLOCK_SLACK_MS && a.createdAt * 1000 <= e.at + MATCH_WINDOW_MS &&
-                    (a.completes || (e.episode != null && a.episodes?.contains(e.episode) == true))
-            } || byShow[a.anime.id].orEmpty().any { it.type == WatchEventType.ADDED || it.type == WatchEventType.STATUS }
+            val local = byShow[a.anime.id].orEmpty().any { e -> e.type in countsOnAniList && a.shows(e) } || byShow[a.anime.id].orEmpty().any { it.type == WatchEventType.ADDED || it.type == WatchEventType.STATUS }
             a.id to if (local) emptySet() else setOf(HistoryTag.NOT_IN_NAGARE)
         }
     }
+
+    /** Whether this activity is [e] on AniList: it came soon after, and covers its episode or completes the show. */
+    private fun RemoteActivity.shows(e: WatchEvent): Boolean =
+        createdAt * 1000 in e.at - CLOCK_SLACK_MS..e.at + MATCH_WINDOW_MS && (completes || (e.episode != null && episodes?.contains(e.episode) == true))
 
     /** Syncs reach AniList within minutes, or up to a day later when offline. */
     private const val MATCH_WINDOW_MS = 24 * 3600_000L

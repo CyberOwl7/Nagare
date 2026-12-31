@@ -42,15 +42,14 @@ object PlayerTracks {
 
     /**
      * Plays the track [pick] remembers among [type]'s [options], if one matches ([TrackMemory.match]) and isn't playing
-     * already. True if it switched.
+     * already.
      */
-    fun applyRemembered(player: Player, options: List<TrackOption>, pick: TrackPick): Boolean {
+    fun applyRemembered(player: Player, options: List<TrackOption>, pick: TrackPick) {
         val own = options.filterNot { it.external }
-        val i = TrackMemory.match(pick, own.map { it.candidate }) ?: return false
+        val i = TrackMemory.match(pick, own.map { it.candidate }) ?: return
         val option = own[i]
-        if (option.selected && !(option.type == C.TRACK_TYPE_TEXT && subtitlesOff(player))) return false
+        if (option.selected && !(option.type == C.TRACK_TYPE_TEXT && subtitlesOff(player))) return
         select(player, option)
-        return true
     }
 
     /** The tracks of [type] (C.TRACK_TYPE_AUDIO, _TEXT or _VIDEO) the device can play, as pickable options. */
@@ -99,11 +98,11 @@ object PlayerTracks {
             .build()
     }
 
-    /** Turns subtitles off (or back on with the automatic pick). */
-    fun setSubtitlesOff(player: Player, off: Boolean) {
+    /** Until a track is picked ([select]). */
+    fun turnSubtitlesOff(player: Player) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
     }
 

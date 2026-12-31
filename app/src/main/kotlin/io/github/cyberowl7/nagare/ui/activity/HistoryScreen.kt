@@ -70,6 +70,7 @@ import io.github.cyberowl7.nagare.ui.components.Pill
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.RowTime
 import io.github.cyberowl7.nagare.ui.components.ShowRow
+import io.github.cyberowl7.nagare.ui.components.formatTenths
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.select.selectableShow
 import java.time.Instant
@@ -388,7 +389,7 @@ private fun StatsCard(stats: WatchStats, modifier: Modifier = Modifier) {
                 formatWatchTime(stats.watchedMs) to "watched",
                 stats.episodes.toString() to if (stats.episodes == 1) "episode" else "episodes",
                 stats.shows.toString() to if (stats.shows == 1) "show" else "shows",
-                formatPerWeek(stats.perWeek) to "a week lately",
+                formatTenths(stats.perWeek) to "a week lately",
             )
             val textScale = LocalDensity.current.fontScale
             BoxWithConstraints {
@@ -419,12 +420,6 @@ internal fun formatWatchTime(ms: Long): String {
         hours >= 1 -> "$hours h"
         else -> "$minutes min"
     }
-}
-
-/** "2", "1.5", "0.3" episodes. */
-internal fun formatPerWeek(perWeek: Double): String {
-    val tenths = (perWeek * 10 + 0.5).toLong()
-    return if (tenths % 10 == 0L) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
 }
 
 @Composable

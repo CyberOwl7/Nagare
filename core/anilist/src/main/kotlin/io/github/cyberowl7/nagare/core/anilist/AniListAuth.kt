@@ -54,15 +54,9 @@ object AniListAuth {
     /** Client ids are the number AniList shows on the client's page. */
     fun isValidClientId(id: String): Boolean = id.trim().let { it.isNotEmpty() && it.length <= 12 && it.all(Char::isDigit) }
 
-    /** Parses `nagare://anilist-auth#access_token=...&token_type=Bearer&expires_in=31536000`. */
-    fun parseRedirect(uri: String, nowMs: Long): Token? {
-        if (!uri.startsWith(REDIRECT_URI)) return null
-        return (parseCallback(uri, nowMs) as? Callback.Success)?.token
-    }
-
     /**
-     * Reads the result of an authorization from the URL AniList redirected to, whichever it is: the token, or the
-     * error AniList reported (`error=access_denied&error_description=...`). Null when [url] isn't a redirect.
+     * Reads the result of an authorization from the URL AniList redirected to, whichever it is: the token
+     * (`#access_token=...&token_type=Bearer&expires_in=31536000`), or the error AniList reported (`error=access_denied&error_description=...`). Null when [url] isn't a redirect.
      */
     fun parseCallback(url: String, nowMs: Long): Callback? {
         val params = urlParams(url)

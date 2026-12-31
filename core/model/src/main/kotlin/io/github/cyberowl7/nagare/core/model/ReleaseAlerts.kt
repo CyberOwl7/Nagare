@@ -146,8 +146,7 @@ object ReleaseAlerts {
 
     /** Whether [stream] is good enough to announce an episode as ready to watch. */
     fun meetsThreshold(stream: Stream, settings: ReleaseAlertSettings, preferredGroups: List<String>): Boolean {
-        val instant = stream.source is StreamSource.Http || StreamTag.CACHED in stream.tags
-        if (!instant && (stream.seeders ?: 0) < settings.minSeeders) return false
+        if (!stream.isInstant() && (stream.seeders ?: 0) < settings.minSeeders) return false
         if (settings.minQuality != Quality.UNKNOWN && stream.quality.height < settings.minQuality.height) return false
         if (settings.preferredGroupsOnly && preferredGroups.isNotEmpty() &&
             preferredGroups.none { it.equals(stream.releaseGroup, ignoreCase = true) }

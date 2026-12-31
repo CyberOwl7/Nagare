@@ -26,11 +26,9 @@ dependencies {
     // Java bindings. The Android native libraries are Nagare's own build of the same version, with thread-safe
     // OpenSSL (src/main/jniLibs, from scripts/build-libtorrent4j.sh); upstream's crashed the threaded disk engine.
     api(libs.libtorrent4j)
-    implementation(libs.javax.inject)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)
-    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // The JNI glue in src/main/jniLibs comes from one libtorrent4j tag, and the Java bindings must be the same version.

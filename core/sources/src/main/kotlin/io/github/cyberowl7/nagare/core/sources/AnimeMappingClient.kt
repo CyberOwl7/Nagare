@@ -6,8 +6,9 @@ import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.net.HttpException
 import io.github.cyberowl7.nagare.core.net.getString
 import io.github.cyberowl7.nagare.core.net.intLike
+import io.github.cyberowl7.nagare.core.net.obj
+import io.github.cyberowl7.nagare.core.net.objects
 import io.github.cyberowl7.nagare.core.net.string
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -53,15 +54,8 @@ class AnimeMappingClient(
      */
     suspend fun fetch(anilistId: Int, malId: Int?): AnimeMetadata {
         // "No such entry" (404) is an answer; anything else means ani.zip couldn't be asked.
-        var aniZipError: Exception? = null
-        val aniZip = try {
-            fetchAniZip(anilistId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e !is HttpException || e.code != 404) aniZipError = e
-            null
-        }
+        var aniZipError: Throwable? = null
+        val aniZip = attempt { fetchAniZip(anilistId) }.onFailure { if (it !is HttpException || it.code != 404) aniZipError = it }.getOrNull()
         var mapping = aniZip?.mapping ?: IdMapping(anilistId = anilistId, malId = malId)
         if (mapping.malId == null && malId != null) mapping = mapping.copy(malId = malId)
         var kitsuError: Throwable? = null
@@ -75,7 +69,7 @@ class AnimeMappingClient(
                 break
             }
         }
-        if (aniZipError != null && mapping.kitsuId == null) throw aniZipError
+        if (mapping.kitsuId == null) aniZipError?.let { throw it }
         if (aniZip == null) kitsuError?.let { throw it }
         return AnimeMetadata(
             mapping, aniZip?.episodes ?: emptyList(), complete = aniZipError == null && kitsuError == null,
@@ -83,31 +77,29 @@ class AnimeMappingClient(
         )
     }
 
-    internal suspend fun fetchAniZip(anilistId: Int): AnimeMetadata {
-        return parseAniZip(anilistId, json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject)
-    }
+    internal suspend fun fetchAniZip(anilistId: Int): AnimeMetadata = parseAniZip(anilistId, aniZip(anilistId))
 
     /** Null when ani.zip doesn't know the show. */
     suspend fun anidbEpisode(anilistId: Int, episode: Int): AnidbEpisode? {
         val root = try {
-            json.parseToJsonElement(get(aniZipUrl(anilistId))).jsonObject
+            aniZip(anilistId)
         } catch (e: HttpException) {
             if (e.code == 404) return null
             throw e
         }
-        val e = (root["episodes"] as? JsonObject)?.get("$episode") as? JsonObject
+        val e = root.obj("episodes")?.obj("$episode")
         return AnidbEpisode(
-            animeId = (root["mappings"] as? JsonObject)?.intLike("anidb_id"),
+            animeId = root.obj("mappings")?.intLike("anidb_id"),
             id = e?.intLike("anidbEid"),
             numbers = setOfNotNull(episode, e?.intLike("episodeNumber"), e?.intLike("absoluteEpisodeNumber")),
         )
     }
 
-    private fun aniZipUrl(anilistId: Int): HttpUrl =
-        aniZipBase.newBuilder().addPathSegment("mappings").addQueryParameter("anilist_id", "$anilistId").build()
+    private suspend fun aniZip(anilistId: Int): JsonObject =
+        json.parseToJsonElement(get(aniZipBase.newBuilder().addPathSegment("mappings").addQueryParameter("anilist_id", "$anilistId").build())).jsonObject
 
     internal fun parseAniZip(anilistId: Int, root: JsonObject): AnimeMetadata {
-        val m = root["mappings"] as? JsonObject
+        val m = root.obj("mappings")
         val mapping = IdMapping(
             anilistId = anilistId,
             kitsuId = m?.intLike("kitsu_id"),
@@ -115,10 +107,10 @@ class AnimeMappingClient(
             imdbId = m?.string("imdb_id")?.takeIf { it.startsWith("tt") },
             tvdbId = m?.intLike("thetvdb_id"),
         )
-        val episodes = (root["episodes"] as? JsonObject)?.mapNotNull { (key, value) ->
+        val episodes = root.obj("episodes")?.mapNotNull { (key, value) ->
             val number = key.toIntOrNull() ?: return@mapNotNull null // skip specials ("S1", ...)
             val e = value as? JsonObject ?: return@mapNotNull null
-            val titles = e["title"] as? JsonObject
+            val titles = e.obj("title")
             Episode(
                 number = number,
                 title = titles?.string("en") ?: titles?.string("x-jat") ?: titles?.string("ja"),
@@ -130,7 +122,7 @@ class AnimeMappingClient(
                 seasonEpisode = e.intLike("episodeNumber"),
             )
         }?.sortedBy { it.number } ?: emptyList()
-        val images = (root["images"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val images = root.objects("images")
         fun image(type: String) = images.firstOrNull { it.string("coverType").equals(type, ignoreCase = true) }?.string("url")
             ?.takeIf { it.startsWith("https://") && "/blank/" !in it }
         // TheTVDB sometimes files a square icon as the logo; only a real one reads as the show's name.
@@ -147,7 +139,7 @@ class AnimeMappingClient(
         val root = json.parseToJsonElement(get(url)).jsonObject
         val data = root["data"] as? JsonArray ?: return null
         val first = data.firstOrNull() as? JsonObject ?: return null
-        val item = ((first["relationships"] as? JsonObject)?.get("item") as? JsonObject)?.get("data") as? JsonObject
+        val item = first.obj("relationships")?.obj("item")?.obj("data")
         return item?.string("id")?.toIntOrNull()
     }
 
