@@ -427,7 +427,24 @@ class PlayerViewModel @Inject constructor(
 
     /** Finds the streams for an auto request and picks the best; null (with the error shown) when there's none. */
     private suspend fun resolve(r: PlaybackRequest): PlaybackRequest? {
+        // A downloaded episode plays from disk: at once, and offline too.
+        val kept = attempt { coordinator.downloaded(r.anilistId, r.episode, r.title) }.getOrNull()
+        if (kept?.preferred == true) return playKept(kept.request)
+        return if (kept == null) search(r) else attempt { search(r, quiet = true) }.getOrNull() ?: playKept(kept.request)
+    }
+
+    private fun playKept(r: PlaybackRequest): PlaybackRequest {
+        DebugLog.log("player") { "episode ${r.episode} is downloaded: playing it from disk" }
+        // The other sources are still looked up, for the source list.
+        candidatesComplete = false
+        _state.update { it.copy(currentKey = r.streamKey, resolvingText = "Starting your download…") }
+        return r
+    }
+
+    /** With [quiet], finding none isn't an error: there's something else to play. */
+    private suspend fun search(r: PlaybackRequest, quiet: Boolean = false): PlaybackRequest? {
         if (!addons.hasStreamSource()) {
+            if (quiet) return null
             if (leaveRefresher("there are no stream sources")) return null
             _state.update { it.copy(resolving = false, error = "No stream sources yet. Add a Stremio addon in Settings → Streams.") }
             return null
@@ -435,6 +452,7 @@ class PlayerViewModel @Inject constructor(
         val (found, pick) = streams.autoPick(r.anilistId, r.episode, r.bingeGroup)
         candidatesComplete = found.complete
         if (pick == null) {
+            if (quiet) return null
             if (leaveRefresher("no streams found")) return null
             val why = found.failures.joinToString("\n", prefix = "\n\n") { "${it.addonName}: ${it.message}" }.takeIf { found.failures.isNotEmpty() }
             _state.update { it.copy(resolving = false, error = "No streams found for this episode." + why.orEmpty()) }
@@ -717,10 +735,11 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             attempt {
                 val next = r.episode + 1
+                val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
+                if (coordinator.downloaded(a.id, next, title)?.preferred == true) return@attempt // it's all here
                 val pick = streams.autoPick(a.id, next, r.bingeGroup).stream ?: return@attempt
                 // A direct link that isn't marked as cached may lead to a clip saying it's being downloaded, not the episode.
                 if (pick.source is StreamSource.Http && StreamTag.CACHED !in pick.tags) return@attempt
-                val title = PlaybackRequest.retitle(r.title, next, a.isMovie)
                 val ahead = PlaybackRequest.from(a.id, next, title, pick)
                 if (!request.sameEpisode(r)) return@attempt // another episode plays now
                 preloaded?.takeIf { !it.sameDownload(ahead) }?.let(coordinator::cancelPreload)
@@ -798,12 +817,20 @@ class PlayerViewModel @Inject constructor(
         _state.update { it.copy(loadingNext = true) }
         nextJob = viewModelScope.launch {
             attempt {
-                val (found, pick) = streams.autoPick(a.id, next, request.bingeGroup)
+                val title = PlaybackRequest.retitle(request.title, next, a.isMovie)
+                val kept = attempt { coordinator.downloaded(a.id, next, title) }.getOrNull()
+                val search = if (kept?.preferred == true) null else attempt { streams.autoPick(a.id, next, request.bingeGroup) }
+                if (kept != null && search?.getOrNull()?.stream == null) {
+                    lastPosition = null
+                    candidatesComplete = false
+                    start(kept.request)
+                    return@launch
+                }
+                val (found, pick) = checkNotNull(search).getOrThrow()
                 if (pick == null) {
                     nextFailed("No streams found for episode $next")
                     return@launch
                 }
-                val title = PlaybackRequest.retitle(request.title, next, a.isMovie)
                 lastPosition = null
                 candidatesComplete = found.complete
                 start(PlaybackRequest.from(a.id, next, title, pick), candidates = found.streams)

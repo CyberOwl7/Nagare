@@ -71,7 +71,7 @@ tests and rendered screens cover the logic and the layout only.
     text samples before the target. A real fix re-times samples at extraction; worth it only if someone notices.
   - Turning on a video's subtitles mid-line shows that line only if it was loaded.
   - An edit made offline wins over a newer one from another device: one show's progress or status.
-  - Downloaded episodes are in the cache folder, which Android may clear. Backups leave out each show's track choices.
+  - Backups leave out each show's track choices.
   - The torrent session stays up while idle. "All shows" fetches its pages one after another (combining them needs a live
     check of AniList's complexity limit).
   - `PlaybackService` accepts any `MediaController` (normal for media apps).
@@ -318,8 +318,9 @@ tests and rendered screens cover the logic and the layout only.
 - **Leaving the session** always goes through a `Teardown`; files are deleted by renaming them aside under `claimLock` first.
   `inUseHashes` also spares torrents still in the session. `dropLateAdd` watches for an add given up on while pending.
 - **Downloads:** `DownloadIndex` (`filesDir/downloads.json`) maps finished ones to their torrent; streams and preloads kept
-  aren't listed. Deleting one deletes the whole torrent, a batch's other episodes included. `download` checks the disk
-  first (no retry) and gives up after 10 min without new bytes (`DownloadWatch`, retried with WorkManager's backoff).
+  aren't listed. Torrents live in `noBackupFilesDir/torrents` (the cache folder is Android's to empty). Ones the user asked for
+  are never trimmed; deleting one leaves a batch's other episodes (`deleteEpisode`). `download` checks the disk
+  first, less what other downloads still need (no retry) and gives up after 10 min without new bytes (`DownloadWatch`, retried with WorkManager's backoff).
 - **`LocalStreamServer`** takes 64 connections at once and 64 headers a request, as any app on the phone can connect.
   WebTorrent trackers (`ws://`, `wss://`) are dropped in `Swarm.trackers`, which keeps peers away from libtorrent4j's WebRTC
   and OpenSSL's DTLS (CVE-2026-84782 in the old version).

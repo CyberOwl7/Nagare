@@ -8,7 +8,8 @@ import java.io.File
 import java.lang.reflect.Proxy
 
 class PinningCacheEvictorTest {
-    private val evictor = PinningCacheEvictor(maxBytes = 100)
+    private val evictor = PinningCacheEvictor(maxBytes = 100, freeBytes = { free })
+    private var free = Long.MAX_VALUE
     private val removed = mutableListOf<String>()
 
     /** A cache that only removes spans, telling the evictor as SimpleCache does. */
@@ -70,5 +71,16 @@ class PinningCacheEvictorTest {
         evictor.ahead = null
         add("episode", 180, 1, touched = 5)
         assertEquals(listOf("other@0", "next@0"), removed)
+    }
+
+    @Test
+    fun `a nearly full disk takes the oldest of the pinned episode too, not what was just written`() {
+        evictor.pinned = "episode"
+        add("episode", 0, 90, touched = 1)
+        add("episode", 90, 90, touched = 2)
+        assertEquals(emptyList<String>(), removed)
+        free = PinningCacheEvictor.MIN_FREE_BYTES - 1
+        add("episode", 180, 90, touched = 3)
+        assertEquals(listOf("episode@0", "episode@90"), removed)
     }
 }

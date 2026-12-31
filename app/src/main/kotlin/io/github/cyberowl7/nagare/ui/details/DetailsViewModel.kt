@@ -228,8 +228,9 @@ class DetailsViewModel @Inject constructor(
             val s = state.first { it.anime != null }
             val anime = s.anime ?: return@attempt
             val episode = s.nextEpisode ?: return@attempt
-            val pick = streams.autoPick(animeId, episode).stream ?: return@attempt
             val title = s.playbackTitle(anime, episode)
+            if (coordinator.downloaded(animeId, episode, title)?.preferred == true) return@attempt // plays from disk
+            val pick = streams.autoPick(animeId, episode).stream ?: return@attempt
             coordinator.preload(PlaybackRequest.from(anime.id, episode, title, pick))
         }
     }
@@ -243,12 +244,19 @@ class DetailsViewModel @Inject constructor(
         return (1..count).map { byNumber[it] ?: Episode(it) }
     }
 
-    /** A tap on an episode: starts the best stream at once, or shows the list when auto-pick is off. */
+    /**
+     * A tap on an episode: starts the best stream at once, or shows the list when auto-pick is off. A downloaded one
+     * starts from disk either way.
+     */
     fun playEpisode(episode: Int) {
         viewModelScope.launch {
             val anime = state.map { it.anime }.filterNotNull().first()
-            if (!settings.current().autoPickStream) return@launch openStreams(episode)
             val title = state.value.playbackTitle(anime, episode)
+            if (!settings.current().autoPickStream) {
+                val kept = attempt { coordinator.downloaded(anime.id, episode, title) }.getOrNull() ?: return@launch openStreams(episode)
+                events.trySend(DetailsEvent.Play(kept.request, external = false))
+                return@launch
+            }
             events.trySend(DetailsEvent.Play(PlaybackRequest.auto(anime.id, episode, title), external = false))
         }
     }

@@ -9,6 +9,7 @@ import io.github.cyberowl7.nagare.core.model.StreamSource
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.core.torrent.TorrentStream
+import io.github.cyberowl7.nagare.downloads.Downloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +40,7 @@ class PlaybackCoordinator @Inject constructor(
     private val engine: TorrentEngine,
     private val settings: SettingsRepository,
     private val direct: DirectPreload,
+    private val downloads: Downloads,
 ) {
     private val mutex = Mutex()
     private var current: TorrentStream? = null
@@ -66,7 +68,10 @@ class PlaybackCoordinator @Inject constructor(
             }
             is StreamSource.Torrent -> {
                 val s = settings.current()
-                if (!torrentsAllowed(s, ahead = false)) {
+                // An episode that's all on disk needs no network, so it plays offline (which counts as metered) and on
+                // mobile data with torrents set to Wi-Fi only.
+                val allowed = torrentsAllowed(s, ahead = false)
+                if (!allowed && !withContext(Dispatchers.IO) { engine.isOnDisk(source, request.episode) }) {
                     if (wasStreaming) StreamingService.stop(context)
                     throw IOException("Torrent streaming is set to Wi-Fi only, and this connection is metered")
                 }
@@ -74,7 +79,7 @@ class PlaybackCoordinator @Inject constructor(
                 withContext(Dispatchers.IO) { engine.start(s.torrent) }
                 StreamingService.keepAlive(context, request.title)
                 try {
-                    val stream = open(source, request, owner, resumeAt)
+                    val stream = open(source, request, owner, resumeAt, diskOnly = !allowed)
                     current = stream
                     currentOwner = owner
                     PreparedStream(stream.url, emptyMap(), isTorrent = true)
@@ -86,9 +91,15 @@ class PlaybackCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun open(source: StreamSource.Torrent, request: PlaybackRequest, owner: Any, resumeAt: Double?): TorrentStream =
+    private suspend fun open(
+        source: StreamSource.Torrent,
+        request: PlaybackRequest,
+        owner: Any,
+        resumeAt: Double?,
+        diskOnly: Boolean,
+    ): TorrentStream =
         coroutineScope {
-            val job = async { engine.open(source, request.episode, request.title, resumeAt = resumeAt) }
+            val job = async { engine.open(source, request.episode, request.title, resumeAt = resumeAt, diskOnly = diskOnly) }
             opening = owner to job
             try {
                 job.await()
@@ -99,6 +110,9 @@ class PlaybackCoordinator @Inject constructor(
                 opening = null
             }
         }
+
+    /** The downloaded copy of [episode], which plays without looking for streams; null when there's none. */
+    suspend fun downloaded(anilistId: Int, episode: Int, title: String): Downloads.Found? = downloads.find(anilistId, episode, title)
 
     /** Stops [owner]'s stream, if it's still the one streaming; a torrent it's still opening is given up. */
     suspend fun release(owner: Any) {

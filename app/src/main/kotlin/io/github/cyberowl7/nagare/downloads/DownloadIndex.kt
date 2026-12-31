@@ -1,6 +1,7 @@
 package io.github.cyberowl7.nagare.downloads
 
 import io.github.cyberowl7.nagare.core.data.backup.AutoBackups
+import io.github.cyberowl7.nagare.player.PlaybackRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -21,6 +22,10 @@ data class DownloadedEpisode(
     val title: String,
     val sizeBytes: Long,
     val downloadedAt: Long,
+    /** The stream it was downloaded from, to play it without asking the addons; null for one from before 0.7.32. */
+    val request: PlaybackRequest? = null,
+    /** Asked for on a show page, else a background download; null for one from before 0.7.32. */
+    val asked: Boolean? = null,
 )
 
 /**
