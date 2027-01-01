@@ -543,7 +543,18 @@ private fun LazyListScope.storagePage(vm: SettingsViewModel, s: AppSettings, dis
                 hint = if (s.torrent.keepFiles || s.alerts.autoDownload) "Oldest episodes are deleted past this; ones you downloaded yourself stay"
                 else "Applies when \"Keep downloaded episodes\" or automatic downloads are on",
             ) { v -> vm.update { setCacheLimitMb(v) } }
-            SizeRow("Episodes on disk", disk.episodes) { vm.clearCache() }
+            var confirmClear by remember { mutableStateOf(false) }
+            SizeRow("Episodes on disk", disk.episodes) { confirmClear = true }
+            if (confirmClear) {
+                ConfirmDialog(
+                    title = "Clear episodes on disk?",
+                    text = "Deletes every episode kept on this device, including the ones you downloaded yourself. " +
+                        "What's playing or downloading right now stays.",
+                    confirm = "Clear",
+                    onDismiss = { confirmClear = false },
+                    onConfirm = { vm.clearCache() },
+                )
+            }
             PresetRow(
                 "Artwork cache limit",
                 IMAGE_CACHE_PRESETS_MB,
