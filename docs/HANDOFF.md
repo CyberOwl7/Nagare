@@ -319,7 +319,8 @@ tests and rendered screens cover the logic and the layout only.
   `inUseHashes` also spares torrents still in the session. `dropLateAdd` watches for an add given up on while pending.
 - **Downloads:** `DownloadIndex` (`filesDir/downloads.json`) maps finished ones to their torrent; streams and preloads kept
   aren't listed. Torrents live in `noBackupFilesDir/torrents` (the cache folder is Android's to empty). Ones the user asked for
-  are never trimmed; deleting one leaves a batch's other episodes (`deleteEpisode`). `download` checks the disk
+  are never trimmed (`.nagare-download`: ASKED; STARTED while unfinished, which spares them until a week after they last
+  went on); deleting one leaves a batch's other episodes (`deleteEpisode`). `download` checks the disk
   first, less what other downloads still need (no retry) and gives up after 10 min without new bytes (`DownloadWatch`, retried with WorkManager's backoff).
 - **`LocalStreamServer`** takes 64 connections at once and 64 headers a request, as any app on the phone can connect.
   WebTorrent trackers (`ws://`, `wss://`) are dropped in `Swarm.trackers`, which keeps peers away from libtorrent4j's WebRTC

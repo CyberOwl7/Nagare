@@ -5,6 +5,7 @@ import io.github.cyberowl7.nagare.core.model.StreamSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -863,5 +864,22 @@ class TorrentEngineIntegrationTest {
         assertThat(withTimeout(30_000) { download.await() }).isTrue()
         assertThat(reports.last().paused).isFalse()
         assertThat(reports.last().doneBytes).isEqualTo(seeded.ep2.length())
+    }
+
+    @Test
+    fun `a download cut off half-way goes on later, however small the cache limit`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 40_000_000)
+        val cache = tmp.newFolder("cache")
+        val source = StreamSource.Torrent(seeded.hash)
+        val e = engine(seeded, cache)
+        e.setNetworkLimits(downloadKiBps = 4_000, uploadKiBps = null)
+        val download = launch(Dispatchers.IO) {
+            e.download(source, episode = 2, displayName = "Show", metadataTimeoutMs = 30_000, asked = true) { if (it.doneBytes > 1_000_000) this.coroutineContext.cancel() }
+        }
+        withTimeout(40_000) { download.join() }
+        awaitGone(e, seeded.hash)
+        e.tidy(TorrentSettings(cacheLimitBytes = 1))
+        assertThat(File(cache, "${seeded.hash}/Show/${seeded.ep2.name}").isFile).isTrue()
+        assertThat(File(cache, "${seeded.hash}/.nagare-pieces").isFile).isTrue()
     }
 }

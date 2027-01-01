@@ -486,7 +486,7 @@ class TorrentEngine(
             val keptBefore = when (displaced) {
                 is Download -> true
                 is Teardown -> displaced.keepFiles
-                else -> haveFile(hash).isFile
+                else -> haveFile(hash).isFile || downloadMark(dir) != null
             }
             val keepOnFailure = settings.keepFiles || keptBefore
             dir.mkdirs()
@@ -888,6 +888,9 @@ class TorrentEngine(
             }
             synchronized(claimLock) {
                 if (!owns(hash, download)) return@withContext false
+                // From the start, not only once it's whole: cut off half-way (Wi-Fi lost, say), it was taken for what
+                // streaming left behind, and a file bigger than the cache limit was deleted before it could go on.
+                markDownload(dir, if (asked) Mark.STARTED else Mark.AUTOMATIC)
                 wantFiles(handle, dir, onlyFile(info.files().numFiles(), file.index))
                 handle.prioritizePieces(wholeFile(info, file.index)) // a preload of this file wanted only its start
                 handle.setDownloadLimit(0) // a held-back preload's
@@ -911,7 +914,7 @@ class TorrentEngine(
                 onProgress(DownloadProgress(done, file.size, if (yielding) 0 else st.downloadPayloadRate().toLong(), st.numPeers(), yielding))
                 download.reserved = (file.size - done).coerceAtLeast(0)
                 if (done >= file.size) {
-                    markDownload(dir, asked)
+                    markDownload(dir, if (asked) Mark.ASKED else Mark.AUTOMATIC)
                     dir.setLastModified(System.currentTimeMillis())
                     return@withContext true
                 }
@@ -1275,11 +1278,11 @@ class TorrentEngine(
 
     /**
      * Deletes kept torrents until they fit [TorrentSettings.cacheLimitBytes], the oldest first: what streaming left
-     * behind before downloads. Not those in use, nor downloads the user asked for, which don't count towards the
-     * limit either: the episodes of a season deleted each other once it was past the limit.
+     * behind before downloads. Not those in use, nor downloads the user asked for (finished or still to go on), which
+     * don't count towards the limit either: the episodes of a season deleted each other once it was past the limit.
      */
     fun trimCache() {
-        val dirs = unusedDirs().filter { downloadMark(it) != Mark.ASKED }
+        val dirs = unusedDirs().filter { dir -> downloadMark(dir).let { it == null || it == Mark.AUTOMATIC } }
         val sizes = dirs.associateWith { it.treeSize() }
         var total = sizes.values.sum()
         for (dir in dirs.sortedWith(compareBy({ downloadMark(it) != null }, { it.lastModified() }))) {
@@ -1307,32 +1310,42 @@ class TorrentEngine(
         applySettings(settings)
         val before = System.currentTimeMillis() - LEFTOVER_MS
         unusedDirs(deleting = true).forEach { dir ->
-            if (dir.name.endsWith(DELETING_SUFFIX) || !haveFile(dir.name).isFile && dir.lastModified() < before) deleteUnclaimed(dir)
+            if (dir.name.endsWith(DELETING_SUFFIX) || leftover(dir, before)) deleteUnclaimed(dir)
         }
         trimCache()
     }
+
+    /** Without a piece list and unused since [before]. Never what the user asked for, which is theirs to delete. */
+    private fun leftover(dir: File, before: Long) =
+        !haveFile(dir.name).isFile && dir.lastModified() < before && downloadMark(dir) != Mark.ASKED
 
     private fun unusedDirs(deleting: Boolean = false): List<File> {
         val inUse = inUseHashes()
         return saveDir.listFiles().orEmpty().filter { it.isDirectory && it.name !in inUse && (deleting || !it.name.endsWith(DELETING_SUFFIX)) }
     }
 
-    /** What kind of download a torrent's folder holds. */
-    private enum class Mark { AUTOMATIC, ASKED }
+    /** What kind of download a torrent's folder holds. [STARTED]: one the user asked for that isn't whole yet. */
+    private enum class Mark { AUTOMATIC, STARTED, ASKED }
 
-    private fun downloadMark(dir: File): Mark? =
-        runCatching { File(dir, MARK_FILE).takeIf { it.isFile }?.readText()?.let { t -> Mark.entries.firstOrNull { it.name == t } } }.getOrNull()
+    /**
+     * A started download that hasn't gone on for [STARTED_KEPT_MS] was called off, or gave up: nothing lists it, so it
+     * goes by the cache limit, like an automatic one.
+     */
+    private fun downloadMark(dir: File): Mark? {
+        val mark = runCatching { File(dir, MARK_FILE).takeIf { it.isFile }?.readText()?.let { t -> Mark.entries.firstOrNull { it.name == t } } }.getOrNull()
+        val calledOff = mark == Mark.STARTED && dir.lastModified() < System.currentTimeMillis() - STARTED_KEPT_MS
+        return if (calledOff) Mark.AUTOMATIC else mark
+    }
 
     /** A batch with one episode the user asked for stays, whatever else is in it. */
-    private fun markDownload(dir: File, asked: Boolean) {
+    private fun markDownload(dir: File, mark: Mark) {
         if (downloadMark(dir) == Mark.ASKED) return
-        runCatching { File(dir, MARK_FILE).writeText((if (asked) Mark.ASKED else Mark.AUTOMATIC).name) }
-            .onFailure { DebugLog.error("torrent", "couldn't mark a download", it) }
+        runCatching { File(dir, MARK_FILE).writeText(mark.name) }.onFailure { DebugLog.error("torrent", "couldn't mark a download", it) }
     }
 
     /** Keeps what's on disk of torrent [hash] as a download the user asked for: one from before they were told apart. */
     fun keepDownload(hash: String) {
-        cacheDir(hash)?.let { markDownload(it, asked = true) }
+        cacheDir(hash)?.let { markDownload(it, Mark.ASKED) }
     }
 
     /** Torrent [hash] is no download any more (its episode was downloaded from another one): the cache limit may take it. */
@@ -1610,6 +1623,8 @@ class TorrentEngine(
         /** Marks a folder as a finished download, and whose idea it was ([Mark]). */
         const val MARK_FILE = ".nagare-download"
         const val SAVE_PIECES_MS = 30_000L
+        /** How long an unfinished download the user asked for is spared by the cache limit after it last went on. */
+        const val STARTED_KEPT_MS = 7 * 24 * 60 * 60_000L
         /** How old a stream's leftovers are before [tidy] deletes them. */
         const val LEFTOVER_MS = 24 * 60 * 60_000L
         const val DISK_CHECK_TIMEOUT_MS = 5_000L
