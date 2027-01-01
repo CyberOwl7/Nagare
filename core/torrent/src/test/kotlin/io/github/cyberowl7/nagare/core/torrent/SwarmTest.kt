@@ -39,6 +39,9 @@ class SwarmTest {
         assertThat(Swarm.startupPieces(3L * mib - 10, 20, mib)).containsExactly(2, 3).inOrder()
         assertThat(Swarm.startupPieces(5L * mib, mib.toLong(), mib)).containsExactly(5)
         assertThat(Swarm.startupPieces(0, 0, mib)).isEmpty()
+        // Small pieces: the whole last megabyte, not two pieces of it.
+        assertThat(Swarm.startupPieces(0, 100L * mib, mib / 8).subList(1, 9)).containsExactlyElementsIn(792..799).inOrder()
+        assertThat(Swarm.firstReads(0, 100L * mib, mib / 8)).containsExactlyElementsIn(listOf(0) + (792..799)).inOrder()
         // A preload fetches more of the start.
         assertThat(Swarm.startupPieces(0, 400L * mib, mib, headBytes = Swarm.PRELOAD_HEAD_BYTES)).hasSize(9)
     }

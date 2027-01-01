@@ -14,8 +14,10 @@ import org.libtorrent4j.TorrentHandle
  * 10 s on its last two blocks (owner's debug logs).
  *
  * Held: the start-up pieces ([Swarm.startupPieces]) until they're in, a jump's target, and a piece the reader has
- * waited on for a while. Pieces the reader asks for with deadlines stay wanted (a deadline raises a piece to top
- * priority). [releaseIfDone] opens the rest of the file again.
+ * waited on for a while. In turns ([queue]), for the same reason: 90 start-up pieces of 128 KiB held at once kept the
+ * first one waiting for 9 s while 70 others came in (phone test, 2027-01-01). Pieces the reader asks for with
+ * deadlines stay wanted (a deadline raises a piece to top priority). [releaseIfDone] moves on to the next turn, or
+ * opens the rest of the file again.
  */
 internal class PieceHold(
     private val handle: TorrentHandle,
@@ -24,11 +26,45 @@ internal class PieceHold(
     private val have: (Int) -> Boolean,
 ) {
     private val held = HashSet<Int>()
+    /** Held one after the other once [held] is in, before the rest of the file. */
+    private val turns = ArrayDeque<List<Int>>()
     /** The reader's read-ahead asked for during the hold, raised above the rest of the file once it's over. */
     private val later = HashSet<Int>()
     private var since = 0L
 
     val isHolding: Boolean @Synchronized get() = held.isNotEmpty()
+
+    @Synchronized fun isHeld(piece: Int): Boolean = piece in held
+
+    /** Whether the held pieces are all in, so that [releaseIfDone] has something to do. Doesn't ask libtorrent. */
+    @Synchronized fun isDone(): Boolean = held.isNotEmpty() && held.all(have)
+
+    /** Holds [pieces] once the ones held now are in; at once if there are none. */
+    @Synchronized
+    fun queue(pieces: Collection<Int>, reason: String) {
+        if (held.isEmpty()) return hold(pieces, reason)
+        turns += pieces.filter { it !in held }
+    }
+
+    /**
+     * Holds [pieces] before the ones held now, which wait for their turn again, after [then]: what the player reads
+     * right after [pieces]. With nothing else waiting, [then] needs no turn: the whole file opens up after [pieces].
+     */
+    @Synchronized
+    fun holdFirst(pieces: Collection<Int>, then: List<Int>, reason: String) {
+        val first = pieces.filter { it in filePieces && !have(it) }.toSet()
+        if (first.isEmpty() || !handle.isValid) return
+        val waiting = held.filterNot { it in first || have(it) }
+        if (waiting.isNotEmpty()) {
+            val priorities = handle.piecePriorities()
+            for (p in waiting) priorities[p] = Priority.IGNORE
+            handle.prioritizePieces(priorities)
+            held -= waiting.toSet()
+            turns.addFirst(waiting)
+        }
+        if (turns.isNotEmpty()) turns.addFirst(then)
+        hold(first, reason)
+    }
 
     /**
      * Adds [pieces] (those not in yet) to the hold, starting one if there's none. Held pieces keep a priority they
@@ -65,9 +101,23 @@ internal class PieceHold(
     fun releaseIfDone() {
         if (held.isEmpty()) return
         when {
-            held.all(have) -> release("its pieces are in")
+            held.all(have) -> if (!nextTurn()) release("its pieces are in")
             System.nanoTime() - since > MAX_HOLD_MS * 1_000_000 -> release("pieces still missing after ${MAX_HOLD_MS / 1000} s")
         }
+    }
+
+    /** Moves on to the next of [turns] with a piece missing; false when there's none. The rest of the file stays closed. */
+    private fun nextTurn(): Boolean {
+        var turn = emptyList<Int>()
+        while (turn.isEmpty()) turn = (turns.removeFirstOrNull() ?: return false).filter { it in filePieces && !have(it) }
+        if (!handle.isValid) return false
+        val priorities = handle.piecePriorities()
+        for (p in turn) if (priorities[p] == Priority.IGNORE) priorities[p] = Priority.DEFAULT
+        handle.prioritizePieces(priorities)
+        held.clear()
+        held += turn
+        DebugLog.log("torrent") { "hold: next pieces ${turn.sorted()}, ${(System.nanoTime() - since) / 1_000_000} ms in" }
+        return true
     }
 
     @Synchronized
@@ -75,6 +125,7 @@ internal class PieceHold(
         if (held.isEmpty()) return
         val pieces = held.sorted()
         held.clear()
+        turns.clear()
         if (!handle.isValid) return
         val priorities = handle.piecePriorities()
         for (p in filePieces) if (priorities[p] == Priority.IGNORE) priorities[p] = Priority.DEFAULT

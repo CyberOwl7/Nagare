@@ -309,7 +309,7 @@ fun DiscoverScreen(
     Column(Modifier.fillMaxSize()) {
         val showSearch = searchOpen || vm.query.isNotBlank()
         if (showSearch) {
-            Box(Modifier.padding(top = contentPadding.calculateTopPadding())) { SearchField(vm.query, vm::onQueryChange) }
+            Box(Modifier.padding(top = contentPadding.calculateTopPadding())) { SearchField(vm.query, vm::onQueryChange, focusWhenOpened = true) }
         }
         val padding = if (showSearch) PaddingValues(bottom = contentPadding.calculateBottomPadding()) else contentPadding
         if (TitleQuery.isSearchable(vm.query)) {

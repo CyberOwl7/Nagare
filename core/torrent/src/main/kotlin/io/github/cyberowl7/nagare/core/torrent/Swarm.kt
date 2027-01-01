@@ -62,6 +62,9 @@ object Swarm {
     /** Bytes of a file's end fetched before playback: MKV cues and MP4 indexes sit there in many releases. */
     const val STARTUP_TAIL_BYTES = 1L shl 20
 
+    /** Bytes after a jump's first pieces fetched before start-up pieces still missing: a player needs a few seconds to start. */
+    const val READ_NEXT_BYTES = 2L shl 20
+
     /**
      * Bytes preloaded of an episode the user is likely to play next on a show page, so that it starts as soon as it's
      * tapped. A whole preload (the player's next episode) fetches these first.
@@ -77,7 +80,9 @@ object Swarm {
     /**
      * Pieces fetched first when a file opens, in the order a player reads them: the first piece (the container
      * header), then the file's end (the player seeks there for MKV cues or an MP4 index before the first frame),
-     * then the rest of the first [headBytes]. Sized in bytes, so a torrent with 16 MiB pieces doesn't wait for 64 MiB.
+     * then the rest of the first [headBytes]. Sized in bytes, so a torrent with 16 MiB pieces doesn't wait for 64 MiB,
+     * and one with 128 KiB pieces gets all of its end: an MP4 index 600 KB before the end was missed when only the last
+     * two pieces counted, and took 9 s more (phone test, 2027-01-01).
      */
     fun startupPieces(
         fileOffset: Long,
@@ -89,8 +94,20 @@ object Swarm {
         if (fileLength <= 0 || pieceLength <= 0) return emptyList()
         val end = fileOffset + fileLength
         val head = piecesFor(fileOffset, minOf(end, fileOffset + headBytes), pieceLength).toList().take(MAX_STARTUP_PIECES)
-        val tail = piecesFor(maxOf(fileOffset, end - tailBytes), end, pieceLength).toList().takeLast(2)
+        val tail = tailPieces(fileOffset, fileLength, pieceLength, tailBytes)
         return (head.take(1) + tail + head.drop(1)).distinct()
+    }
+
+    /** The pieces with the last [tailBytes] of a file, where the player looks for an index. */
+    private fun tailPieces(fileOffset: Long, fileLength: Long, pieceLength: Int, tailBytes: Long): List<Int> {
+        val end = fileOffset + fileLength
+        return piecesFor(maxOf(fileOffset, end - tailBytes), end, pieceLength).toList().takeLast(MAX_STARTUP_PIECES)
+    }
+
+    /** The [startupPieces] a player needs before any other: the file's first piece and its end. */
+    fun firstReads(fileOffset: Long, fileLength: Long, pieceLength: Int): List<Int> {
+        if (fileLength <= 0 || pieceLength <= 0) return emptyList()
+        return (listOf((fileOffset / pieceLength).toInt()) + tailPieces(fileOffset, fileLength, pieceLength, STARTUP_TAIL_BYTES)).distinct()
     }
 
     /**

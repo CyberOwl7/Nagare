@@ -789,7 +789,7 @@ class TorrentEngineIntegrationTest {
 
     @Test
     fun `start-up pieces stay first in line once libtorrent has applied the file priorities`() = runBlocking {
-        val seeded = seedBatch()
+        val seeded = seedBatch(ep2Bytes = 8_000_000) // longer than its start and end
         seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
         val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
         val e = engine(metadata = metadata)
@@ -799,11 +799,19 @@ class TorrentEngineIntegrationTest {
         val info = stream.handle.torrentFile()!!
         val startup = Swarm.startupPieces(info.files().fileOffset(stream.file.index), stream.file.size, info.pieceLength())
         assertThat(startup).isNotEmpty()
-        // The first piece and the end (what the player reads first) top priority, the rest of the start after them.
-        val r = stream.reader
-        val firstReads = startup.filter { it == r.firstPiece || it >= r.lastPieceOfFile - 1 }
+        // The first piece and the end (what the player reads first) top priority; the rest of the start waits its turn.
+        val firstReads = Swarm.firstReads(info.files().fileOffset(stream.file.index), stream.file.size, info.pieceLength())
         assertThat(firstReads.map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.TOP_PRIORITY)
-        assertThat((startup - firstReads.toSet()).map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.DEFAULT)
+        assertThat((startup - firstReads.toSet()).map { stream.handle.piecePriority(it) }.distinct()).containsExactly(Priority.IGNORE)
+
+        // The player's reads move the turns on without losing a piece: in the end the whole file is wanted.
+        val hold = stream.hold
+        val rest = (stream.reader.firstPiece..stream.reader.lastPieceOfFile) - startup.toSet()
+        hold.holdFirst(listOf(rest[2]), listOf(rest[3], rest[4]), "test")
+        fun wanted() = (stream.reader.firstPiece..stream.reader.lastPieceOfFile).filter { stream.handle.piecePriority(it) != Priority.IGNORE }
+        assertThat(wanted()).containsExactly(rest[2])
+        hold.release("test")
+        assertThat(wanted()).containsExactlyElementsIn(stream.reader.firstPiece..stream.reader.lastPieceOfFile)
         e.close(stream)
     }
 

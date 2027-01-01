@@ -26,15 +26,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.cyberowl7.nagare.core.model.DebugLog
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Fills the player's black bars with a blurred copy of the picture, kept in step with the video: once per video frame
@@ -92,7 +93,9 @@ internal fun frameIntervalMs(fps: Float): Long {
 
 /** Two bitmaps: one drawn ([front]) while the next frame is copied into the other, so a copy never shows half done. */
 private class AmbientFrames {
-    private val buffers = Array(2) { Bitmap.createBitmap(AmbientBlur.WIDTH, AmbientBlur.HEIGHT, Bitmap.Config.ARGB_8888) }
+    private val buffers = Array(2) { Bitmap.createBitmap(AmbientBlur.WIDTH, AmbientBlur.HEIGHT, Bitmap.Config.ARGB_8888)
+        // Video has no see-through parts, whatever the copy says: read as see-through, its pixels would be black.
+        .apply { setHasAlpha(false) } }
     private val blur = AmbientBlur(AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
     private val pixels = IntArray(AmbientBlur.WIDTH * AmbientBlur.HEIGHT)
     private val previous = IntArray(pixels.size)
@@ -111,8 +114,9 @@ private class AmbientFrames {
                 PixelCopy.request(view, target, { cont.resume(it) }, Handler(Looper.getMainLooper()))
             }.onFailure { cont.resume(PixelCopy.ERROR_UNKNOWN) }
         }
+        if (result == PixelCopy.SUCCESS) target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
+        if (DebugLog.enabled) logResult(result, view)
         if (result != PixelCopy.SUCCESS) return@withLock
-        target.getPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         // The CPU work, off the main thread. Only the arrays: the bitmaps stay on the main thread, where [release]
         // recycles them (cancelled here, it throws on the way back, before touching them).
         withContext(Dispatchers.Default) {
@@ -124,6 +128,20 @@ private class AmbientFrames {
         target.setPixels(pixels, 0, AmbientBlur.WIDTH, 0, 0, AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
         front = target
         back = 1 - back
+    }
+
+    private var logged: String? = null
+
+    /** Debug mode: why the bars are black, when they are. */
+    private fun logResult(result: Int, view: SurfaceView) {
+        val line = when {
+            result != PixelCopy.SUCCESS -> "copy failed with $result"
+            pixels.all { it and 0xFFFFFF == 0 } -> "copied a black picture"
+            else -> "copied a picture"
+        }
+        if (line == logged) return
+        logged = line
+        DebugLog.log("ambient") { "$line, from ${view.width}x${view.height}" }
     }
 
     fun release() {

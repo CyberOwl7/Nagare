@@ -156,9 +156,16 @@ class SettingsViewModel @Inject constructor(
     private val _backupBusy = MutableStateFlow(false)
     val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
 
+    private val _backupSavedAt = MutableStateFlow<Long?>(null)
+
+    /** When a backup was last saved from this page: the message is gone in two seconds, easily missed behind the file picker. */
+    val backupSavedAt: StateFlow<Long?> = _backupSavedAt.asStateFlow()
+
     fun exportBackup(uri: Uri) = backupJob {
+        _backupSavedAt.value = null
         val files = context.contentResolver
         backups.exportTo("${BuildConfig.VERSION_NAME} (build ${BuildConfig.BUILD_ID})", { files.openOutputStream(uri, "wt") }, { files.openInputStream(uri) })
+        _backupSavedAt.value = System.currentTimeMillis()
         _messages.value = "Backup saved"
     }
 

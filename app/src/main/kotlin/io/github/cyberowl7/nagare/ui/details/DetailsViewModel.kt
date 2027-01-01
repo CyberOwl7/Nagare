@@ -28,12 +28,15 @@ import io.github.cyberowl7.nagare.core.model.Stream
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.sources.AddonFailure
+import io.github.cyberowl7.nagare.downloads.DownloadIndex
+import io.github.cyberowl7.nagare.downloads.ShowDownloads
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.notify.DownloadWorker
 import io.github.cyberowl7.nagare.player.PlaybackCoordinator
 import io.github.cyberowl7.nagare.player.PlaybackRequest
 import io.github.cyberowl7.nagare.ui.DetailsRoute
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -44,8 +47,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -130,6 +135,7 @@ class DetailsViewModel @Inject constructor(
     private val coordinator: PlaybackCoordinator,
     networks: NetworkSpeedTracker,
     private val ratingPrompts: RatingPrompts,
+    downloadIndex: DownloadIndex,
     @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val route = savedState.toRoute<DetailsRoute>()
@@ -156,6 +162,15 @@ class DetailsViewModel @Inject constructor(
             autoPick = s.autoPickStream, alertsMuted = muted, completionThreshold = s.completionThreshold,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailsState())
+
+    /** The show's downloads, so that the page says one has started and how far it is. */
+    val downloads: StateFlow<ShowDownloads> = combine(
+        ShowDownloads.queued(context, animeId),
+        downloadIndex.entries.map { list -> list.filter { it.anilistId == animeId }.map { it.episode }.toSet() },
+    ) { queued, onDisk -> queued to onDisk }
+        .runningFold(ShowDownloads()) { before, (queued, onDisk) -> before.next(queued, onDisk) }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShowDownloads())
 
     init {
         viewModelScope.launch {

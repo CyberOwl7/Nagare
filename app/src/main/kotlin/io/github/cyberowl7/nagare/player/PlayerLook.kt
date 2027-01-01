@@ -15,11 +15,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import io.github.cyberowl7.nagare.core.data.PlayerGestures
 import kotlin.math.roundToInt
@@ -70,7 +74,32 @@ internal class EvenInsets(private val of: WindowInsets, private val vertical: Bo
     override fun getBottom(density: Density) = if (vertical) edge(density) else of.getBottom(density)
 }
 
-/** Up to clear the bottom bar, as far as it has come up ([up], 0 to 1). Read while placing: nothing recomposes for it. */
-internal fun Modifier.aboveBar(up: State<Float>): Modifier = offset { IntOffset(0, -(BAR_LIFT.toPx() * up.value).roundToInt()) }
+/**
+ * Up to clear the bottom bar, as far as it has come up ([up], 0 to 1), and by [atLeast] in any case. Read while placing:
+ * nothing recomposes for it.
+ */
+internal fun Modifier.aboveBar(up: State<Float>, atLeast: Dp = 0.dp): Modifier =
+    offset { IntOffset(0, -maxOf(BAR_LIFT.toPx() * up.value, atLeast.toPx()).roundToInt()) }
+
+/** How far up from the screen's bottom the prompts ("Skip opening") sit. */
+internal val PROMPT_BOTTOM = 32.dp
+
+/**
+ * How much higher a prompt goes to leave two lines of subtitles free: it covered the end of a wide line (phone test,
+ * 2027-01-01). [bottomOffset] is where plain subtitles start, as a share of the height. None on an upright screen,
+ * where the picture is in the middle and the prompt below it.
+ */
+@Composable
+internal fun aboveSubtitles(bottomOffset: Float): Dp {
+    val screen = LocalWindowInfo.current.containerSize
+    val height = with(LocalDensity.current) { screen.height.toDp() }
+    return subtitleLift(height, upright = screen.height > screen.width, bottomOffset)
+}
+
+internal fun subtitleLift(height: Dp, upright: Boolean, bottomOffset: Float): Dp =
+    if (upright) 0.dp else (height * (bottomOffset + TWO_LINES).coerceIn(0.26f, 0.5f) - PROMPT_BOTTOM).coerceAtLeast(0.dp)
+
+/** Two lines of subtitles, as a share of the picture's height. */
+private const val TWO_LINES = 0.18f
 
 private val BAR_LIFT = 84.dp

@@ -341,6 +341,10 @@ tests and rendered screens cover the logic and the layout only.
   15-minute doubling backoff spread a batch's episodes hours apart and counted towards `MAX_ATTEMPTS`.
 - Reads: the first read isn't a seek (keeps start-up deadlines); a jump lowers the old window; a waiting read asks
   every 400 ms, outside the lock, whether the player hung up (`clientGone`).
+- `PieceHold` holds start-up pieces in turns: the first piece and the file's last MB (`Swarm.firstReads`, the only ones with
+  deadlines), then the rest of the start and the resume point. A jump goes first, with the 2 MB after it. Each turn
+  starts from the finished-piece alert, not the next second's stats. With all ~100 held at once, piece 0 of a torrent
+  with 128 KiB pieces took 9 s, and the MP4 index before its last two pieces another 9 s.
 - **Tuning** lives in `Swarm.kt` (trackers, DHT bootstrap, read-ahead, startup pieces, "looks slow" rule) and is
   unit-tested. `StreamAggregator` stops waiting for slow addons 2.5 s after the first non-empty answer; a partial
   result never replaces a complete cached one.
@@ -438,6 +442,9 @@ tests and rendered screens cover the logic and the layout only.
 - **`libffmpegJNI.so` isn't Jellyfin's own:** FFmpeg 8.1.4 with Media3 1.8.0's glue code; the Java side stays Jellyfin's.
   `scripts/ffmpeg-decoder/ffmpeg_jni.patch` fixes a crash still in Media3 1.11.1: the resampler was set up for the first
   frame's channels only, so AC-3 going from 5.1 to stereo, or damaged audio, killed the app. Keep it when updating.
+- **FFmpeg's sound has its own audio sink** (`NagareRenderersFactory`) with `SurroundLiftProcessor`: +9 dB for 5.1 and 7.1,
+  with a limiter. The phone's Dolby decoder raised AC-3 by about 10 dB over the same sound in DTS and TrueHD; that it
+  does so by the file's dialogue level (7 to 11 dB) is from Dolby's documented TV mode, not checked against its code.
 - **MainActivity is exported, so its intent can be any app's:** `onCreate` strips it after reading it; anything new read
   from an intent goes through `handleIntent`. (Navigation 2.10 already ignores other apps' deep-link extras.)
 - **Updating Gradle:** the wrapper checks `distributionSha256Sum`, so change it together with the version

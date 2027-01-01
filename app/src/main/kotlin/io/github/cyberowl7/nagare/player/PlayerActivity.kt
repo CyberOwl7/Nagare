@@ -369,7 +369,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     private fun buildPlayer(settings: AppSettings) {
-        val renderers = DefaultRenderersFactory(this)
+        val renderers = NagareRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val http = ResolvingDataSource.Factory(StreamRedirects.shared.following(httpFactory)) { spec ->
@@ -1423,7 +1423,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     @Composable
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, up: State<Float>) {
         val c = chrome
-        val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = 32.dp).aboveBar(up)
+        val subtitled = !c.subtitlesOff && c.subtitles.any { it.selected }
+        val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = PROMPT_BOTTOM)
+            .aboveBar(up, if (subtitled) aboveSubtitles(settings.subtitleStyle.bottomOffset) else 0.dp)
         val run = state.refresher
         if (run != null) {
             return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, place)

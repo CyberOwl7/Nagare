@@ -584,7 +584,9 @@ class TorrentEngine(
         val offset = storage.fileOffset(file.index)
         val startup = (Swarm.startupPieces(offset, file.size, info.pieceLength()) +
             Swarm.resumePieces(offset, file.size, info.pieceLength(), resumeAt)).distinct()
-        val access = HandlePieceAccess(handle, info.numPieces())
+        // What it reads first, whatever it does next.
+        val firstReads = Swarm.firstReads(offset, file.size, info.pieceLength())
+        val access = HandlePieceAccess(handle, info.numPieces()) { done -> scope.launch { runCatching(done) } }
         val reader = PieceReader(
             file = File(dir, storage.filePath(file.index)),
             fileOffset = storage.fileOffset(file.index),
@@ -596,6 +598,7 @@ class TorrentEngine(
             readAhead = { Swarm.readAheadBytes(currentRate) },
             urgentPieces = { Swarm.urgentPieces(info.pieceLength(), currentRate) },
             startupPieces = startup,
+            firstReads = firstReads,
         )
         // Keyed by the hash alerts carry, so every finished piece reaches the reader at once. Registered before the
         // pieces already on disk are read in, so that none finishing in between is missed.
@@ -606,12 +609,12 @@ class TorrentEngine(
             // A preloaded episode already has them. A deadline also raises the piece to top priority.
             val missingStartup = startup.filterNot(access::havePiece)
             val pieceHold = PieceHold(handle, reader.firstPiece..reader.lastPieceOfFile, access::havePiece)
-            pieceHold.hold(missingStartup, "start-up")
+            pieceHold.hold(missingStartup.filter { it in firstReads }, "start-up")
+            pieceHold.queue(missingStartup, "start-up")
             access.hold = pieceHold
             // Deadlines (top priority) only on what the player reads first, the file's first piece and its end: the
             // rest of the hold follows in file order. With all of them top priority, the first piece shared the swarm
             // with a dozen others and took 5.6 s (owner's log).
-            val firstReads = setOf(reader.firstPiece, reader.lastPieceOfFile, reader.lastPieceOfFile - 1)
             missingStartup.filter { it in firstReads }.forEachIndexed { i, p -> handle.setPieceDeadline(p, Swarm.deadlineMs(i)) }
             pieceHold to server.register(reader)
         } catch (e: Throwable) {
@@ -1649,7 +1652,12 @@ class TorrentEngine(
      * blocks until libtorrent's network thread answers, which is slow on a busy swarm, and the reader asks often. The
      * handle is asked only whether a reported piece is in the file yet, once per piece.
      */
-    private class HandlePieceAccess(private val handle: TorrentHandle, numPieces: Int) : PieceAccess {
+    private class HandlePieceAccess(
+        private val handle: TorrentHandle,
+        numPieces: Int,
+        /** Runs something that may ask libtorrent, off the thread that reports its pieces. */
+        private val later: (() -> Unit) -> Unit,
+    ) : PieceAccess {
         private val state = PieceState(numPieces)
 
         /** The stream's [PieceHold], set before the reader is served. */
@@ -1683,14 +1691,19 @@ class TorrentEngine(
             return inFile
         }
 
-        override fun onPieceFinished(piece: Int) = state.markReported(piece)
+        override fun onPieceFinished(piece: Int) {
+            state.markReported(piece)
+            // At once, not with the next second's stats: until then the swarm would have nothing to fetch.
+            hold?.let { if (it.isDone()) later(it::releaseIfDone) }
+        }
 
         override fun deprioritize(pieces: List<Int>) {
             if (!handle.isValid) return
             // During a hold, pieces left behind go back to not wanted, or the first jump (to the file's end, for its
             // index) would open the whole file again.
-            val to = if (hold?.isHolding == true) Priority.IGNORE else Priority.DEFAULT
-            for (p in pieces) handle.piecePriority(p, to)
+            val hold = hold
+            val holding = hold?.isHolding == true
+            for (p in pieces) handle.piecePriority(p, if (holding && hold?.isHeld(p) != true) Priority.IGNORE else Priority.DEFAULT)
         }
 
         override fun prioritize(urgent: List<Int>, ahead: List<Int>, jump: Boolean) {
@@ -1704,8 +1717,8 @@ class TorrentEngine(
             if (hold?.raiseLater(ahead) != true) for (p in ahead) handle.piecePriority(p, Priority.TOP_PRIORITY)
         }
 
-        override fun focus(pieces: List<Int>, reason: String) {
-            hold?.hold(pieces, reason)
+        override fun focus(pieces: List<Int>, then: List<Int>, reason: String) {
+            hold?.holdFirst(pieces, then, reason)
         }
 
         override fun settle() {
