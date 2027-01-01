@@ -232,7 +232,14 @@ class AppSmokeTest {
         // Each row opens a page of its own; Back returns to the rows.
         settingsPage("Appearance", "Light or dark")
         settingsPage("Notifications", "When a good stream is up", "08-settings-notifications")
-        settingsPage("Storage", "Episode cache limit")
+        settingsPage("Storage", "Episode cache limit") {
+            // Clearing the episodes, downloads included, asks first. Theirs is the page's first "Clear".
+            compose.onAllNodes(hasText("Clear")).onFirst().performScrollTo().performClick()
+            waitForText("Clear episodes on disk?")
+            screenshot("14-clear-episodes")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Clear episodes on disk?")).fetchSemanticsNodes().isEmpty() }
+        }
         settingsPage("Backup and history", "You can go back to one too", "11-settings-backup") {
             compose.onNodeWithText("Automatic copies…").performClick()
             waitForText("Go back to a copy")
