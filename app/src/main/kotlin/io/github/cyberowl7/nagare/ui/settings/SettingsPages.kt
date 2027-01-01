@@ -379,8 +379,8 @@ private fun LazyListScope.playbackPage(vm: SettingsViewModel, s: AppSettings) {
             SwitchRow(
                 "Prefer faithful translations",
                 s.faithfulSubtitles,
-                hint = "Replaces English subtitles with ones that keep closer to the Japanese, honorifics included, when another " +
-                    "release has them. Looks each episode up on AnimeTosho",
+                hint = "Replaces English subtitles with ones that keep closer to the Japanese, honorifics included, when they can " +
+                    "be found. Looks up episodes you play on an outside subtitle service, which sees your IP address",
             ) { v -> vm.update { setFaithfulSubtitles(v) } }
             ChoiceRow("Subtitle renderer (ASS/SSA)", SubtitleRenderMode.entries, s.subtitleRenderMode, ::renderModeLabel) { m ->
                 vm.update { setSubtitleRenderMode(m) }
