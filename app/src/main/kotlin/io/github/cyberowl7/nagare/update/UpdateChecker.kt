@@ -65,6 +65,11 @@ class UpdateChecker @Inject constructor(
     /** Asked for (Settings): checks now, whatever was skipped. */
     suspend fun checkNow(): UpdateCheck = check()
 
+    /** Puts [update] on screen, whatever was skipped: asked for in Settings. */
+    fun show(update: UpdateCheck.Available) {
+        _offer.value = update
+    }
+
     /** The offer was closed: [skip] keeps this version from being offered again on its own. */
     fun dismiss(skip: Boolean) {
         val shown = _offer.value ?: return

@@ -41,6 +41,7 @@ import io.github.cyberowl7.nagare.debug.DebugMode
 import io.github.cyberowl7.nagare.launcher.ShowIntents
 import io.github.cyberowl7.nagare.update.UpdateChecker
 import io.github.cyberowl7.nagare.update.UpdateDialog
+import io.github.cyberowl7.nagare.update.UpdateInstaller
 import io.github.cyberowl7.nagare.debug.shareDebugFile
 import io.github.cyberowl7.nagare.ui.CrashReportDialog
 import io.github.cyberowl7.nagare.ui.DetailsRoute
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var debugMode: DebugMode
     @Inject lateinit var updates: UpdateChecker
+    @Inject lateinit var updateInstaller: UpdateInstaller
 
     @Inject lateinit var autoBackups: AutoBackups
 
@@ -98,7 +100,10 @@ class MainActivity : ComponentActivity() {
             handleIntent(launch)
         }
         // A new release on GitHub, at most twice a day; shown over whatever screen is up.
-        if (savedInstanceState == null) appScope.launch { updates.checkIfDue() }
+        if (savedInstanceState == null) appScope.launch {
+            withContext(Dispatchers.IO) { updateInstaller.cleanUp() }
+            updates.checkIfDue()
+        }
         // The streaming notification (with its Stop button) needs this on Android 13+.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savedInstanceState == null &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -129,7 +134,7 @@ class MainActivity : ComponentActivity() {
                         nav = controller
                         NagareNavHost(controller, current, continueShow)
                         val update by updates.offer.collectAsStateWithLifecycle()
-                        update?.let { UpdateDialog(it, onDismiss = updates::dismiss) }
+                        update?.let { UpdateDialog(it, updateInstaller, onDismiss = updates::dismiss) }
                         RecoveryDialogs(autoBackups)
                         var crash by remember { mutableStateOf<String?>(null) }
                         LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.pending(context) } }

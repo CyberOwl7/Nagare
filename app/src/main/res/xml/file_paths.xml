@@ -5,4 +5,6 @@
     <files-path name="internal-pictures" path="Nagare/" />
     <!-- Settings → Debug → Share debug log (DebugMode.export). -->
     <cache-path name="debug" path="debug-share/" />
+    <!-- A downloaded update, for Android's installer (UpdateInstaller). -->
+    <cache-path name="updates" path="updates/" />
 </paths>

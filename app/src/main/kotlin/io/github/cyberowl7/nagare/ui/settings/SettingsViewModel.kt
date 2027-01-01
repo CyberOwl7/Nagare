@@ -81,6 +81,9 @@ class SettingsViewModel @Inject constructor(
     /** Settings → About: looks for a newer release now. */
     suspend fun checkForUpdates(): UpdateCheck = updates.checkNow()
 
+    /** Opens the update dialog (MainActivity), which downloads and installs it. */
+    fun showUpdate(update: UpdateCheck.Available) = updates.show(update)
+
     /** Bundles the debug log with Android's exit record and logcat ([DebugMode.export]), to share. */
     suspend fun exportDebugLog(): File = withContext(Dispatchers.IO) { debug.export() }
 
