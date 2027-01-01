@@ -5,9 +5,9 @@ import java.util.BitSet
 
 /**
  * A stream's pieces as libtorrent reports them. A piece is *reported* once it passes its hash check
- * (piece_finished_alert), but libtorrent's memory-mapped disk back-end may not have written all of it to the file
- * yet: as the alert's documentation says, have_piece() may still be false then. Only *written* pieces may be read
- * from the file. Both are kept here because asking the handle waits on libtorrent's busy network thread.
+ * (piece_finished_alert), but libtorrent's threaded disk back-end may not have written all of it to the file yet, and
+ * have_piece() is no help: it's true from the check on (see unwrittenPieces). Only *written* pieces may be read from the
+ * file. Both are kept here because asking the handle waits on libtorrent's busy network thread.
  */
 internal class PieceState(numPieces: Int) {
     private val reported = BitSet(numPieces)
