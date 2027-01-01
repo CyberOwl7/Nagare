@@ -79,7 +79,6 @@ import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.home.title
 import io.github.cyberowl7.nagare.ui.theme.isAppInDarkTheme
 import io.github.cyberowl7.nagare.update.UpdateCheck
-import io.github.cyberowl7.nagare.update.openRelease
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
@@ -642,11 +641,10 @@ private fun LazyListScope.aboutPage(vm: SettingsViewModel, s: AppSettings, disk:
     }
 }
 
-/** Settings → About: Check for updates, what it found, and Download when there's a newer release. */
+/** Settings → About: Check for updates, what it found, and Update when there's a newer release. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UpdateRow(vm: SettingsViewModel) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<UpdateCheck?>(null) }
@@ -660,7 +658,7 @@ private fun UpdateRow(vm: SettingsViewModel) {
                 }
             }) { Text(if (checking) "Checking…" else "Check for updates") }
             (result as? UpdateCheck.Available)?.let { update ->
-                Button(onClick = { openRelease(context, update) }) { Text("Download ${update.version}") }
+                Button(onClick = { vm.showUpdate(update) }) { Text("Update to ${update.version}") }
             }
         }
         val line = when (val r = result) {
