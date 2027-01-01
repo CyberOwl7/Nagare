@@ -76,4 +76,23 @@ class CacheTrimTest {
         engine.tidy(TorrentSettings(cacheLimitBytes = 1))
         assertThat(left()).isEqualTo("a")
     }
+
+    @Test
+    fun `an unfinished download that was asked for waits a week to go on`() {
+        torrent('a', daysAgo = 6, mark = "STARTED")
+        torrent('b', daysAgo = 8, mark = "STARTED")
+        torrent('c', daysAgo = 1)
+        val engine = TorrentEngine(tmp.root)
+        engine.tidy(TorrentSettings(cacheLimitBytes = 1_100))
+        assertThat(left()).isEqualTo("ab") // streaming's leftovers first
+        engine.tidy(TorrentSettings(cacheLimitBytes = 1))
+        assertThat(left()).isEqualTo("a")
+    }
+
+    @Test
+    fun `a download that was asked for stays even without its piece list`() {
+        torrent('a', daysAgo = 5, mark = "ASKED", pieces = false)
+        TorrentEngine(tmp.root).tidy(TorrentSettings())
+        assertThat(left()).isEqualTo("a")
+    }
 }

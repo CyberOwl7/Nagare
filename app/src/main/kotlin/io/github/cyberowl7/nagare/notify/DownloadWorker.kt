@@ -81,15 +81,21 @@ class DownloadWorker @AssistedInject constructor(
         }
     }
 
-    /** Queues this download again as it is, to look for its turn in [TURN_RETRY_MS]. */
+    /** How often this download has failed so far, before it last waited for its turn too. */
+    private val attempts: Int get() = inputData.getInt(KEY_ATTEMPTS, 0) + runAttemptCount
+
+    /**
+     * Queues this download again as it is, to look for its turn in [TURN_RETRY_MS]. Its failures still count: with a few
+     * episodes nobody has, each waited for a turn between its tries, and so none ever gave up.
+     */
     private fun awaitTurn(manual: Boolean, s: AppSettings): Result {
         val picked = inputData.getString(KEY_REQUEST)?.let { runCatching { PlaybackRequest.decode(it) }.getOrNull() }
         val anilistId = inputData.getInt(KEY_ANIME, -1)
         val episode = inputData.getInt(KEY_EPISODE, -1)
         val title = inputData.getString(KEY_TITLE)
         val work = when {
-            !manual -> autoWork(picked ?: return Result.failure(), s.alerts.downloadWhileChargingOnly, TURN_RETRY_MS)
-            anilistId > 0 && episode > 0 && title != null -> manualWork(anilistId, episode, title, s.wifiOnly, TURN_RETRY_MS, picked)
+            !manual -> autoWork(picked ?: return Result.failure(), s.alerts.downloadWhileChargingOnly, TURN_RETRY_MS, attempts)
+            anilistId > 0 && episode > 0 && title != null -> manualWork(anilistId, episode, title, s.wifiOnly, TURN_RETRY_MS, picked, attempts)
             else -> return Result.failure()
         }
         return queueAgain(if (manual) anilistId else picked!!.anilistId, if (manual) episode else picked!!.episode, work)
@@ -150,7 +156,7 @@ class DownloadWorker @AssistedInject constructor(
             Result.failure()
         } catch (e: Exception) {
             Log.w(TAG, "Download of ${request.title} failed", e)
-            if (runAttemptCount < MAX_ATTEMPTS) {
+            if (attempts < MAX_ATTEMPTS) {
                 Result.retry()
             } else {
                 notifyFailed(request, e.message ?: "It failed several times")
@@ -196,7 +202,7 @@ class DownloadWorker @AssistedInject constructor(
     /** No torrent to download (yet): looked for again a few times, then the user, who asked for it, is told. */
     private fun noStream(manual: Boolean): Result {
         if (!manual) return Result.failure()
-        if (runAttemptCount < MAX_ATTEMPTS) return Result.retry()
+        if (attempts < MAX_ATTEMPTS) return Result.retry()
         val anilistId = inputData.getInt(KEY_ANIME, -1)
         val title = inputData.getString(KEY_TITLE)
         if (anilistId > 0 && title != null) {
@@ -265,6 +271,7 @@ class DownloadWorker @AssistedInject constructor(
         private const val KEY_ANIME = "anime"
         private const val KEY_EPISODE = "episode"
         private const val KEY_TITLE = "title"
+        private const val KEY_ATTEMPTS = "attempts"
         const val KEY_PROGRESS = "progress"
         private const val MAX_ATTEMPTS = 4
         /** How soon a download whose torrent is busy looks again. */
@@ -272,7 +279,8 @@ class DownloadWorker @AssistedInject constructor(
 
         /** Downloads at a time: enough that one without peers doesn't hold up the rest. */
         private const val MAX_AT_ONCE = 3
-        private val turns = Semaphore(MAX_AT_ONCE)
+        @VisibleForTesting
+        internal val turns = Semaphore(MAX_AT_ONCE)
 
         /** How soon a download waiting for its turn looks again. */
         private const val TURN_RETRY_MS = 2 * 60_000L
@@ -303,14 +311,14 @@ class DownloadWorker @AssistedInject constructor(
             WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(alert.anime.id, alert.episode), ExistingWorkPolicy.KEEP, work)
         }
 
-        private fun autoWork(request: PlaybackRequest, chargingOnly: Boolean, delayMs: Long = 0): OneTimeWorkRequest {
+        private fun autoWork(request: PlaybackRequest, chargingOnly: Boolean, delayMs: Long = 0, attempts: Int = 0): OneTimeWorkRequest {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.UNMETERED)
                 .setRequiresStorageNotLow(true)
                 .setRequiresBatteryNotLow(true)
                 .setRequiresCharging(chargingOnly)
                 .build()
-            val input = workDataOf(KEY_REQUEST to request.encode())
+            val input = workDataOf(KEY_REQUEST to request.encode(), KEY_ATTEMPTS to attempts)
             return work(TAG_ALL, request.anilistId, request.episode, request.title, input, constraints, delayMs)
         }
 
@@ -341,7 +349,7 @@ class DownloadWorker @AssistedInject constructor(
             WorkManager.getInstance(context).enqueueUniqueWork(uniqueName(anilistId, episode), ExistingWorkPolicy.KEEP, work)
         }
 
-        /** [picked]: the stream an earlier run of it chose, kept; null picks one when it starts. */
+        /** [picked]: the stream an earlier run of it chose, kept; null picks one when it starts. [attempts]: its failures so far. */
         @VisibleForTesting
         internal fun manualWork(
             anilistId: Int,
@@ -350,12 +358,16 @@ class DownloadWorker @AssistedInject constructor(
             wifiOnly: Boolean,
             delayMs: Long = 0,
             picked: PlaybackRequest? = null,
+            attempts: Int = 0,
         ): OneTimeWorkRequest {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresStorageNotLow(true)
                 .build()
-            val input = workDataOf(KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title, KEY_REQUEST to picked?.encode())
+            val input = workDataOf(
+                KEY_MANUAL to true, KEY_ANIME to anilistId, KEY_EPISODE to episode, KEY_TITLE to title,
+                KEY_REQUEST to picked?.encode(), KEY_ATTEMPTS to attempts,
+            )
             return work(TAG_MANUAL, anilistId, episode, title, input, constraints, delayMs)
         }
 
