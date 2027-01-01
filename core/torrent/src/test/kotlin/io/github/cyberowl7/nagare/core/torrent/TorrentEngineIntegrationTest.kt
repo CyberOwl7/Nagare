@@ -499,15 +499,20 @@ class TorrentEngineIntegrationTest {
     }
 
     @Test
-    fun `a resumed episode fetches its resume point with the start`() = runBlocking {
-        val seeded = seedBatch(ep2Bytes = 8_000_000)
-        seeder?.stop() // no peers: nothing arrives, so the pieces asked for stay visible
-        val metadata = tmp.newFolder("metadata").also { File(it, "${seeded.hash}.torrent").writeBytes(seeded.torrentFile) }
-        val e = engine(metadata = metadata)
-        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 2_000, resumeAt = 0.9)
-        val r = stream.reader
-        assertThat(stream.handle.piecePriority(r.pieceAt((stream.file.size * 0.9).toLong()))).isEqualTo(Priority.DEFAULT)
-        assertThat(stream.handle.piecePriority(r.pieceAt(5_000_000))).isEqualTo(Priority.IGNORE) // past the start, before it
+    fun `a resumed episode fetches its resume point right after the first reads`() = runBlocking {
+        val seeded = seedBatch(ep2Bytes = 12_000_000)
+        seeder!!.find(seeded.info.infoHash())!!.setUploadLimit(1_000_000)
+        val e = engine(seeded)
+        val stream = e.open(StreamSource.Torrent(seeded.hash), episode = 2, displayName = "Show", metadataTimeoutMs = 30_000, resumeAt = 0.8)
+        val resume = stream.reader.pieceAt((stream.file.size * 0.8).toLong())
+        val between = stream.reader.pieceAt(5_000_000) // past the start, before the resume point
+        assertThat(stream.hold.isHeld(stream.reader.firstPiece)).isTrue()
+        assertThat(stream.handle.piecePriority(resume)).isEqualTo(Priority.IGNORE)
+        withTimeout(20_000) { while (!stream.hold.isHeld(resume)) delay(5) }
+        assertThat(stream.handle.havePiece(stream.reader.firstPiece)).isTrue()
+        assertThat(stream.handle.havePiece(stream.reader.lastPieceOfFile)).isTrue()
+        assertThat(stream.handle.piecePriority(resume)).isNotEqualTo(Priority.IGNORE)
+        assertThat(stream.handle.piecePriority(between)).isEqualTo(Priority.IGNORE)
         e.close(stream)
     }
 
