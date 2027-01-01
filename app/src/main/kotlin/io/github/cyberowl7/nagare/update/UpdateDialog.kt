@@ -78,7 +78,7 @@ fun UpdateDialog(update: UpdateCheck.Available, installer: UpdateInstaller, onDi
         title = { Text("Nagare ${update.version} is out") },
         text = {
             Column {
-                val notes = update.release.notes.trim().take(MAX_NOTES)
+                val notes = plainNotes(update.release.notes).take(MAX_NOTES)
                 Text(
                     notes.ifEmpty { "A new version is on GitHub." },
                     style = MaterialTheme.typography.bodySmall,
@@ -134,5 +134,11 @@ private fun openRelease(context: Context, update: UpdateCheck.Available) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         .onFailure { Toast.makeText(context, "No browser to open $url", Toast.LENGTH_LONG).show() }
 }
+
+/** Release notes without the Markdown they're written in: no heading marks or bold, and bullets as dots. */
+internal fun plainNotes(markdown: String): String = markdown.trim()
+    .replace(Regex("(?m)^#+\\s+"), "")
+    .replace(Regex("(?m)^(\\s*)[-*] "), "$1• ")
+    .replace("**", "")
 
 private const val MAX_NOTES = 2_000

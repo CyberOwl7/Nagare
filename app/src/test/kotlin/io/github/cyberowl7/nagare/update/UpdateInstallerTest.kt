@@ -84,6 +84,12 @@ class UpdateInstallerTest {
     }
 
     @Test
+    fun `release notes read as plain text`() {
+        assertThat(plainNotes("### Changed\r\n- One **bold** - thing\n  more\n\n### Fixed\n- Issue #3\n"))
+            .isEqualTo("Changed\r\n• One bold - thing\n  more\n\nFixed\n• Issue #3")
+    }
+
+    @Test
     fun `cleaning up keeps only a version newer than this one`() {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         listOf("nagare-0.0.1.apk", "nagare-99.0.0.apk", "update1.part").forEach { File(dir, it).writeText("x") }
