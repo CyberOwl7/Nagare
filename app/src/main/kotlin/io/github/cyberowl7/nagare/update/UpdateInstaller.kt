@@ -2,7 +2,9 @@ package io.github.cyberowl7.nagare.update
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.BuildConfig
@@ -45,6 +47,10 @@ class UpdateInstaller @Inject constructor(
     private val dir get() = File(context.cacheDir, DIR)
     private var job: Job? = null
 
+    /** The address Android's installer reads the APK at. Replaced in tests on Windows, where FileProvider knows no path. */
+    @VisibleForTesting
+    internal var shareUri: (File) -> Uri = { FileProvider.getUriForFile(context, "${context.packageName}.files", it) }
+
     private val _download = MutableStateFlow<UpdateDownload>(UpdateDownload.None)
     val download: StateFlow<UpdateDownload> = _download.asStateFlow()
 
@@ -80,7 +86,7 @@ class UpdateInstaller @Inject constructor(
 
     /** Opens Android's "update this app?" for [apk]; false when that can't be shown, or the file is gone. */
     fun install(context: Context, apk: File): Boolean = apk.isFile && runCatching {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+        val uri = shareUri(apk)
         context.startActivity(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "application/vnd.android.package-archive")

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.github.cyberowl7.nagare.core.sources.GitHubReleaseClient
@@ -41,7 +42,10 @@ class UpdateInstallerTest {
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
             .body("hello".toResponseBody("application/octet-stream".toMediaType())).build()
     }.build()
-    private val installer = UpdateInstaller(context, GitHubReleaseClient(http), scope)
+    private val installer = UpdateInstaller(context, GitHubReleaseClient(http), scope).apply {
+        // FileProvider compares paths by "/", so on Windows it finds none of them.
+        if (File.separatorChar == '\\') shareUri = { "content://${context.packageName}.files/updates/${it.name}".toUri() }
+    }
     private val update = UpdateCheck.Available(LatestRelease("v99.0.0", "https://x.test/r", "https://x.test/a.apk", "New things", 5))
 
     @After fun tearDown() = scope.cancel()
