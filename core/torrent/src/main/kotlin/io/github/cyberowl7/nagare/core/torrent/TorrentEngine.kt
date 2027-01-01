@@ -55,6 +55,7 @@ import org.libtorrent4j.swig.alert as SwigAlert
 import org.libtorrent4j.swig.bitfield
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.partial_piece_info_vector
 import org.libtorrent4j.swig.session_handle
 import org.libtorrent4j.swig.write_torrent_flags_t
 import org.libtorrent4j.swig.settings_pack
@@ -756,7 +757,10 @@ class TorrentEngine(
             val n = handle.torrentFile()?.numPieces() ?: return
             val bits = ByteArray((n + 7) / 8)
             var any = false
-            for (p in 0 until n) if (handle.havePiece(p)) {
+            // A piece that isn't in the file yet must not be listed: it would be trusted unchecked when it's added again.
+            val passed = (0 until n).filter(handle::havePiece)
+            val unwritten = unwrittenPieces(handle)
+            for (p in passed) if (p !in unwritten) {
                 bits[p / 8] = (bits[p / 8].toInt() or (0x80 ushr (p % 8))).toByte()
                 any = true
             }
@@ -1546,7 +1550,7 @@ class TorrentEngine(
             while (isActive && active === stream) {
                 runCatching {
                     // A reported error stays on screen instead of being replaced by the next tick's state.
-                    stream.error?.let { _stats.value = StreamStats(StreamStats.State.ERROR, error = it); return@runCatching }
+                    stream.error?.let { report(stream, StreamStats(StreamStats.State.ERROR, error = it)); return@runCatching }
                     val st = stream.handle.status()
                     // Whole verified pieces only: cheaper than byte-accurate progress, and all a player can read.
                     // Mostly skipped once the file is complete (the call covers every file in the torrent), but
@@ -1564,7 +1568,7 @@ class TorrentEngine(
                     }
                     val rate = st.downloadPayloadRate().toLong()
                     currentRate = rate
-                    _stats.value = StreamStats(
+                    report(stream, StreamStats(
                         state = state,
                         downloadRate = rate,
                         peers = st.numPeers(),
@@ -1577,11 +1581,16 @@ class TorrentEngine(
                         seeds = st.numSeeds(),
                         swarmSeeders = st.numComplete(),
                         swarmLeechers = st.numIncomplete(),
-                    )
+                    ))
                 }
                 delay(1_000)
             }
         }
+    }
+
+    /** Shows [stats], unless [stream] was closed while they were gathered: they'd stay after it, as if it still played. */
+    private fun report(stream: TorrentStream, stats: StreamStats) = synchronized(claimLock) {
+        if (active === stream) _stats.value = stats
     }
 
     internal companion object {
@@ -1657,8 +1666,8 @@ class TorrentEngine(
             runCatching {
                 val status = handle.status(TorrentHandle.QUERY_PIECES)
                 val pieces = status.pieces()
-                // The handle's pieces are the ones in the file.
-                (0 until pieces.size()).filter(pieces::getBit).forEach(state::markWritten)
+                val unwritten = unwrittenPieces(handle)
+                (0 until pieces.size()).filter(pieces::getBit).forEach { if (it in unwritten) state.markReported(it) else state.markWritten(it) }
             }
         }
 
@@ -1666,10 +1675,10 @@ class TorrentEngine(
 
         override fun readable(piece: Int): Boolean = state.isWritten(piece)
 
-        // have_piece() turns true once the piece is in the file, not when it passes its check.
+        // have_piece() alone isn't enough: see unwrittenPieces.
         override fun recheckPiece(piece: Int): Boolean {
             if (readable(piece)) return true
-            val inFile = handle.isValid && handle.havePiece(piece)
+            val inFile = handle.isValid && handle.havePiece(piece) && piece !in unwrittenPieces(handle)
             if (inFile) state.markWritten(piece) else state.noteNotWritten(piece)
             return inFile
         }
@@ -1702,5 +1711,22 @@ class TorrentEngine(
         override fun settle() {
             hold?.releaseIfDone()
         }
+    }
+}
+
+/**
+ * Pieces of [handle] still on their way to the file, among others that passed their check already. libtorrent's
+ * have_piece() and its status' pieces turn true at the check, whatever their documentation says: the threaded disk engine
+ * checks a piece from memory, maybe before its last blocks are written, and the file has zeros there until then. A piece
+ * leaves the download queue once all of it is written, so ask this after have_piece().
+ */
+private fun unwrittenPieces(handle: TorrentHandle): Set<Int> {
+    // Not TorrentHandle.getDownloadQueue(): its entries point into a list that may be freed already.
+    val queue = partial_piece_info_vector()
+    try {
+        handle.swig().get_download_queue(queue)
+        return queue.indices.mapTo(HashSet()) { queue[it].piece_index }
+    } finally {
+        queue.delete()
     }
 }

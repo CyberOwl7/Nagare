@@ -47,9 +47,9 @@ tests and rendered screens cover the logic and the layout only.
   release).
 - **Tests that fail only on Windows:** a file that's still open can't be deleted or renamed over there. Code that deletes or
   renames files needs `gradlew.bat test --continue` on Windows before a release, or `publish` stops on it.
-- **Torrent tests that failed now and then** had two causes, both fixed: libtorrent replacing the JVM's signal handler
-  (see Gotchas) and a half-fetched piece in the part file (`TorrentEngine.wantFiles`). Look for a real bug before calling one
-  flaky.
+- **Torrent tests that failed now and then** had three causes, all fixed: libtorrent replacing the JVM's signal handler
+  (see Gotchas), a half-fetched piece in the part file (`TorrentEngine.wantFiles`) and pieces read before they were written
+  (`unwrittenPieces`). Look for a real bug before calling one flaky.
 - **Native library updates:** the version pins are in `scripts/build-libtorrent4j.sh`, `scripts/build-ffmpeg-decoder.sh` and
   `scripts/build-libass.sh`; run them on Linux for all four ABIs (they need dl.google.com for the NDK), then update
   `THIRD-PARTY-NOTICES.txt`. Next: OpenSSL 3.5.11 (2026-12-22) with the next libtorrent4j rebuild; its two low-severity
@@ -423,6 +423,9 @@ tests and rendered screens cover the logic and the layout only.
 
 - **libtorrent4j:** never keep handles or `InfoHash.getV1()` from alerts; they point into freed alert memory
   (SIGSEGV, garbage). Look the handle up from the session and use `getBest()`.
+- **libtorrent's `have_piece()` and its status' pieces don't mean "in the file"**, whatever its documentation says: they turn
+  true once a piece passes its check, which the threaded disk engine does from memory. The stream then read zeros where the
+  last blocks weren't written yet. Ask `TorrentEngine.unwrittenPieces` too (a piece leaves the download queue once it's written).
 - **Wanting a file libtorrent skipped so far** goes through `TorrentEngine.wantFiles`, never `prioritizeFiles` itself: a
   half-fetched piece at the end of the part file made that fail, and the stream read zeros.
 - **Media3 is pinned to 1.8.0** for ass-media 0.5.1 and `org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1`
