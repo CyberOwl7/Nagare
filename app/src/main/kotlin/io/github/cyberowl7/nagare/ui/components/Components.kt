@@ -164,17 +164,19 @@ fun formatBytes(bytes: Long): String = when {
 
 fun formatRate(bytesPerSec: Long): String = formatBytes(bytesPerSec) + "/s"
 
-/** AniList descriptions contain light HTML (<br>, <i>); show them as plain text. */
+/** AniList descriptions contain light HTML (<br>, <i>); show them as plain text, without the "(Source: ...)" they end in. */
 fun stripHtml(html: String?): String =
     html.orEmpty()
         .replace(lineBreakTag, "\n")
         .replace(anyTag, "")
         .replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
+        .replace(sourceNote, "")
         .replace(blankLines, "\n\n")
         .trim()
 
 private val lineBreakTag = Regex("(?i)<br\\s*/?>")
 private val anyTag = Regex("<[^>]+>")
+private val sourceNote = Regex("(?i)[(\\[]\\s*Source:[^)\\]]*[)\\]]")
 private val blankLines = Regex("\n{3,}")
 
 /** How a [ListStatus] is named in the UI. */

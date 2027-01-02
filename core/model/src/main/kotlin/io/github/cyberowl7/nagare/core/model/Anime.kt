@@ -32,6 +32,13 @@ data class Anime(
             nextAiringEpisode != null -> nextAiringEpisode - 1
             else -> episodes
         }
+
+    /** Episodes to list: as [known] (the metadata) has them, else by number only, up to the last one that's out. */
+    fun listed(known: List<Episode>): List<Episode> {
+        val count = availableEpisodes ?: maxOf(known.maxOfOrNull { it.number } ?: 0, known.size)
+        val byNumber = known.associateBy { it.number }
+        return (1..count).map { byNumber[it] ?: Episode(it) }
+    }
 }
 
 data class AnimeTitle(

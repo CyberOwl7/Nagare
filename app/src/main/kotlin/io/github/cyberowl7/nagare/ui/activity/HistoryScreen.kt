@@ -316,13 +316,20 @@ private fun RemoteRow(a: RemoteActivity, tags: Set<HistoryTag>, lang: TitleLangu
     HistoryRow(
         anime = a.anime,
         title = a.anime.title.preferred(lang),
-        line = listOfNotNull(a.status.replaceFirstChar { it.uppercase() }, a.progress).joinToString(" "),
+        line = remoteLine(a),
         atSec = a.createdAt,
         tags = tags,
         highlight = a.completes,
         compact = compact,
         onOpen = { onOpen(a.anime.id) },
     )
+}
+
+/** AniList says "watched episode" with "4" or, for several at once, "4 - 5". */
+internal fun remoteLine(a: RemoteActivity): String {
+    val several = a.progress?.contains(" - ") == true
+    val what = if (several && a.status.endsWith("episode")) a.status + "s" else a.status
+    return listOfNotNull(what.replaceFirstChar { it.uppercase() }, a.progress?.replace(" - ", "–")).joinToString(" ")
 }
 
 private fun localLine(item: HistoryItem): String {

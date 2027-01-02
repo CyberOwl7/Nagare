@@ -31,6 +31,7 @@ import io.github.cyberowl7.nagare.core.sources.ChapterReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -332,5 +333,33 @@ class PlayerViewModelCompletionTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
         assertThat(vm.state.value.usualOpening).isTrue()
         answer.countDown()
+    }
+
+    @Test
+    fun `the episode list has those that are out, with how far each was watched`() {
+        runBlocking {
+            library.setProgress(show, 2)
+            db.progressDao().upsert(EpisodeProgressEntity(show.id, 4, length / 2, length, false, 1))
+        }
+        val vm = open()
+        appScope.launch { vm.episodes.collect {} }
+        until("the list is there") { vm.episodes.value.size == 12 && vm.episodes.value[3].progress != null }
+        assertThat(vm.episodes.value.filter { it.watched }.map { it.number }).containsExactly(1, 2)
+        assertThat(vm.episodes.value[3].progress).isEqualTo(0.5f)
+        assertThat(vm.state.value.episode).isEqualTo(3)
+        assertThat(vm.state.value.hasEpisodes).isTrue()
+    }
+
+    @Test
+    fun `an episode picked from the list replaces one still being looked for`() {
+        val vm = open()
+        assertThat(vm.playPicked(7)).isNull()
+        assertThat(vm.state.value.loadingNext).isTrue()
+        assertThat(vm.playPicked(5)).isNull()
+        until("the search is over") { !vm.state.value.loadingNext }
+        settle()
+        // No sources in this test: the one playing goes on, and only the last pick is reported.
+        assertThat(vm.state.value.episode).isEqualTo(3)
+        assertThat(listOfNotNull(vm.state.value.notice, vm.state.value.error).joinToString()).contains("episode 5")
     }
 }

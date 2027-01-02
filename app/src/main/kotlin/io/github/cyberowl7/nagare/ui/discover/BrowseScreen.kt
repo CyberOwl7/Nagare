@@ -24,6 +24,7 @@ import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.CatalogRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.Anime
+import io.github.cyberowl7.nagare.core.model.ListStatus
 import io.github.cyberowl7.nagare.core.model.TitleLanguage
 import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.ui.BrowseRoute
@@ -32,6 +33,7 @@ import io.github.cyberowl7.nagare.ui.components.MessageBox
 import io.github.cyberowl7.nagare.ui.components.PosterCard
 import io.github.cyberowl7.nagare.ui.components.PosterGrid
 import io.github.cyberowl7.nagare.ui.components.ScreenBar
+import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.metaLine
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +55,8 @@ data class BrowseState(
     val loading: Boolean = true,
     val hasMore: Boolean = true,
     val error: String? = null,
-    val inLibrary: Set<Int> = emptySet(),
+    /** Which list each library show is on, for the badges. */
+    val statuses: Map<Int, ListStatus> = emptyMap(),
     val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
     /** Shows fetched so far, hidden ones included: what paging counts (a page of only hidden shows still moves on). */
     val fetched: Int = 0,
@@ -77,11 +80,11 @@ class BrowseViewModel @Inject constructor(
 
     val state: StateFlow<BrowseState> = combine(
         page,
-        library.statuses.map { it.keys },
+        library.statuses,
         settings.settings.map { it.titleLanguage }.distinctUntilChanged(),
         // Only a change to the hidden set re-filters the list (not one to the other flags).
         settings.showFlags.map { it.hidden }.distinctUntilChanged(),
-    ) { p, ids, lang, hidden -> p.withoutHidden(hidden).copy(inLibrary = ids, titleLanguage = lang) }
+    ) { p, statuses, lang, hidden -> p.withoutHidden(hidden).copy(statuses = statuses, titleLanguage = lang) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), page.value)
 
@@ -127,7 +130,7 @@ fun BrowseScreen(onOpen: (Int) -> Unit, onBack: () -> Unit, vm: BrowseViewModel 
                         state.titleLanguage,
                         onClick = { onOpen(anime.id) },
                         subtitle = metaLine(anime),
-                        badge = if (anime.id in state.inLibrary) "In library" else null,
+                        badge = state.statuses[anime.id]?.label,
                     )
                 }
                 // A later page failed (offline, rate-limited): say so, instead of the list just ending.

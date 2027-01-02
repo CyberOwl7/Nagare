@@ -68,3 +68,13 @@ fun readableInset(max: Dp = READABLE_WIDTH): Dp {
 }
 
 private val READABLE_WIDTH = 640.dp
+
+/** The height of a picture across the top of a page: [max], but never most of a low screen (a phone on its side). */
+@Composable
+fun heroHeight(max: Dp): Dp {
+    val screen = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    return minOf(max, maxOf(screen * 0.6f, HERO_MIN_HEIGHT))
+}
+
+/** Room for a show's poster and title. */
+private val HERO_MIN_HEIGHT = 210.dp

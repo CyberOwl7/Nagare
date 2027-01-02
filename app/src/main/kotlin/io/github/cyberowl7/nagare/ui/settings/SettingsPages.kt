@@ -228,6 +228,7 @@ private fun LazyListScope.homePage(vm: SettingsViewModel, s: AppSettings) {
             SettingRow("Discover feed", "Rows, order and genre rows: the tune button on Discover") {
                 OutlinedButton(onClick = { vm.update { resetDiscoverFeed() } }) { Text("Reset") }
             }
+            MarkedShowsRow()
         }
     }
     item(key = "Schedule") {

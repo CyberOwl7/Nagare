@@ -64,6 +64,8 @@ import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.LibraryRepository
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.ListStatus
+import io.github.cyberowl7.nagare.core.model.TitleLanguage
+import io.github.cyberowl7.nagare.ui.components.ConfirmDialog
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.MenuItem
 import io.github.cyberowl7.nagare.ui.components.MenuSheet
@@ -134,16 +136,16 @@ fun SelectedMark(selected: Boolean, selecting: Boolean, modifier: Modifier = Mod
 }
 
 /** What the action card can do to shows. */
-enum class ShowAction(val label: String, val icon: ImageVector) {
+enum class ShowAction(val label: String, val icon: ImageVector, /** What it does, where there's room to say so. */ val hint: String? = null) {
     WATCHING("Watching", Icons.Filled.PlayCircle),
-    WATCH_LATER("Watch later", Icons.Filled.WatchLater),
-    MARK_WATCHED("Mark watched", Icons.Filled.CheckCircle),
+    WATCH_LATER("Watch later", Icons.Filled.WatchLater, "Adds it to Planning"),
+    MARK_WATCHED("Mark watched", Icons.Filled.CheckCircle, "Every episode, and moves it to Completed"),
     REMOVE("Remove from library", Icons.Filled.Delete),
-    REMIND("Remind me", Icons.Filled.NotificationsActive),
+    REMIND("Remind me", Icons.Filled.NotificationsActive, "Alerts for its new episodes, in the library or not"),
     NO_REMINDERS("No reminders", Icons.Filled.NotificationsOff),
-    IGNORE("Ignore", Icons.Filled.DoNotDisturbOn),
+    IGNORE("Ignore", Icons.Filled.DoNotDisturbOn, "Out of Activity, and no alerts"),
     UNIGNORE("Stop ignoring", Icons.Filled.DoNotDisturbOn),
-    HIDE("Hide", Icons.Filled.VisibilityOff),
+    HIDE("Hide", Icons.Filled.VisibilityOff, "Out of Discover and its search"),
     UNHIDE("Show again", Icons.Filled.Visibility),
 }
 
@@ -152,6 +154,7 @@ data class ShowActionsState(
     val statuses: Map<Int, ListStatus> = emptyMap(),
     /** AniList is linked and syncing: the card offers to keep a change local. */
     val linked: Boolean = false,
+    val titleLanguage: TitleLanguage = TitleLanguage.ROMAJI,
 )
 
 /**
@@ -167,8 +170,8 @@ class ShowActionsViewModel @Inject constructor(
     val state: StateFlow<ShowActionsState> = combine(
         settings.showFlags,
         library.statuses,
-        combine(accounts.account, settings.settings) { a, s -> a != null && !a.needsReauth && s.syncEnabled },
-    ) { flags, statuses, linked -> ShowActionsState(flags, statuses, linked) }
+        combine(accounts.account, settings.settings) { a, s -> (a != null && !a.needsReauth && s.syncEnabled) to s.titleLanguage },
+    ) { flags, statuses, (linked, lang) -> ShowActionsState(flags, statuses, linked, lang) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShowActionsState())
 
     /** The actions that make sense for [shows] as they are now. */
@@ -216,19 +219,46 @@ class ShowActionsViewModel @Inject constructor(
 fun ShowActionSheet(show: Anime?, title: String, visible: Boolean, onDone: () -> Unit, vm: ShowActionsViewModel = hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var sync by rememberSaveable { mutableStateOf(true) }
+    var removing by remember { mutableStateOf<List<Anime>>(emptyList()) }
+    if (removing.isNotEmpty()) {
+        RemoveShowsDialog(removing.size, title, onAniList = state.linked && sync, onDismiss = { removing = emptyList() }) {
+            vm.apply(ShowAction.REMOVE, removing, sync)
+        }
+    }
     MenuSheet(visible && show != null, onDismissRequest = onDone, title = title) {
         val shows = listOfNotNull(rememberLast(show))
         // As they were when it opened: a choice changes what applies, while the sheet is still sliding away.
         val actions = remember { vm.available(shows, state) }
         actions.forEach { action ->
             MenuItem(
-                text = { Text(action.label) },
-                onClick = { vm.apply(action, shows, sync); onDone() },
+                text = {
+                    Column {
+                        Text(action.label)
+                        action.hint?.let { QuietText(it) }
+                    }
+                },
+                onClick = {
+                    if (action == ShowAction.REMOVE) removing = shows else vm.apply(action, shows, sync)
+                    onDone()
+                },
                 leadingIcon = { Icon(action.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             )
         }
         if (state.linked) SyncSwitch(sync, { sync = it }, Modifier.padding(horizontal = 24.dp))
     }
+}
+
+/** Asks before [count] shows ([title], when it's one) leave the library: their status, score and progress go with them. */
+@Composable
+fun RemoveShowsDialog(count: Int, title: String, onAniList: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    ConfirmDialog(
+        title = if (count == 1) "Remove from library?" else "Remove $count shows from library?",
+        text = (if (count == 1) "$title leaves your library" else "They leave your library") +
+            (if (onAniList) " and your AniList" else "") + if (count == 1) ", with its score and episode count." else ", with their scores and episode counts.",
+        confirm = "Remove",
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
 }
 
 /** Whether list changes go to AniList too. */
@@ -260,6 +290,14 @@ fun ShowActionCard(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var sync by rememberSaveable { mutableStateOf(true) }
+    var removing by remember { mutableStateOf(false) }
+    if (removing && shows.isNotEmpty()) {
+        val title = shows.first().title.preferred(state.titleLanguage)
+        RemoveShowsDialog(shows.size, title, onAniList = state.linked && sync, onDismiss = { removing = false }) {
+            vm.apply(ShowAction.REMOVE, shows, sync)
+            onDone()
+        }
+    }
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -279,7 +317,14 @@ fun ShowActionCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) {
                 vm.available(shows, state).forEach { action ->
                     AssistChip(
-                        onClick = { vm.apply(action, shows, sync); onDone() },
+                        onClick = {
+                            if (action == ShowAction.REMOVE) {
+                                removing = true
+                            } else {
+                                vm.apply(action, shows, sync)
+                                onDone()
+                            }
+                        },
                         label = { Text(action.label) },
                         leadingIcon = { Icon(action.icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
                         colors = AssistChipDefaults.assistChipColors(leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant),

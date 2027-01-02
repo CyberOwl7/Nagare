@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.BrightnessMedium
@@ -143,7 +144,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** The side panels the player opens. */
-enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, SLEEP, MORE }
+enum class Panel { NONE, TRACKS, SUBTITLE_STYLE, PLAYBACK, GESTURES, CHAPTERS, SOURCES, EPISODES, SLEEP, MORE }
 
 /** A short message at the bottom ("Frame saved"), optionally with one action. */
 data class PlayerMessage(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
@@ -553,6 +554,7 @@ fun BottomBar(
     actions: PlayerActions,
     modifier: Modifier = Modifier,
     completed: Boolean = false,
+    hasEpisodes: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(start = ControlsEdge, end = ControlsEdge, bottom = 12.dp)) {
         val compact = maxWidth < 520.dp
@@ -593,6 +595,7 @@ fun BottomBar(
                         }
                     }
                 }
+                if (hasEpisodes) HintIconButton(Icons.AutoMirrored.Filled.PlaylistPlay, "Episodes", { actions.open(Panel.EPISODES) }, tint = OnVideo)
                 if (hasNext) {
                     TextButton(
                         onClick = actions::playNext,

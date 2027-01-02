@@ -55,7 +55,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val s
                 listOf(
                     "Tab bar", "Open on", "Swap swipe areas", "Floating \"Continue watching\" bar",
                     "\"Continue watching\" episodes shown", "Fast-scroll bar", "Scroll Discover's rows sideways",
-                    "Discover feed",
+                    "Discover feed", "Hidden and ignored shows",
                 ),
             ),
             SettingsSection(

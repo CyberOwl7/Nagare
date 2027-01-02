@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -122,6 +123,7 @@ import io.github.cyberowl7.nagare.ui.components.episodeCount
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.formatTenths
+import io.github.cyberowl7.nagare.ui.components.heroHeight
 import io.github.cyberowl7.nagare.ui.components.icon
 import io.github.cyberowl7.nagare.ui.components.label
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
@@ -129,6 +131,7 @@ import io.github.cyberowl7.nagare.ui.components.spoiler
 import io.github.cyberowl7.nagare.ui.components.starScore
 import io.github.cyberowl7.nagare.ui.components.stripHtml
 import io.github.cyberowl7.nagare.ui.components.timeLeftLabel
+import io.github.cyberowl7.nagare.ui.select.RemoveShowsDialog
 import io.github.cyberowl7.nagare.ui.select.ShowActionSheet
 import io.github.cyberowl7.nagare.ui.select.ShowActionsViewModel
 import io.github.cyberowl7.nagare.ui.select.SyncSwitch
@@ -220,6 +223,7 @@ private fun DetailsContent(
     val watchedCount = remember(episodes, state.progress, state.entry?.progress) {
         episodes.count { state.isWatched(it.number) }
     }
+    val onDisk by hiltViewModel<DownloadedMarksViewModel>().of(anime.id).collectAsStateWithLifecycle(emptySet())
     val lang = state.titleLanguage
     val chain = state.seasons
     // A long show's episodes come fifty at a time, from the ones the user is up to.
@@ -337,6 +341,7 @@ private fun DetailsContent(
                     state.progress[ep.number],
                     watched = watched,
                     pending = pending != null,
+                    downloaded = ep.number in onDisk,
                     fallbackImage = anime.bannerUrl ?: anime.coverUrl,
                     // While marks are being picked, a tap picks another one instead of playing.
                     onClick = { if (staged.isNotEmpty()) vm.stage(ep.number) else vm.playEpisode(ep.number) },
@@ -411,7 +416,7 @@ private val HERO_HEIGHT = 380.dp
 @Composable
 private fun Hero(anime: Anime, state: DetailsState) {
     val background = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT)) {
+    Box(Modifier.fillMaxWidth().height(heroHeight(HERO_HEIGHT))) {
         Artwork(state.backdrop ?: anime.bannerUrl ?: anime.coverUrl, Modifier.fillMaxSize(), anime.placeholderColor(MaterialTheme.colorScheme.surfaceContainer))
         Box(
             Modifier.fillMaxSize().background(
@@ -617,6 +622,12 @@ private fun ListButton(state: DetailsState, vm: DetailsViewModel, modifier: Modi
     }
     // What the menu shows is frozen while it's open, so it doesn't change as it slides away after a choice.
     val menuEntry = remember { arrayOfNulls<LibraryEntry>(1) }
+    var removing by remember { mutableStateOf(false) }
+    if (removing) {
+        val title = state.anime?.title?.preferred(state.titleLanguage).orEmpty()
+        val linked by hiltViewModel<ShowActionsViewModel>().state.collectAsStateWithLifecycle()
+        RemoveShowsDialog(1, title, onAniList = linked.linked, onDismiss = { removing = false }, onConfirm = vm::removeFromList)
+    }
     if (menu) menuEntry[0] = state.entry
     MenuSheet(expanded = menu, onDismissRequest = { menu = false }, title = if (menuEntry[0] == null) "Add to library" else "In your library") {
         ListStatus.entries.forEach { status ->
@@ -642,7 +653,7 @@ private fun ListButton(state: DetailsState, vm: DetailsViewModel, modifier: Modi
             )
             MenuItem(text = { Text("Remove from library") }, onClick = {
                 menu = false
-                vm.removeFromList()
+                removing = true
             }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
         }
     }
@@ -703,6 +714,8 @@ private fun EpisodeCard(
     /** As it will be after Save ([pending]: changed and not saved yet). */
     watched: Boolean,
     pending: Boolean,
+    /** On this device, to play without a connection. */
+    downloaded: Boolean,
     fallbackImage: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -738,7 +751,14 @@ private fun EpisodeCard(
             )
             // Once started, what's left says more than the whole length, and both don't fit on a line.
             listOfNotNull(ep.airDate?.let { LocalFormats.current.apiDate(it) }, timeLeftLabel(progress?.takeIf { !it.watched }) ?: minutes?.let { "$it min" })
-                .joinToString(" · ").takeIf { it.isNotEmpty() }?.let { QuietText(it) }
+                .joinToString(" · ").takeIf { it.isNotEmpty() || downloaded }?.let {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (downloaded) {
+                            Icon(Icons.Filled.DownloadDone, "Downloaded", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                        QuietText(it)
+                    }
+                }
             ep.overview?.takeIf { it.isNotBlank() }?.let {
                 QuietText(it, Modifier.padding(top = 4.dp).spoiler(!watched, radius = 5.dp), maxLines = 2)
             }
@@ -943,9 +963,9 @@ private fun SaveMarksCard(
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(
                 listOfNotNull(
-                    watched.takeIf { it > 0 }?.let { "${episodeCount(it)} watched" },
-                    unwatched.takeIf { it > 0 }?.let { "${episodeCount(it)} unwatched" },
-                ).joinToString(" · "),
+                    watched.takeIf { it > 0 }?.let { "Mark ${episodeCount(it)} watched" },
+                    unwatched.takeIf { it > 0 }?.let { "${if (watched > 0) "mark" else "Mark"} ${episodeCount(it)} unwatched" },
+                ).joinToString(", "),
                 style = MaterialTheme.typography.titleSmall,
             )
             if (linked.linked) SyncSwitch(sync, { sync = it })

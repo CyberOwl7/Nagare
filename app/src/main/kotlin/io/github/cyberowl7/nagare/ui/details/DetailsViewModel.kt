@@ -238,14 +238,7 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    /** Episodes to list: metadata where known, else numbered placeholders up to what has aired. */
-    fun episodeList(s: DetailsState): List<Episode> {
-        val anime = s.anime ?: return emptyList()
-        val available = anime.availableEpisodes ?: s.episodes.maxOfOrNull { it.number } ?: 0
-        val byNumber = s.episodes.associateBy { it.number }
-        val count = maxOf(available, if (anime.availableEpisodes == null) s.episodes.size else 0)
-        return (1..count).map { byNumber[it] ?: Episode(it) }
-    }
+    fun episodeList(s: DetailsState): List<Episode> = s.anime?.listed(s.episodes).orEmpty()
 
     /**
      * A tap on an episode: starts the best stream at once, or shows the list when auto-pick is off. A downloaded one
