@@ -240,11 +240,11 @@ class DiscoverViewModel @Inject constructor(
     /** A search counts once it led to a show: half-typed ones aren't worth keeping. */
     fun keepSearch() {
         val q = query
-        viewModelScope.launch { settings.addRecentSearch(q) }
+        saving { settings.addRecentSearch(q) }
     }
 
     fun clearRecentSearches() {
-        viewModelScope.launch { settings.clearRecentSearches() }
+        saving { settings.clearRecentSearches() }
     }
 
     fun editFeed(change: (FeedLayout) -> FeedLayout) {

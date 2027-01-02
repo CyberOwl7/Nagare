@@ -73,6 +73,7 @@ import io.github.cyberowl7.nagare.ui.components.starScore
 import io.github.cyberowl7.nagare.ui.home.BarButton
 import io.github.cyberowl7.nagare.ui.home.StripItem
 import io.github.cyberowl7.nagare.ui.home.TabStrip
+import io.github.cyberowl7.nagare.ui.saving
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -84,7 +85,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 data class LibraryState(
     val items: List<LibraryItem> = emptyList(),
@@ -136,7 +136,7 @@ class LibraryViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibrarySearch())
 
     fun setSort(sort: LibrarySort) {
-        viewModelScope.launch { settings.setLibrarySort(sort) }
+        saving { settings.setLibrarySort(sort) }
     }
 
     fun syncNow() = syncRequester.requestSync()

@@ -28,6 +28,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.SheetTitle
 import io.github.cyberowl7.nagare.ui.components.ShowRow
 import io.github.cyberowl7.nagare.ui.components.SlideSheet
+import io.github.cyberowl7.nagare.ui.saving
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,7 +38,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
-import kotlinx.coroutines.launch
 
 /** A show the user hid or ignored; its [anime] is null until its name is known. */
 data class MarkedShow(val id: Int, val title: String, val anime: Anime?, val hidden: Boolean, val ignored: Boolean) {
@@ -72,7 +72,7 @@ class MarkedShowsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun bringBack(id: Int) {
-        viewModelScope.launch {
+        saving {
             settings.setShowFlag(ShowFlag.HIDDEN, listOf(id), on = false)
             settings.setShowFlag(ShowFlag.IGNORED, listOf(id), on = false)
         }
