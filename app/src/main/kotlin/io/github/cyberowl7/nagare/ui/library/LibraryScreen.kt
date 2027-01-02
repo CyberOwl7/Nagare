@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.Account
+import io.github.cyberowl7.nagare.core.data.LibrarySort
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
 import io.github.cyberowl7.nagare.core.data.repo.AccountRepository
 import io.github.cyberowl7.nagare.core.data.repo.ActivityRepository
@@ -83,6 +84,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class LibraryState(
     val items: List<LibraryItem> = emptyList(),
@@ -98,7 +100,7 @@ class LibraryViewModel @Inject constructor(
     library: LibraryRepository,
     sync: SyncRepository,
     accounts: AccountRepository,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
     activity: ActivityRepository,
     private val syncRequester: SyncRequester,
 ) : ViewModel() {
@@ -133,6 +135,10 @@ class LibraryViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibrarySearch())
 
+    fun setSort(sort: LibrarySort) {
+        viewModelScope.launch { settings.setLibrarySort(sort) }
+    }
+
     fun syncNow() = syncRequester.requestSync()
 }
 
@@ -161,7 +167,13 @@ data class LibrarySearch(
 
 private const val SEARCH_DEBOUNCE_MS = 150L
 
-enum class LibrarySort(val label: String) { UPDATED("Recently updated"), TITLE("Title"), SCORE("Score"), AIRING("Next episode") }
+private val LibrarySort.label: String
+    get() = when (this) {
+        LibrarySort.UPDATED -> "Recently updated"
+        LibrarySort.TITLE -> "Title"
+        LibrarySort.SCORE -> "Score"
+        LibrarySort.AIRING -> "Next episode"
+    }
 
 /** The library's lists, one page each in the header's pill. */
 val libraryStatuses = ListStatus.entries

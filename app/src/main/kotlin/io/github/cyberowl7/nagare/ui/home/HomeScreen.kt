@@ -96,7 +96,6 @@ import io.github.cyberowl7.nagare.ui.discover.BrowseKind
 import io.github.cyberowl7.nagare.ui.discover.DiscoverScreen
 import io.github.cyberowl7.nagare.ui.library.LibraryListsBar
 import io.github.cyberowl7.nagare.ui.library.LibraryPage
-import io.github.cyberowl7.nagare.ui.library.LibrarySort
 import io.github.cyberowl7.nagare.ui.library.LibrarySyncButton
 import io.github.cyberowl7.nagare.ui.library.LibraryViewModel
 import io.github.cyberowl7.nagare.ui.library.libraryStatuses
@@ -153,7 +152,6 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
     var discoverSeed by remember { mutableStateOf<String?>(null) }
     val libraryVm: LibraryViewModel = hiltViewModel()
     var editingFeed by rememberSaveable { mutableStateOf(false) }
-    var librarySort by rememberSaveable { mutableStateOf(LibrarySort.UPDATED) }
     var dismissedContinue by rememberSaveable { mutableStateOf<Int?>(null) }
     val selection = remember { AnimeSelection() }
     // An empty library has no lists to name yet, only somewhere to start.
@@ -303,7 +301,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             )
                             HomeTab.LIBRARY -> LibraryPage(
                                 page = page,
-                                sort = librarySort,
+                                sort = settings.librarySort,
                                 onOpen = actions.open,
                                 onDiscover = { select(HomeTab.DISCOVER) },
                                 onOpenAniList = actions.openAniList,
@@ -324,8 +322,8 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                             tabPages.currentPage,
                             onSelect = { selectPage(HomeTab.LIBRARY, it) },
                             position = { tabPages.position },
-                            sort = librarySort,
-                            onSort = { librarySort = it },
+                            sort = settings.librarySort,
+                            onSort = libraryVm::setSort,
                             vm = libraryVm,
                             modifier = Modifier
                                 .graphicsLayer { translationY = -barShift * size.height }

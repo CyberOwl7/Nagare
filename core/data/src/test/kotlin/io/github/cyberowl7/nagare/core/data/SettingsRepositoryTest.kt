@@ -53,4 +53,26 @@ class SettingsRepositoryTest {
         settings.setAlertsMuted(1, true)
         assertThat(settings.showFlags.first()).isEqualTo(ShowFlags(remind = setOf(2), muted = setOf(1)))
     }
+
+    @Test
+    fun `recent searches keep the latest first, each once, and only a few`() = runBlocking {
+        val settings = repo()
+        settings.addRecentSearch("  garden ")
+        settings.addRecentSearch("iron tide")
+        settings.addRecentSearch("Garden")
+        settings.addRecentSearch(" ")
+        assertThat(settings.recentSearches.first()).containsExactly("Garden", "iron tide").inOrder()
+        repeat(20) { settings.addRecentSearch("show $it") }
+        assertThat(settings.recentSearches.first()).hasSize(8)
+        assertThat(settings.recentSearches.first().first()).isEqualTo("show 19")
+        settings.clearRecentSearches()
+        assertThat(settings.recentSearches.first()).isEmpty()
+    }
+
+    @Test
+    fun `the library's order is remembered`() = runBlocking {
+        val settings = repo()
+        settings.setLibrarySort(LibrarySort.SCORE)
+        assertThat(settings.current().librarySort).isEqualTo(LibrarySort.SCORE)
+    }
 }

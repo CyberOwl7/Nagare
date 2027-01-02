@@ -60,6 +60,9 @@ enum class TabBarPosition { BOTTOM, TOP }
 /** The start screen's tabs, in their order on the tab bar (stored by name, so the order can change). */
 enum class HomeTab { ACTIVITY, DISCOVER, LIBRARY }
 
+/** The order of the library's lists. */
+enum class LibrarySort { UPDATED, TITLE, SCORE, AIRING }
+
 /** What the player does when Nagare leaves the screen while playing (Home, another app, the screen turning off). */
 enum class BackgroundPlay {
     /** Keeps playing in a picture-in-picture window. */
@@ -223,6 +226,7 @@ data class AppSettings(
     val textScale: Int = 100,
     val tabBarPosition: TabBarPosition = TabBarPosition.BOTTOM,
     val defaultTab: HomeTab = HomeTab.ACTIVITY,
+    val librarySort: LibrarySort = LibrarySort.UPDATED,
     /**
      * Sideways swipes on the start screen are split by where they start: the half on the tab bar's side changes
      * tabs, the other the tab's pages. True turns that around.
@@ -395,6 +399,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         val fastDiskFallbackAt = longPreferencesKey("fast_disk_fallback_at")
         val fastDiskCheckedAt = longPreferencesKey("fast_disk_checked_at")
         val defaultTab = stringPreferencesKey("default_tab")
+        val librarySort = stringPreferencesKey("library_sort")
+        val recentSearches = stringPreferencesKey("recent_searches")
         val swipeZonesInverted = booleanPreferencesKey("swipe_zones_inverted")
         val ambientFill = booleanPreferencesKey("ambient_fill")
         val discoverRowScroll = booleanPreferencesKey("discover_row_scroll")
@@ -441,6 +447,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             ),
             fastDiskFallbackAt = p[K.fastDiskFallbackAt] ?: d.fastDiskFallbackAt,
             defaultTab = enumOr(p[K.defaultTab], d.defaultTab),
+            librarySort = enumOr(p[K.librarySort], d.librarySort),
             swipeZonesInverted = p[K.swipeZonesInverted] ?: d.swipeZonesInverted,
             ambientFill = p[K.ambientFill] ?: d.ambientFill,
             discoverRowScroll = p[K.discoverRowScroll] ?: d.discoverRowScroll,
@@ -544,6 +551,23 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
         p[key] = if (on) p[key].orEmpty() + add else p[key].orEmpty() - add
         if (flag == ShowFlag.REMIND) p[K.mutedAlerts] = if (on) p[K.mutedAlerts].orEmpty() - add else p[K.mutedAlerts].orEmpty() + add
     }
+
+    /** What was searched for on Discover, the latest first. */
+    val recentSearches: Flow<List<String>> = store.data.map { it[K.recentSearches].searches() }.distinctUntilChanged()
+
+    /** Puts [query] first among the recent searches, once whatever its case, keeping the last [RECENT_SEARCHES]. */
+    suspend fun addRecentSearch(query: String) {
+        val q = query.trim().replace('\n', ' ')
+        if (q.isEmpty()) return
+        store.edit { p ->
+            val before = p[K.recentSearches].searches().filterNot { it.equals(q, ignoreCase = true) }
+            p[K.recentSearches] = (listOf(q) + before).take(RECENT_SEARCHES).joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() = store.edit { it.remove(K.recentSearches) }
+
+    private fun String?.searches(): List<String> = orEmpty().split('\n').filter { it.isNotEmpty() }
 
     suspend fun current(): AppSettings = settings.first()
 
@@ -650,6 +674,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
     suspend fun fastDiskCheckedAt(): Long = store.data.first()[K.fastDiskCheckedAt] ?: 0L
     suspend fun setFastDiskCheckedAt(atMs: Long) = store.edit { it[K.fastDiskCheckedAt] = atMs }
     suspend fun setDefaultTab(v: HomeTab) = store.edit { it[K.defaultTab] = v.name }
+    suspend fun setLibrarySort(v: LibrarySort) = store.edit { it[K.librarySort] = v.name }
     suspend fun setSwipeZonesInverted(v: Boolean) = store.edit { it[K.swipeZonesInverted] = v }
     suspend fun setAmbientFill(v: Boolean) = store.edit { it[K.ambientFill] = v }
     suspend fun setDiscoverRowScroll(v: Boolean) = store.edit { it[K.discoverRowScroll] = v }
@@ -684,4 +709,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { v -> enumValues<T>().firstOrNull { it.name == v } } ?: default
+
+    private companion object {
+        const val RECENT_SEARCHES = 8
+    }
 }
