@@ -31,6 +31,7 @@ import java.io.IOException
 import coil3.SingletonImageLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.cyberowl7.nagare.core.model.attempt
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,7 +88,7 @@ class SettingsViewModel @Inject constructor(
     /** Bundles the debug log with Android's exit record and logcat ([DebugMode.export]), to share. */
     suspend fun exportDebugLog(): File = withContext(Dispatchers.IO) { debug.export() }
 
-    fun clearDebugLog() = viewModelScope.launch {
+    fun clearDebugLog() = saving {
         withContext(Dispatchers.IO) { debug.clear() }
         refreshCacheSize()
     }
@@ -96,11 +97,11 @@ class SettingsViewModel @Inject constructor(
     val messages: StateFlow<String?> = _messages.asStateFlow()
 
     fun update(block: suspend SettingsRepository.() -> Unit) {
-        viewModelScope.launch {
+        saving {
             val before = repo.current().torrent
             repo.block()
             val after = repo.current().torrent
-            if (after == before) return@launch
+            if (after == before) return@saving
             engine.applySettings(after)
             // A lower cache limit applies right away.
             if (after.cacheLimitBytes < before.cacheLimitBytes) {
@@ -110,18 +111,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun clearHistory() = viewModelScope.launch {
+    fun clearHistory() = saving {
         library.clearHistory()
         autoBackup.forgetCleared()
         _messages.value = "Watch history cleared"
     }
 
-    fun clearCache() = viewModelScope.launch {
+    fun clearCache() = saving {
         withContext(Dispatchers.IO) { engine.clearCache() }
         refreshCacheSize()
     }
 
-    fun clearImageCache() = viewModelScope.launch {
+    fun clearImageCache() = saving {
         withContext(Dispatchers.IO) {
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
@@ -132,7 +133,7 @@ class SettingsViewModel @Inject constructor(
 
     /** Turning background downloads off also drops the ones queued or running. */
     fun setAutoDownload(on: Boolean) {
-        viewModelScope.launch {
+        saving {
             repo.setAutoDownload(on)
             if (!on) DownloadWorker.cancelAll(context)
         }
@@ -296,8 +297,8 @@ class AddonsViewModel @Inject constructor(
         }
     }
 
-    fun remove(addon: Addon) = viewModelScope.launch { repo.remove(addon) }
-    fun setEnabled(addon: Addon, enabled: Boolean) = viewModelScope.launch { repo.setEnabled(addon, enabled) }
-    fun move(addon: Addon, delta: Int) = viewModelScope.launch { repo.move(addon, delta) }
+    fun remove(addon: Addon) = saving { repo.remove(addon) }
+    fun setEnabled(addon: Addon, enabled: Boolean) = saving { repo.setEnabled(addon, enabled) }
+    fun move(addon: Addon, delta: Int) = saving { repo.move(addon, delta) }
     fun refresh() = viewModelScope.launch { repo.refreshAll() }
 }

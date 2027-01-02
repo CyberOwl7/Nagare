@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.cyberowl7.nagare.core.data.SettingsRepository
+import io.github.cyberowl7.nagare.core.data.repo.HistoryRepository
+import io.github.cyberowl7.nagare.core.data.repo.MetadataRepository
 import io.github.cyberowl7.nagare.core.model.DebugLog
 import io.github.cyberowl7.nagare.core.data.di.ApplicationScope
 import io.github.cyberowl7.nagare.core.data.repo.AddonRepository
@@ -132,8 +134,8 @@ class PlayerViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val chapterReader: ChapterReader,
     private val aniSkip: AniSkipClient,
-    private val history: io.github.cyberowl7.nagare.core.data.repo.HistoryRepository,
-    private val metadata: io.github.cyberowl7.nagare.core.data.repo.MetadataRepository,
+    private val history: HistoryRepository,
+    private val metadata: MetadataRepository,
     private val showPlayback: ShowPlaybackStore,
     private val faithful: FaithfulSubtitleRepository,
     @param:ApplicationScope private val appScope: CoroutineScope,
@@ -819,21 +821,16 @@ class PlayerViewModel @Inject constructor(
             attempt {
                 val title = PlaybackRequest.retitle(request.title, next, a.isMovie)
                 val kept = attempt { coordinator.downloaded(a.id, next, title) }.getOrNull()
-                val search = if (kept?.preferred == true) null else attempt { streams.autoPick(a.id, next, request.bingeGroup) }
-                if (kept != null && search?.getOrNull()?.stream == null) {
-                    lastPosition = null
-                    candidatesComplete = false
-                    start(kept.request)
-                    return@launch
+                // With a download to fall back on, a search that fails doesn't matter.
+                val auto = if (kept?.preferred == true) null else {
+                    attempt { streams.autoPick(a.id, next, request.bingeGroup) }.getOrElse { e -> if (kept == null) throw e else null }
                 }
-                val (found, pick) = checkNotNull(search).getOrThrow()
-                if (pick == null) {
-                    nextFailed("No streams found for episode $next")
-                    return@launch
-                }
+                val pick = auto?.stream
+                val r = pick?.let { PlaybackRequest.from(a.id, next, title, it) } ?: kept?.request
+                    ?: return@attempt nextFailed("No streams found for episode $next")
                 lastPosition = null
-                candidatesComplete = found.complete
-                start(PlaybackRequest.from(a.id, next, title, pick), candidates = found.streams)
+                candidatesComplete = pick != null && auto.results.complete
+                start(r, candidates = if (pick != null) auto.results.streams else emptyList())
             }.onFailure { e -> nextFailed(e.message ?: "Couldn't load episode $next") }
         }
         return true

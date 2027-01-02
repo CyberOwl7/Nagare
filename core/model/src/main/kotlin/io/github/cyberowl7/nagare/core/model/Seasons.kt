@@ -8,9 +8,6 @@ import kotlinx.coroutines.coroutineScope
  * ONA entries linked by prequel/sequel), and [extras] (movies, OVAs, specials) attached to any of them.
  */
 data class SeasonChain(val seasons: List<Anime>, val extras: List<Anime>) {
-    /** 1-based season number of [anilistId], or null when it isn't one of the main seasons. */
-    fun seasonNumber(anilistId: Int): Int? = seasons.indexOfFirst { it.id == anilistId }.takeIf { it >= 0 }?.plus(1)
-
     companion object {
         private val SEASON_FORMATS = setOf(AnimeFormat.TV, AnimeFormat.TV_SHORT, AnimeFormat.ONA)
         private val EXTRA_TYPES = setOf(RelationType.SIDE_STORY, RelationType.SUMMARY, RelationType.PARENT, RelationType.SEQUEL, RelationType.PREQUEL)

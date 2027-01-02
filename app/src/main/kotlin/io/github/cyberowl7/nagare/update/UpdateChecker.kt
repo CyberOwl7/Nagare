@@ -53,7 +53,7 @@ class UpdateChecker @Inject constructor(
     suspend fun checkIfDue() {
         // A debug build installs beside the release app: a release APK wouldn't update it.
         if (BuildConfig.DEBUG) return
-        val due = withContext(Dispatchers.IO) { System.currentTimeMillis() - prefs.getLong(KEY_LAST, 0) >= INTERVAL_MS }
+        val due = withContext(Dispatchers.IO) { isDue(System.currentTimeMillis(), prefs.getLong(KEY_LAST, 0)) }
         if (!due) return
         val result = check()
         if (result is UpdateCheck.Available) {
@@ -79,7 +79,8 @@ class UpdateChecker @Inject constructor(
 
     private suspend fun check(): UpdateCheck = mutex.withLock {
         val result = attempt { client.latest() }
-        withContext(Dispatchers.IO) { prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply() }
+        // Only one that got an answer counts: started offline, Nagare asks again at the next start.
+        if (result.isSuccess) withContext(Dispatchers.IO) { prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply() }
         result.fold(
             onSuccess = { release ->
                 val available = release?.let { UpdateCheck.Available(it) }
@@ -92,11 +93,14 @@ class UpdateChecker @Inject constructor(
         )
     }
 
-    private companion object {
-        const val TAG = "NagareUpdate"
-        const val PREFS = "updates"
-        const val KEY_LAST = "last_check"
-        const val KEY_SKIPPED = "skipped_version"
+    internal companion object {
+        /** Whether a check at [last] is old enough; one in the future was made while the phone's clock was wrong. */
+        fun isDue(now: Long, last: Long): Boolean = now - last !in 0 until INTERVAL_MS
+
+        private const val TAG = "NagareUpdate"
+        private const val PREFS = "updates"
+        private const val KEY_LAST = "last_check"
+        private const val KEY_SKIPPED = "skipped_version"
         const val INTERVAL_MS = 12 * 60 * 60 * 1000L
     }
 }

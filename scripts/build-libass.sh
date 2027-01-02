@@ -135,8 +135,8 @@ EOF
   "$BIN/llvm-readelf" -lW "$so" | awk '$1 == "LOAD" && $NF !~ /^0x[4-9a-f]000$|^0x[0-9a-f]+0000$/ { bad = 1 } END { exit bad }' \
     || die "$abi: $so isn't aligned for 16 KB pages"
   mkdir -p "$dest"
-  # Debug info goes, the symbol table stays: Android's crash reports then name the functions.
-  "$BIN/llvm-strip" --strip-debug -o "$dest/libass.so" "$so"
+  # The function names stay, compressed: Android's crash reports then name the functions.
+  "$ROOT/scripts/strip-native.sh" "$BIN" "$so" "$dest/libass.so"
   echo "$abi: $(du -h "$dest/libass.so" | cut -f1) → ${dest#"$ROOT"/}"
 }
 

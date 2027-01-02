@@ -37,8 +37,6 @@ class SeasonChainTest {
             assertThat(chain.seasons.map { it.id }).containsExactly(1, 2, 4).inOrder()
             assertThat(chain.extras.map { it.id }).containsExactly(3, 5, 6)
         }
-        assertThat(chainFrom(2).seasonNumber(4)).isEqualTo(3)
-        assertThat(chainFrom(2).seasonNumber(3)).isNull()
     }
 
     @Test

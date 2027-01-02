@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.RoomWarnings
+import io.github.cyberowl7.nagare.core.model.Addon
 import io.github.cyberowl7.nagare.core.model.AiringStatus
 import io.github.cyberowl7.nagare.core.model.Anime
 import io.github.cyberowl7.nagare.core.model.AnimeFormat
@@ -14,6 +15,8 @@ import io.github.cyberowl7.nagare.core.model.Episode
 import io.github.cyberowl7.nagare.core.model.EpisodeProgress
 import io.github.cyberowl7.nagare.core.model.IdMapping
 import io.github.cyberowl7.nagare.core.model.LibraryEntry
+import io.github.cyberowl7.nagare.core.model.WatchEvent
+import io.github.cyberowl7.nagare.core.model.WatchEventType
 import io.github.cyberowl7.nagare.core.model.ListStatus
 
 /** Cached AniList metadata plus the id mapping, so the library and history work offline. */
@@ -214,7 +217,7 @@ data class AddonEntity(
     val enabled: Boolean,
     val position: Int,
 ) {
-    fun toModel() = io.github.cyberowl7.nagare.core.model.Addon(
+    fun toModel() = Addon(
         transportUrl, id, name, version, description, logoUrl,
         streamTypes.split(',').filter { it.isNotBlank() },
         streamIdPrefixes.split(',').filter { it.isNotBlank() },
@@ -222,7 +225,7 @@ data class AddonEntity(
     )
 
     companion object {
-        fun from(a: io.github.cyberowl7.nagare.core.model.Addon) = AddonEntity(
+        fun from(a: Addon) = AddonEntity(
             a.transportUrl, a.id, a.name, a.version, a.description, a.logoUrl,
             a.streamTypes.joinToString(","), a.streamIdPrefixes.joinToString(","), a.enabled, a.position,
         )
@@ -236,7 +239,7 @@ data class AddonEntity(
  */
 @Entity(tableName = "watch_events", indices = [Index("at"), Index("anilistId")])
 data class WatchEventEntity(
-    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val anilistId: Int,
     val episode: Int?,
     val type: String,
@@ -244,7 +247,7 @@ data class WatchEventEntity(
     val at: Long,
     val synced: Boolean,
 ) {
-    fun toModel() = io.github.cyberowl7.nagare.core.model.WatchEvent(
-        id, anilistId, episode, io.github.cyberowl7.nagare.core.model.WatchEventType.parse(type), detail, at, synced,
+    fun toModel() = WatchEvent(
+        id, anilistId, episode, WatchEventType.parse(type), detail, at, synced,
     )
 }

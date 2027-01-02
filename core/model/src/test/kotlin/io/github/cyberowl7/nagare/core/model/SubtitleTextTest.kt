@@ -49,4 +49,21 @@ class SubtitleTextTest {
         assertThat(SubtitleText.formatOf("<html>Not found</html>")).isNull()
         assertThat(SubtitleText.dialogue("<html>Not found</html>")).isEmpty()
     }
+
+    @Test(timeout = 20_000) fun `a file made to be slow to read isn't`() {
+        val n = 400_000
+        val cue = "00:00:01,000 --> 00:00:02,000\n"
+        assertThat(SubtitleText.formatOf("1".repeat(n))).isNull()
+        assertThat(SubtitleText.formatOf("00:00:01,000" + " ".repeat(n))).isNull()
+        SubtitleText.dialogue(cue + "<".repeat(n))
+        SubtitleText.dialogue(cue + "{\\".repeat(n))
+        SubtitleText.dialogue("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,," + "{".repeat(n))
+    }
+
+    @Test fun `a time too large to be one is passed over`() {
+        val huge = "99999999999999999999:00:01"
+        val file = "[Events]\nDialogue: 0,$huge.00,0:00:02.00,Default,,0,0,0,,Odd\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello"
+        assertThat(SubtitleText.dialogue(file)).containsExactly(SubtitleLine(1_000, "Hello"))
+        assertThat(SubtitleText.shift(file, 1_000)).contains(huge)
+    }
 }

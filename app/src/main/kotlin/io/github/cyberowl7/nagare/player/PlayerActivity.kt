@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import androidx.compose.runtime.remember
 import androidx.core.net.toUri
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
@@ -59,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -118,6 +120,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.model.TrackPick
 import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
@@ -125,6 +128,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.rememberLast
+import io.github.cyberowl7.nagare.ui.launchSaving
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
@@ -184,6 +188,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** A subtitle file loaded from the phone, for the media of that generation only. */
     private var externalSubtitle: Pair<Int, MediaItem.SubtitleConfiguration>? = null
+    private val subtitleLoads = ExternalSubtitleLoads(onLoaded = ::tellSubtitleLoaded, onBroken = ::dropSubtitle)
+
+    /** The subtitles playing before a file was loaded: picked again if the file turns out broken. */
+    private var subtitleBefore: TrackPick? = null
+    private var subtitlesOffBefore = false
+
+    /** [subtitleBefore] is to be picked once the tracks show up again. */
+    private var restoreSubtitle = false
+
     /** The loaded file's track is to be picked once it shows up. */
     private var selectExternal = false
     /** The media a more faithful translation was looked for without being asked (Settings → Playback). */
@@ -409,7 +422,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val mediaSources = DefaultMediaSourceFactory(dataSources, extractors)
             .setSubtitleParserFactory(subtitleLines.external(assParsers))
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
-            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
+            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy({ playbackStarted }, subtitleLoads))
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             // Other apps' sound: music stops for the player, a call or another player pauses it, a notification lowers it.
@@ -430,6 +443,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             playerView.subtitleView?.withAssSupport(assHandler)
         }
         assHandler.init(p)
+        p.addAnalyticsListener(subtitleLoads)
         // Debug mode: every player event (formats, decoders, buffering, dropped frames, errors) into the debug log.
         if (DebugLog.enabled) p.addAnalyticsListener(DebugEventLogger())
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -474,6 +488,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 refreshTracks()
                 applyRemembered()
                 selectExternalSubtitle()
+                restoreSubtitle()
             }
 
             override fun onEvents(player: Player, events: Player.Events) = updateKeepScreenOn()
@@ -590,6 +605,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         if (!media.reconnected) recovery.reset()
         externalSubtitle = carry?.subtitle?.let { media.generation to it }
         selectExternal = carry?.subtitle != null
+        restoreSubtitle = false
         remembered = null
         loadRemembered(media.generation)
         useCache = !isTorrent
@@ -802,8 +818,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setLabel(label)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
+        // Of a file loaded over another one, what played before the first.
+        if (externalSubtitle?.first != loadedGeneration) {
+            subtitleBefore = chrome.subtitles.firstOrNull { it.selected }?.pick
+            subtitlesOffBefore = chrome.subtitlesOff
+        }
         externalSubtitle = loadedGeneration to config
+        subtitleLoads.added(uri)
         selectExternal = true
+        restoreSubtitle = false
         // Same stream, now with the file: prepared again where it was.
         val position = p.currentPosition
         val playing = p.playWhenReady
@@ -814,6 +837,41 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.panel = Panel.NONE
     }
 
+    private fun tellSubtitleLoaded() {
+        // Its track may not be listed yet: a small file loads sooner than the episode is prepared.
+        showMessage("Subtitles loaded: ${externalSubtitle?.second?.label ?: return}")
+    }
+
+    /** The added subtitle file can't be loaded: taken out again, and what played before it picked. */
+    private fun dropSubtitle() {
+        val p = player ?: return
+        if (externalSubtitle?.first != loadedGeneration) return
+        val current = p.currentMediaItem ?: return
+        DebugLog.log("player") { "the added subtitles can't be loaded, taken out again" }
+        externalSubtitle = null
+        selectExternal = false
+        restoreSubtitle = true
+        val position = p.currentPosition
+        val playing = p.playWhenReady
+        subtitleLines.clear()
+        p.setMediaItem(current.buildUpon().setSubtitleConfigurations(emptyList()).build(), position)
+        p.prepare()
+        p.playWhenReady = playing
+        showMessage("Those subtitles couldn't be loaded")
+    }
+
+    /** After [dropSubtitle], once the episode's own tracks show up: what played before the file. */
+    private fun restoreSubtitle() {
+        if (!restoreSubtitle) return
+        val p = player ?: return
+        val tracks = p.currentTracks
+        if (tracks.isEmpty || PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT).any { it.external }) return
+        restoreSubtitle = false
+        if (subtitlesOffBefore) PlayerTracks.turnSubtitlesOff(p)
+        else subtitleBefore?.let { PlayerTracks.applyRemembered(p, PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT), it) }
+        refreshTracks()
+    }
+
     /** Once the loaded file's track shows up: picks it. */
     private fun selectExternalSubtitle() {
         if (!selectExternal) return
@@ -822,7 +880,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         selectExternal = false
         PlayerTracks.select(p, option)
         refreshTracks()
-        showMessage("Subtitles loaded: ${option.title}")
     }
 
     private fun displayName(uri: Uri): String? = runCatching {
@@ -1040,7 +1097,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         vm.playPrevious()?.let(::showMessage)
     }
 
-    override fun skip(segment: SkipSegment) {
+    private fun skip(segment: SkipSegment) {
         chrome.handledSkips = chrome.handledSkips + segment
         seekTo(segment.endMs)
     }
@@ -1262,7 +1319,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this, sleepOn = chrome.sleep != SleepTimer.Off)
 
     private fun save(block: suspend SettingsRepository.() -> Unit) {
-        lifecycleScope.launch { settingsRepository.block() }
+        lifecycleScope.launchSaving { settingsRepository.block() }
     }
 
     /** singleTask: asked for another episode while open (from PiP, a notification), play that one. */
@@ -1417,8 +1474,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     /**
-     * The skip prompt, the next-episode button and the refresher's. Their own scope: they read the position, which ticks
-     * four times a second, and reading it in [PlayerScreen] would recompose the whole screen each time.
+     * The skip prompt, the next-episode button and the refresher's. The position ticks four times a second for as long as
+     * a video plays: only what it decides ([PromptCues]) is read here, and the pills read it themselves as they're drawn.
      */
     @Composable
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, up: State<Float>) {
@@ -1428,24 +1485,24 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .aboveBar(up, if (subtitled) aboveSubtitles(settings.subtitleStyle.bottomOffset) else 0.dp)
         val run = state.refresher
         if (run != null) {
-            return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, place)
+            return RefresherPill(run, { if (busy) 0L else c.positionMs }, vm::finishRefresher, place)
         }
-        val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = c::dismissSkip, place)
-        val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
+        val cues by remember(state.skips) { derivedStateOf { c.promptCues(state.skips) } }
+        val pending = cues.skip.takeIf { settings.skipMode == SkipMode.ASK && !busy }
+        SkipPrompt(pending, { c.positionMs }, ::skip, onDismiss = c::dismissSkip, place)
         // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
         NextPrompt(
-            visible = pending == null && !c.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && !state.notTheEpisode && nearEnd && !c.controlsVisible && !busy,
+            visible = pending == null && !cues.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && !state.notTheEpisode && cues.nearEnd && !c.controlsVisible && !busy,
             loading = state.loadingNext,
             onNext = vm::playNext,
             onDismiss = { c.nextDismissed = true },
             modifier = place,
         )
         // From the loading screen on: taken there, the episode needn't start first.
-        val refresher = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || c.positionMs < Refresher.OFFER_UNTIL_MS) }
+        val refresher = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || cues.atStart) }
         UsualOpeningPrompt(
             visible = state.usualOpening && settings.skipMode != SkipMode.OFF && c.controlsVisible && !busy && pending == null && refresher == null &&
-                UsualOpening.offeredAt(c.positionMs, state.skips, c.openingSkippedFromMs),
+                cues.usualOpening,
             onSkip = ::skipUsualOpening,
             modifier = place,
         )
