@@ -26,7 +26,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -166,6 +168,21 @@ class SyncRepositoryTest {
         // The pulled anime is cached, so it shows in the library offline.
         assertThat(entries.size).isEqualTo(2)
         assertThat(library.library.first().first { it.entry.anilistId == 2 }.anime?.title?.romaji).isEqualTo("Anime 2")
+    }
+
+    @Test
+    fun `changes made at the same time don't undo each other`() = runBlocking<Unit> {
+        library.setStatus(show, ListStatus.CURRENT)
+        repeat(50) { i ->
+            val progress = 1 + i % 11
+            val score = 1.0 + i % 9
+            coroutineScope {
+                launch(Dispatchers.IO) { library.setProgress(show, progress) }
+                launch(Dispatchers.IO) { library.setScore(show, score) }
+            }
+            val entry = library.entry(show.id).first()!!
+            assertThat(entry.progress to entry.score).isEqualTo(progress to score)
+        }
     }
 
     @Test
