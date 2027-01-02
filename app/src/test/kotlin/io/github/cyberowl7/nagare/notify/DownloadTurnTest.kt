@@ -63,10 +63,31 @@ class DownloadTurnTest {
         appScope.cancel()
     }
 
-    @SuppressLint("RestrictedApi") // what queued work carries isn't told otherwise
     @Test
     fun `it is queued again with its stream and the failures it has had`() = runBlocking<Unit> {
-        val picked = PlaybackRequest(7, 3, "Show · Episode 3", "key", infoHash = "a".repeat(40), fileIdx = 2)
+        assertQueuedAgain()
+    }
+
+    /** As the episodes of one batch torrent do with each other. */
+    @Test
+    fun `one that finds its torrent busy is queued again with the failures it has had`() = runBlocking<Unit> {
+        DownloadWorker.turns.release()
+        taken--
+        downloading(picked.infoHash!!)
+        assertQueuedAgain()
+    }
+
+    private val picked = PlaybackRequest(7, 3, "Show · Episode 3", "key", infoHash = "a".repeat(40), fileIdx = 2)
+
+    /** Has the engine believe it's fetching [hash]; doing so needs a session, which these tests have no library for. */
+    @Suppress("UNCHECKED_CAST")
+    private fun downloading(hash: String) {
+        val owners = TorrentEngine::class.java.getDeclaredField("owners").apply { isAccessible = true }.get(engine) as MutableMap<String, Any>
+        owners[hash] = Class.forName("${TorrentEngine::class.java.name}\$Download").getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+    }
+
+    @SuppressLint("RestrictedApi") // what queued work carries isn't told otherwise
+    private suspend fun assertQueuedAgain() {
         val failedTwiceBefore = DownloadWorker.manualWork(7, 3, "Show · Episode 3", wifiOnly = false, picked = picked, attempts = 2)
         val worker = TestListenableWorkerBuilder<DownloadWorker>(context, failedTwiceBefore.workSpec.input, runAttemptCount = 1)
             .setWorkerFactory(object : WorkerFactory() {

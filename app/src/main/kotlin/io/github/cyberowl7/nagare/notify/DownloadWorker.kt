@@ -169,12 +169,13 @@ class DownloadWorker @AssistedInject constructor(
 
     /**
      * Queues this download again, to start in [BUSY_RETRY_MS] once this run ends (appended to its own unique work),
-     * and ends this run: a fresh attempt count, and no backoff. A manual one keeps the stream it picked, so an episode
+     * and ends this run, without a backoff. Waiting isn't a failure, but the failures before it still count, or a batch
+     * nobody has is tried forever: its episodes find the torrent busy with each other between tries. A manual one keeps the stream it picked, so an episode
      * waiting on a busy torrent (a season batch) doesn't switch to another release.
      */
     private fun requeue(request: PlaybackRequest, manual: Boolean, wifiOnly: Boolean, chargingOnly: Boolean): Result {
-        val work = if (manual) manualWork(request.anilistId, request.episode, inputData.getString(KEY_TITLE) ?: request.title, wifiOnly, BUSY_RETRY_MS, picked = request)
-        else autoWork(request, chargingOnly, BUSY_RETRY_MS)
+        val work = if (manual) manualWork(request.anilistId, request.episode, inputData.getString(KEY_TITLE) ?: request.title, wifiOnly, BUSY_RETRY_MS, request, attempts)
+        else autoWork(request, chargingOnly, BUSY_RETRY_MS, attempts)
         return queueAgain(request.anilistId, request.episode, work)
     }
 
