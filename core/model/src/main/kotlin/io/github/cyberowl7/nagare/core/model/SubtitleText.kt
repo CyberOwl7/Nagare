@@ -106,10 +106,12 @@ object SubtitleText {
     /** Fewer lines than this without a place aren't an episode's dialogue. */
     private const val FEW_LINES = 40
 
-    private val ASS_TIME = Regex("""(\d+):(\d{1,2}):(\d{1,2})[.:](\d{1,3})""")
-    private val CUE_TIMES = Regex("""((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})[ \t]*-->[ \t]*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})""")
-    private val ASS_TAGS = Regex("""\{[^}]*\}""")
-    private val CUE_TAGS = Regex("""<[^>]*>|\{\\[^}]*\}""")
+    // These run over whole files, up to 4 MB, that anyone may have made. So nothing here may look for its end from every
+    // character of a long run (of digits, of "{"): that takes time with the square of its length, hours for such a file.
+    private val ASS_TIME = Regex("""(\d{1,4}):(\d{1,2}):(\d{1,2})[.:](\d{1,3})""")
+    private val CUE_TIMES = Regex("""((?:\d{1,4}:)?\d{1,2}:\d{2}[.,]\d{3})[ \t]{0,20}-->[ \t]{0,20}((?:\d{1,4}:)?\d{1,2}:\d{2}[.,]\d{3})""")
+    private val ASS_TAGS = Regex("""\{[^{}]*\}""")
+    private val CUE_TAGS = Regex("""<[^<>]*>|\{\\[^{}]*\}""")
     private val DRAWING = Regex("""\\p[1-9]""")
     private val PLACED = Regex("""\\(p[1-9]|(pos|move|org|clip|iclip)\()""")
     private val SPACES = Regex("""\s+""")

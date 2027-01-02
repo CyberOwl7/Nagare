@@ -61,17 +61,18 @@ class GitHubReleaseClient(
 
     /**
      * Downloads the release's APK to [target], which only ever appears complete and checked against the size and SHA-256
-     * GitHub gave. [onProgress] gets 0..1, or null while the size isn't known.
+     * GitHub gave; without a SHA-256 to check by, nothing is downloaded. [onProgress] gets 0..1, or null while the size isn't known.
      */
     suspend fun download(release: LatestRelease, target: File, onProgress: (Float?) -> Unit = {}) {
         val url = release.apkUrl ?: throw IOException("This release has no APK")
+        val sha256 = release.apkSha256 ?: throw IOException("GitHub gave no checksum for this release")
         val request = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .cacheControl(CacheControl.Builder().noStore().build())
             .build()
         http.newCall(request).await { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "GitHub: HTTP ${response.code}")
-            save(response, release, target, onProgress)
+            save(response, release.apkSize, sha256, target, onProgress)
         }
     }
 
@@ -91,12 +92,12 @@ class GitHubReleaseClient(
         return digest.hex() == expected
     }
 
-    private fun save(response: Response, release: LatestRelease, target: File, onProgress: (Float?) -> Unit) {
+    private fun save(response: Response, apkSize: Long?, sha256: String, target: File, onProgress: (Float?) -> Unit) {
         val dir = target.absoluteFile.parentFile!!.apply { mkdirs() }
         // A name of its own: a cancelled download may still be writing its last bytes when the next one starts.
         val part = File.createTempFile("update", PART_SUFFIX, dir)
         try {
-            val size = release.apkSize ?: response.body.contentLength().takeIf { it > 0 }
+            val size = apkSize ?: response.body.contentLength().takeIf { it > 0 }
             val digest = MessageDigest.getInstance("SHA-256")
             var done = 0L
             var shown = -1
@@ -118,7 +119,7 @@ class GitHubReleaseClient(
                 }
             }
             if (size != null && done != size) throw IOException("The download stopped early")
-            if (release.apkSha256 != null && digest.hex() != release.apkSha256) throw IOException("The download is damaged")
+            if (digest.hex() != sha256) throw IOException("The download is damaged")
             target.delete()
             if (!part.renameTo(target)) throw IOException("Couldn't save the download")
         } finally {

@@ -82,6 +82,14 @@ class GitHubReleaseClientTest {
         assertThat(attempt { client.download(release(), target) }.exceptionOrNull()).isInstanceOf(HttpException::class.java)
     }
 
+    @Test
+    fun `without a checksum nothing is downloaded`() = runTest {
+        val target = File(folder.root, "updates/a.apk")
+        assertThat(attempt { client.download(release(sha256 = null), target) }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+        assertThat(server.requestCount).isEqualTo(0)
+        assertThat(target.exists()).isFalse()
+    }
+
     private companion object {
         const val HELLO = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     }

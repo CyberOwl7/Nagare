@@ -2,6 +2,7 @@ package io.github.cyberowl7.nagare.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +22,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,7 +48,14 @@ class UpdateInstallerTest {
         // FileProvider compares paths by "/", so on Windows it finds none of them.
         if (File.separatorChar == '\\') shareUri = { "content://${context.packageName}.files/updates/${it.name}".toUri() }
     }
-    private val update = UpdateCheck.Available(LatestRelease("v99.0.0", "https://x.test/r", "https://x.test/a.apk", "New things", 5))
+    private val update = UpdateCheck.Available(LatestRelease("v99.0.0", "https://x.test/r", "https://x.test/a.apk", "New things", 5, HELLO))
+
+    /** What Android reads in the downloaded file. */
+    private fun apkIs(packageName: String) = shadowOf(context.packageManager).setPackageArchiveInfo(
+        File(context.cacheDir, "updates/nagare-99.0.0.apk").path, PackageInfo().apply { this.packageName = packageName },
+    )
+
+    @Before fun setUp() = apkIs("io.github.cyberowl7.nagare")
 
     @After fun tearDown() = scope.cancel()
 
@@ -69,6 +78,18 @@ class UpdateInstallerTest {
         assertThat(shadowOf(compose.activity).nextStartedActivity).isNull()
         compose.onNodeWithText("Install").performClick()
         assertThat(shadowOf(compose.activity).nextStartedActivity.data).isEqualTo(intent.data)
+    }
+
+    @Test
+    fun `an APK of another app never reaches the installer`() {
+        apkIs("com.example.other")
+        show()
+        compose.onNodeWithText("Update").performClick()
+        waitFor("isn't Nagare")
+        compose.waitForIdle()
+        assertThat(shadowOf(compose.activity).nextStartedActivity).isNull()
+        assertThat(File(context.cacheDir, "updates").list()).isEmpty()
+        compose.onNodeWithText("Open in browser").assertDoesNotExist()
     }
 
     @Test
@@ -95,5 +116,9 @@ class UpdateInstallerTest {
         listOf("nagare-0.0.1.apk", "nagare-99.0.0.apk", "update1.part").forEach { File(dir, it).writeText("x") }
         installer.cleanUp()
         assertThat(dir.list()).asList().containsExactly("nagare-99.0.0.apk")
+    }
+
+    private companion object {
+        const val HELLO = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     }
 }
