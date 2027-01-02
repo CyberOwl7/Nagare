@@ -93,9 +93,7 @@ internal fun frameIntervalMs(fps: Float): Long {
 
 /** Two bitmaps: one drawn ([front]) while the next frame is copied into the other, so a copy never shows half done. */
 private class AmbientFrames {
-    private val buffers = Array(2) { Bitmap.createBitmap(AmbientBlur.WIDTH, AmbientBlur.HEIGHT, Bitmap.Config.ARGB_8888)
-        // Video has no see-through parts, whatever the copy says: read as see-through, its pixels would be black.
-        .apply { setHasAlpha(false) } }
+    private val buffers = Array(2) { Bitmap.createBitmap(AmbientBlur.WIDTH, AmbientBlur.HEIGHT, Bitmap.Config.ARGB_8888) }
     private val blur = AmbientBlur(AmbientBlur.WIDTH, AmbientBlur.HEIGHT)
     private val pixels = IntArray(AmbientBlur.WIDTH * AmbientBlur.HEIGHT)
     private val previous = IntArray(pixels.size)
