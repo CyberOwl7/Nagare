@@ -87,7 +87,7 @@ android {
         // The app's own libass.so (src/main/jniLibs, from scripts/build-libass.sh) wins over the one ass-media brings: that
         // has older versions of libass and FreeType, which write past their memory on crafted subtitles and fonts, and
         // both come with whatever is played. libass's C interface is the same, so ass-kt's libasskt.so works with either.
-        // Nagare's own libtorrent4j build keeps its symbol table so native crash reports name the functions; AGP would
+        // Nagare's own libtorrent4j build keeps its function names (scripts/strip-native.sh) so native crash reports name them; AGP would
         // otherwise strip it, but only on machines with an NDK installed.
         jniLibs.keepDebugSymbols += "**/libtorrent4j.so"
     }
