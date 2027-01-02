@@ -118,6 +118,7 @@ import io.github.cyberowl7.nagare.core.model.Chapters
 import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
 import io.github.cyberowl7.nagare.core.model.TrackMemory
+import io.github.cyberowl7.nagare.core.model.TrackPick
 import io.github.cyberowl7.nagare.core.model.UsualOpening
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
@@ -125,6 +126,7 @@ import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
 import io.github.cyberowl7.nagare.ui.components.rememberLast
+import io.github.cyberowl7.nagare.ui.launchSaving
 import io.github.cyberowl7.nagare.ui.theme.NagareTheme
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
@@ -184,6 +186,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
 
     /** A subtitle file loaded from the phone, for the media of that generation only. */
     private var externalSubtitle: Pair<Int, MediaItem.SubtitleConfiguration>? = null
+    private val subtitleLoads = ExternalSubtitleLoads(onLoaded = ::tellSubtitleLoaded, onBroken = ::dropSubtitle)
+
+    /** The subtitles playing before a file was loaded: picked again if the file turns out broken. */
+    private var subtitleBefore: TrackPick? = null
+    private var subtitlesOffBefore = false
+
+    /** [subtitleBefore] is to be picked once the tracks show up again. */
+    private var restoreSubtitle = false
+
     /** The loaded file's track is to be picked once it shows up. */
     private var selectExternal = false
     /** The media a more faithful translation was looked for without being asked (Settings → Playback). */
@@ -409,7 +420,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val mediaSources = DefaultMediaSourceFactory(dataSources, extractors)
             .setSubtitleParserFactory(subtitleLines.external(assParsers))
             // Many quiet retries of a dropped load before it becomes an error (see LoadRetry).
-            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy { playbackStarted })
+            .setLoadErrorHandlingPolicy(StreamLoadErrorPolicy({ playbackStarted }, subtitleLoads))
         val p = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             // Other apps' sound: music stops for the player, a call or another player pauses it, a notification lowers it.
@@ -430,6 +441,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             playerView.subtitleView?.withAssSupport(assHandler)
         }
         assHandler.init(p)
+        p.addAnalyticsListener(subtitleLoads)
         // Debug mode: every player event (formats, decoders, buffering, dropped frames, errors) into the debug log.
         if (DebugLog.enabled) p.addAnalyticsListener(DebugEventLogger())
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -474,6 +486,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 refreshTracks()
                 applyRemembered()
                 selectExternalSubtitle()
+                restoreSubtitle()
             }
 
             override fun onEvents(player: Player, events: Player.Events) = updateKeepScreenOn()
@@ -590,6 +603,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         if (!media.reconnected) recovery.reset()
         externalSubtitle = carry?.subtitle?.let { media.generation to it }
         selectExternal = carry?.subtitle != null
+        restoreSubtitle = false
         remembered = null
         loadRemembered(media.generation)
         useCache = !isTorrent
@@ -802,8 +816,15 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             .setLabel(label)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
+        // Of a file loaded over another one, what played before the first.
+        if (externalSubtitle?.first != loadedGeneration) {
+            subtitleBefore = chrome.subtitles.firstOrNull { it.selected }?.pick
+            subtitlesOffBefore = chrome.subtitlesOff
+        }
         externalSubtitle = loadedGeneration to config
+        subtitleLoads.added(uri)
         selectExternal = true
+        restoreSubtitle = false
         // Same stream, now with the file: prepared again where it was.
         val position = p.currentPosition
         val playing = p.playWhenReady
@@ -814,6 +835,41 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         chrome.panel = Panel.NONE
     }
 
+    private fun tellSubtitleLoaded() {
+        // Its track may not be listed yet: a small file loads sooner than the episode is prepared.
+        showMessage("Subtitles loaded: ${externalSubtitle?.second?.label ?: return}")
+    }
+
+    /** The added subtitle file can't be loaded: taken out again, and what played before it picked. */
+    private fun dropSubtitle() {
+        val p = player ?: return
+        if (externalSubtitle?.first != loadedGeneration) return
+        val current = p.currentMediaItem ?: return
+        DebugLog.log("player") { "the added subtitles can't be loaded, taken out again" }
+        externalSubtitle = null
+        selectExternal = false
+        restoreSubtitle = true
+        val position = p.currentPosition
+        val playing = p.playWhenReady
+        subtitleLines.clear()
+        p.setMediaItem(current.buildUpon().setSubtitleConfigurations(emptyList()).build(), position)
+        p.prepare()
+        p.playWhenReady = playing
+        showMessage("Those subtitles couldn't be loaded")
+    }
+
+    /** After [dropSubtitle], once the episode's own tracks show up: what played before the file. */
+    private fun restoreSubtitle() {
+        if (!restoreSubtitle) return
+        val p = player ?: return
+        val tracks = p.currentTracks
+        if (tracks.isEmpty || PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT).any { it.external }) return
+        restoreSubtitle = false
+        if (subtitlesOffBefore) PlayerTracks.turnSubtitlesOff(p)
+        else subtitleBefore?.let { PlayerTracks.applyRemembered(p, PlayerTracks.options(tracks, C.TRACK_TYPE_TEXT), it) }
+        refreshTracks()
+    }
+
     /** Once the loaded file's track shows up: picks it. */
     private fun selectExternalSubtitle() {
         if (!selectExternal) return
@@ -822,7 +878,6 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         selectExternal = false
         PlayerTracks.select(p, option)
         refreshTracks()
-        showMessage("Subtitles loaded: ${option.title}")
     }
 
     private fun displayName(uri: Uri): String? = runCatching {
@@ -1262,7 +1317,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         playerMenu(state.chapters.isNotEmpty(), state.candidates.size > 1, settings.keepScreenOn, this, sleepOn = chrome.sleep != SleepTimer.Off)
 
     private fun save(block: suspend SettingsRepository.() -> Unit) {
-        lifecycleScope.launch { settingsRepository.block() }
+        lifecycleScope.launchSaving { settingsRepository.block() }
     }
 
     /** singleTask: asked for another episode while open (from PiP, a notification), play that one. */
