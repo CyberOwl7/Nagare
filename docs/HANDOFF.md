@@ -54,6 +54,9 @@ tests and rendered screens cover the logic and the layout only.
   `scripts/build-libass.sh`; run them on Linux for all four ABIs (they need dl.google.com for the NDK), then update
   `THIRD-PARTY-NOTICES.txt`. Next: OpenSSL 3.5.11 (2026-12-22) with the next libtorrent4j rebuild; its two low-severity
   fixes aren't reachable in Nagare.
+- **Native function names:** the build scripts pass `libtorrent4j.so` and `libass.so` through `scripts/strip-native.sh`, which
+  keeps the function names compressed (`.gnu_debugdata`) for Android's crash reports. An ordinary symbol table made the APK 8 MB
+  bigger. To read a library's names: `llvm-objcopy --dump-section .gnu_debugdata=names.xz lib.so /dev/null`, unpack, `llvm-nm`.
 - **Media3 upgrade:** wait for a stable ass-media 0.6.0 and a matching Jellyfin decoder (on 2026-12-16: 0.6.0-rc01 and
   1.9.0+1). Then check `CatchUpMatroskaExtractor` (relies on 1.8.0's `MatroskaExtractor` hooks) and that
   `PlayerActivity.buildPlayer` still does the steps of ass-media's `buildWithAssSupport`. Media3 1.8 can't read
@@ -76,8 +79,8 @@ tests and rendered screens cover the logic and the layout only.
     check of AniList's complexity limit).
   - `PlaybackService` accepts any `MediaController` (normal for media apps).
 - **No tests for:** `PlayerViewModel` beyond completion (`PlayerViewModelCompletionTest` builds it from the Hilt test
-  graph: start there for more), the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork`,
-  `ReleaseNotifier`, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
+  graph: start there for more), the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork` beyond
+  waiting, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
   accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start paths,
   `ActivityRepository.pastAirings`, the Continue watching cap (inline in ActivityScreen).
 - **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers
@@ -156,6 +159,7 @@ tests and rendered screens cover the logic and the layout only.
 - **Recomposition:** `app/compose-stability.conf` lists core classes Compose may compare by content; add one only if it's all
   `val`s (`StableClassesTest`). `vm.stats` changes every second and the position four times a second: read them in the
   composable that shows them, while drawing or through `derivedStateOf`, not in `PlayerScreen`.
+  The prompts at the bottom of the player go by `PlayerChrome.promptCues`: what the position decides, not the position.
 - Themes come from Ultraviolet's `Palettes.kt` (Slimstream's values); Nagare's pink stays the default. The old
   `dynamic_color` key only seeds the colour theme. Spoiler blur covers episode thumbnails and descriptions, not
   titles; Android < 12 can't blur, so a solid colour covers them.
@@ -237,7 +241,8 @@ tests and rendered screens cover the logic and the layout only.
   `StreamQueryPlanner`. `SourceList` is the exported file; it holds debrid keys, as backups do.
 - **Update check** (`UpdateChecker`): `releases/latest`, at most every 12 h on start, release builds only.
   It needs the repository public: a 404 reads as "no release yet". `UpdateInstaller` downloads the APK to `cache/updates`, checks it
-  against GitHub's size and SHA-256 and opens Android's installer (`ACTION_VIEW`), which checks the signing key and asks. A debug
+  against GitHub's size and SHA-256 and that it's Nagare by its package name (Android would install another app beside it), and
+  opens Android's installer (`ACTION_VIEW`), which checks the signing key and asks. A debug
   build offers releases only in Settings → About, and installing one updates the release app beside it.
 - **Stream hiccups** (PR 74): Media3's default gave up on a failed load after 3 retries in ~3 s, so short hiccups
   stopped playback and Retry played on. `StreamLoadErrorPolicy`/`LoadRetry`: once the media has played, 10 quiet

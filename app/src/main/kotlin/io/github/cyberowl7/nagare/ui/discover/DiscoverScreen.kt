@@ -91,6 +91,7 @@ import io.github.cyberowl7.nagare.ui.components.metaLine
 import io.github.cyberowl7.nagare.ui.components.placeholderColor
 import io.github.cyberowl7.nagare.ui.settings.SwitchRow
 import javax.inject.Inject
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
@@ -247,15 +248,15 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun editFeed(change: (FeedLayout) -> FeedLayout) {
-        viewModelScope.launch { settings.setDiscoverFeed(change(settings.current().discoverFeed)) }
+        saving { settings.setDiscoverFeed(change(settings.current().discoverFeed)) }
     }
 
     fun setRowScroll(v: Boolean) {
-        viewModelScope.launch { settings.setDiscoverRowScroll(v) }
+        saving { settings.setDiscoverRowScroll(v) }
     }
 
     fun resetFeed() {
-        viewModelScope.launch { settings.resetDiscoverFeed() }
+        saving { settings.resetDiscoverFeed() }
     }
 
     private suspend fun loadGenreRows(genres: List<String>) {

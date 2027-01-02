@@ -52,6 +52,7 @@ import io.github.cyberowl7.nagare.ui.components.ShowRow
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import java.util.UUID
 import javax.inject.Inject
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,7 +61,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /** A download that's queued or running. */
 data class QueuedDownload(
@@ -178,7 +178,7 @@ class DownloadsViewModel @Inject constructor(
     }
 
     /** Deletes [d]'s files; false when its torrent is in use (playing, say) and stays. */
-    fun delete(d: KeptDownload, done: (Boolean) -> Unit) = viewModelScope.launch {
+    fun delete(d: KeptDownload, done: (Boolean) -> Unit) = saving {
         done(downloads.delete(d.entry, alone = d.othersInTorrent == 0))
     }
 }

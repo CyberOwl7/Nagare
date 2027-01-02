@@ -49,6 +49,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import io.github.cyberowl7.nagare.ui.saving
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 data class StreamSheet(
     val episode: Int,
@@ -268,7 +271,7 @@ class DetailsViewModel @Inject constructor(
         events.trySend(DetailsEvent.Message("Downloading $what. See Downloads, at the top of the Library"))
     }
 
-    fun toggleAlerts() = viewModelScope.launch { settings.setAlertsMuted(animeId, !state.value.alertsMuted) }
+    fun toggleAlerts() = saving { settings.setAlertsMuted(animeId, !state.value.alertsMuted) }
 
     /** Lists the streams for [episode] to pick from (a long press, or with auto-pick off). */
     fun openStreams(episode: Int) {
@@ -315,7 +318,7 @@ class DetailsViewModel @Inject constructor(
 
     fun dismissRatePrompt() {
         local.update { it.copy(ratePromptDismissed = true) }
-        viewModelScope.launch { ratingPrompts.dismiss(animeId) }
+        saving { ratingPrompts.dismiss(animeId) }
     }
 
     private val _staged = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
@@ -356,7 +359,8 @@ class DetailsViewModel @Inject constructor(
     private fun withAnime(block: suspend (Anime) -> Unit) {
         viewModelScope.launch {
             val anime = state.map { it.anime }.filterNotNull().first()
-            attempt { block(anime) }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
+            // To its end even when the page closes right after: leaving at once mustn't lose the change.
+            attempt { withContext(NonCancellable) { block(anime) } }.onFailure { events.trySend(DetailsEvent.Message(it.message ?: "Failed")) }
         }
     }
 

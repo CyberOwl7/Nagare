@@ -244,7 +244,6 @@ interface PlayerActions {
     fun enterPip()
     fun playNext()
     fun playPrevious()
-    fun skip(segment: SkipSegment)
     fun toggleControls()
     /** Hides the controls if they're up; whether they were. */
     fun hideControls(): Boolean = false
@@ -733,7 +732,7 @@ fun Modifier.bottomScrim() = background(Brush.verticalGradient(listOf(Color.Tran
 @Composable
 fun SkipPrompt(
     segment: SkipSegment?,
-    positionMs: Long,
+    positionMs: () -> Long,
     onSkip: (SkipSegment) -> Unit,
     onDismiss: (SkipSegment) -> Unit,
     modifier: Modifier = Modifier,
@@ -746,7 +745,7 @@ fun SkipPrompt(
                 Icons.Filled.FastForward,
                 "Skip ${s.type.label}",
                 onClick = { onSkip(s) },
-                progress = ((positionMs - s.startMs).toFloat() / (s.endMs - s.startMs)).coerceIn(0f, 1f),
+                progress = { ((positionMs() - s.startMs).toFloat() / (s.endMs - s.startMs)).coerceIn(0f, 1f) },
             )
         }
     }
@@ -785,23 +784,23 @@ fun RefresherPrompt(episode: Int?, onStart: () -> Unit, onDismiss: () -> Unit, m
 
 /** While a refresher plays: what it is and how far along (the fill), and the way on to the episode. */
 @Composable
-fun RefresherPill(refresher: RefresherState, positionMs: Long, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+fun RefresherPill(refresher: RefresherState, positionMs: () -> Long, onLeave: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier) {
         PromptPill(
             Icons.Filled.SkipNext,
             "Refresher · Go to episode ${refresher.then}",
             onLeave,
-            progress = Refresher.progress(refresher.scenes, positionMs),
+            progress = { Refresher.progress(refresher.scenes, positionMs()) },
         )
     }
 }
 
-/** A prompt's button; [progress] fills it from the left, [hint] follows the label dimly. */
+/** A prompt's button; [progress], read as it's drawn, fills it from the left; [hint] follows the label dimly. */
 @Composable
-private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, progress: Float = 0f, hint: String? = null) {
+private fun PromptPill(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true, progress: () -> Float = { 0f }, hint: String? = null) {
     Surface(onClick = onClick, enabled = enabled, color = Floating, contentColor = OnVideo, shape = RoundedCornerShape(50), border = FloatingBorder) {
         Row(
-            Modifier.drawBehind { drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width * progress, size.height)) }
+            Modifier.drawBehind { drawRect(Color.White.copy(alpha = 0.16f), size = Size(size.width * progress(), size.height)) }
                 .heightIn(min = 48.dp).padding(start = 16.dp, end = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -856,6 +855,28 @@ private fun SwipeAway(key: Any, onDismiss: () -> Unit, content: @Composable () -
 /** The skippable part at [positionMs] that hasn't been dealt with yet. */
 fun pendingSkip(skips: List<SkipSegment>, positionMs: Long, handled: Set<SkipSegment>): SkipSegment? =
     Chapters.skipAt(skips, positionMs)?.takeIf { it !in handled }
+
+/** What the position decides about the prompts at the bottom. It stays the same through nearly all of a video's ticks. */
+internal data class PromptCues(
+    val skip: SkipSegment?,
+    val inDismissedSkip: Boolean,
+    /** The next episode may be offered. */
+    val nearEnd: Boolean,
+    /** A refresher may be offered. */
+    val atStart: Boolean,
+    val usualOpening: Boolean,
+)
+
+internal fun PlayerChrome.promptCues(skips: List<SkipSegment>) = PromptCues(
+    skip = pendingSkip(skips, positionMs, handledSkips),
+    inDismissedSkip = inDismissedSkip,
+    nearEnd = durationMs > 0 && durationMs - positionMs < NEAR_END_MS,
+    atStart = positionMs < Refresher.OFFER_UNTIL_MS,
+    usualOpening = UsualOpening.offeredAt(positionMs, skips, openingSkippedFromMs),
+)
+
+/** How long before the end the next episode is offered. */
+private const val NEAR_END_MS = 90_000L
 
 /** "Chapter 3 of 7 · Part B" for a moment when a new chapter starts. */
 @Composable
