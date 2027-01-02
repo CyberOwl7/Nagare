@@ -17,4 +17,5 @@
     <string name="widget_today_title">Airing today</string>
     <string name="widget_today_empty">Nothing from your library airs today.</string>
     <string name="widget_today_description">Today\'s episodes of your shows, with their times</string>
+    <string name="save_failed">Couldn\'t save that. Is the phone\'s storage full?</string>
 </resources>

@@ -3,6 +3,7 @@ package io.github.cyberowl7.nagare
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import android.widget.Toast
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil3.ImageLoader
@@ -26,6 +27,7 @@ import io.github.cyberowl7.nagare.debug.DebugMode
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.notify.ReleaseNotifier
 import io.github.cyberowl7.nagare.notify.ReleaseScheduler
+import io.github.cyberowl7.nagare.ui.SaveFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,6 +88,9 @@ class NagareApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
         CrashLog.install(this)
         super.onCreate()
         debugMode.start()
+        appScope.launch(Dispatchers.Main) {
+            SaveFailures.failures.collect { Toast.makeText(this@NagareApp, R.string.save_failed, Toast.LENGTH_LONG).show() }
+        }
         // Torrents moved off shared storage (see DataModule.torrentDir); free what the old folder holds.
         appScope.launch(Dispatchers.IO) { DataModule.legacyTorrentDir(this@NagareApp)?.takeIf { it.exists() }?.deleteRecursively() }
         appScope.launch(Dispatchers.IO) {

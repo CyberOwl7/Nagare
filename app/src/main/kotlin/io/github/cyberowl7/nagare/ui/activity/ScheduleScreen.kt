@@ -76,6 +76,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.abs
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -238,9 +239,9 @@ class ScheduleViewModel @Inject constructor(
         into.value = attempt { Airings.Loaded(fetch().map { it.toAiring() }) }.getOrElse { Airings.Failed }
     }
 
-    fun setAllShows(on: Boolean) = viewModelScope.launch { settings.setScheduleAllShows(on) }
+    fun setAllShows(on: Boolean) = saving { settings.setScheduleAllShows(on) }
 
-    fun toggleMuted(id: Int) = viewModelScope.launch { settings.setAlertsMuted(id, id !in state.value.muted) }
+    fun toggleMuted(id: Int) = saving { settings.setAlertsMuted(id, id !in state.value.muted) }
 
     internal companion object {
         const val WEEK_SEC = 7 * 86_400L
