@@ -54,8 +54,6 @@ class HistoryRepository @Inject constructor(
         return aniList.listActivities(account.userId)
     }
 
-    suspend fun clear() = dao.deleteAll()
-
     private companion object {
         const val LIMIT = 1_000
         const val RESTART_GAP_MS = 30 * 60_000L

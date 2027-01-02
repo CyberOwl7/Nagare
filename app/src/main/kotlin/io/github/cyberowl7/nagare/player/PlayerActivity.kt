@@ -1,5 +1,6 @@
 package io.github.cyberowl7.nagare.player
 
+import androidx.compose.runtime.remember
 import androidx.core.net.toUri
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
@@ -59,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -1040,7 +1042,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         vm.playPrevious()?.let(::showMessage)
     }
 
-    override fun skip(segment: SkipSegment) {
+    private fun skip(segment: SkipSegment) {
         chrome.handledSkips = chrome.handledSkips + segment
         seekTo(segment.endMs)
     }
@@ -1417,8 +1419,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     /**
-     * The skip prompt, the next-episode button and the refresher's. Their own scope: they read the position, which ticks
-     * four times a second, and reading it in [PlayerScreen] would recompose the whole screen each time.
+     * The skip prompt, the next-episode button and the refresher's. The position ticks four times a second for as long as
+     * a video plays: only what it decides ([PromptCues]) is read here, and the pills read it themselves as they're drawn.
      */
     @Composable
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, up: State<Float>) {
@@ -1426,24 +1428,24 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = 32.dp).aboveBar(up)
         val run = state.refresher
         if (run != null) {
-            return RefresherPill(run, if (busy) 0L else c.positionMs, vm::finishRefresher, place)
+            return RefresherPill(run, { if (busy) 0L else c.positionMs }, vm::finishRefresher, place)
         }
-        val pending = if (settings.skipMode == SkipMode.ASK && !busy) pendingSkip(state.skips, c.positionMs, c.handledSkips) else null
-        SkipPrompt(pending, c.positionMs, ::skip, onDismiss = c::dismissSkip, place)
-        val nearEnd = c.durationMs > 0 && c.durationMs - c.positionMs < 90_000
+        val cues by remember(state.skips) { derivedStateOf { c.promptCues(state.skips) } }
+        val pending = cues.skip.takeIf { settings.skipMode == SkipMode.ASK && !busy }
+        SkipPrompt(pending, { c.positionMs }, ::skip, onDismiss = c::dismissSkip, place)
         // Inside an ending whose prompt was swiped away, the user is watching it: no other prompt takes its place.
         NextPrompt(
-            visible = pending == null && !c.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && !state.notTheEpisode && nearEnd && !c.controlsVisible && !busy,
+            visible = pending == null && !cues.inDismissedSkip && !c.nextDismissed && state.hasNextEpisode && !state.notTheEpisode && cues.nearEnd && !c.controlsVisible && !busy,
             loading = state.loadingNext,
             onNext = vm::playNext,
             onDismiss = { c.nextDismissed = true },
             modifier = place,
         )
         // From the loading screen on: taken there, the episode needn't start first.
-        val refresher = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || c.positionMs < Refresher.OFFER_UNTIL_MS) }
+        val refresher = state.refresherOffer.takeIf { state.error == null && pending == null && (busy || cues.atStart) }
         UsualOpeningPrompt(
             visible = state.usualOpening && settings.skipMode != SkipMode.OFF && c.controlsVisible && !busy && pending == null && refresher == null &&
-                UsualOpening.offeredAt(c.positionMs, state.skips, c.openingSkippedFromMs),
+                cues.usualOpening,
             onSkip = ::skipUsualOpening,
             modifier = place,
         )

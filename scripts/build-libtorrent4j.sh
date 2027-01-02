@@ -26,7 +26,7 @@ OPENSSL_OPTS="no-deprecated no-shared no-makedepend no-static-engine no-stdio no
   no-zlib-dynamic -fno-strict-aliasing -fvisibility=hidden -O3"
 
 [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || die "Builds on Linux x86_64 only (the NDK's host tools)."
-for tool in git curl sha256sum unzip tar make perl c++ cmake strings; do command -v "$tool" >/dev/null 2>&1 || die "$tool is required."; done
+for tool in git curl sha256sum unzip tar make perl c++ cmake strings xz; do command -v "$tool" >/dev/null 2>&1 || die "$tool is required."; done
 
 WORK="${NAGARE_LT4J_WORK:-$HOME/.cache/nagare-lt4j}"
 JOBS="$(nproc)"
@@ -104,8 +104,8 @@ build_abi() {
   strings "$so" | grep 'threads_pthread\.c' >/dev/null || die "$abi: OpenSSL in $so isn't the threaded build"
   strings "$so" | grep "OpenSSL $OPENSSL_VERSION " >/dev/null || die "$abi: $so doesn't have OpenSSL $OPENSSL_VERSION"
   mkdir -p "$dest"
-  # Debug info goes, the symbol table stays: Android's crash reports then name the functions.
-  "$TOOLCHAIN/bin/llvm-strip" --strip-debug -o "$dest/libtorrent4j.so" "$so"
+  # The function names stay, compressed: Android's crash reports then name the functions.
+  "$ROOT/scripts/strip-native.sh" "$TOOLCHAIN/bin" "$so" "$dest/libtorrent4j.so"
   echo "$abi: $(du -h "$dest/libtorrent4j.so" | cut -f1) → ${dest#"$ROOT"/}"
 }
 

@@ -168,9 +168,6 @@ interface ProgressDao {
     @Upsert
     suspend fun upsertAll(progress: List<EpisodeProgressEntity>)
 
-    @Query("DELETE FROM episode_progress WHERE anilistId = :anilistId")
-    suspend fun deleteForAnime(anilistId: Int)
-
     @Query("DELETE FROM episode_progress")
     suspend fun deleteAll()
 }
@@ -347,7 +344,4 @@ interface WatchEventDao {
     /** The latest event of [type] for an episode, to record an episode's start once per playback. */
     @Query("SELECT * FROM watch_events WHERE anilistId = :anilistId AND episode = :episode AND type = :type ORDER BY at DESC LIMIT 1")
     suspend fun latest(anilistId: Int, episode: Int, type: String): WatchEventEntity?
-
-    @Query("DELETE FROM watch_events")
-    suspend fun deleteAll()
 }

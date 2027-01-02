@@ -1,5 +1,8 @@
 package io.github.cyberowl7.nagare.player
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import io.github.cyberowl7.nagare.core.model.SubtitleText
 import io.github.cyberowl7.nagare.core.data.repo.Translation
 import android.graphics.Bitmap
@@ -77,7 +80,6 @@ class PlayerControlsTest {
         override fun enterPip() = Unit
         override fun playNext() = Unit
         override fun playPrevious() = Unit
-        override fun skip(segment: SkipSegment) = Unit
         override fun toggleControls() = Unit
         override fun touched() = Unit
         override fun gestureStart(kind: GestureKind) = Unit
@@ -119,7 +121,7 @@ class PlayerControlsTest {
                         BottomBar(chrome, if (marked) chapters else emptyList(), if (marked) listOf(SkipSegment(SkipType.OPENING, 90_000, 180_000)) else emptyList(), "24 of 310 peers · 5.2 MB/s · 40%", hasNext = true, loadingNext = false, actions = noop)
                     }
                     val place = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 116.dp)
-                    if (marked) SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), chrome.positionMs, {}, {}, place) else UsualOpeningPrompt(true, {}, place)
+                    if (marked) SkipPrompt(SkipSegment(SkipType.OPENING, 90_000, 180_000), { chrome.positionMs }, {}, {}, place) else UsualOpeningPrompt(true, {}, place)
                 }
             }
         }
@@ -285,7 +287,7 @@ class PlayerControlsTest {
             Box(Modifier.fillMaxSize()) {
                 SkipPrompt(
                     pendingSkip(listOf(segment), chrome.positionMs, chrome.handledSkips),
-                    chrome.positionMs,
+                    { chrome.positionMs },
                     onSkip = { skipped += it },
                     onDismiss = chrome::dismissSkip,
                     Modifier.align(Alignment.Center).padding(16.dp),
@@ -314,6 +316,35 @@ class PlayerControlsTest {
     }
 
     @Test
+    fun `the position ticking by composes the prompts again only when it changes what they show`() {
+        val opening = SkipSegment(SkipType.OPENING, 90_000, 180_000)
+        val chrome = PlayerChrome().apply { positionMs = 60_000; durationMs = 1_420_000 }
+        var composed = 0
+        compose.setContent {
+            val cues by remember { derivedStateOf { chrome.promptCues(listOf(opening)) } }
+            SkipPrompt(cues.skip, { chrome.positionMs }, {}, {})
+            SideEffect { composed++ }
+        }
+        fun tickTo(ms: Long) {
+            while (chrome.positionMs < ms) {
+                chrome.positionMs += 10_000
+                compose.waitForIdle()
+            }
+        }
+        tickTo(80_000)
+        assertEquals(1, composed)
+        compose.onNodeWithText("Skip opening").assertDoesNotExist()
+        tickTo(170_000)
+        assertEquals("once, as the opening starts", 2, composed)
+        compose.onNodeWithText("Skip opening").assertIsDisplayed()
+        tickTo(1_320_000)
+        assertEquals("once, as the opening ends", 3, composed)
+        tickTo(1_400_000)
+        assertEquals("once, near the end", 4, composed)
+        assertTrue(chrome.promptCues(listOf(opening)).nearEnd)
+    }
+
+    @Test
     @Config(qualifiers = "w640dp-h360dp-xxhdpi")
     fun `the refresher is offered, swiped away or taken, and leads on to the episode`() {
         val chrome = PlayerChrome().apply { positionMs = 5_000; durationMs = 1_420_000 }
@@ -325,7 +356,7 @@ class PlayerControlsTest {
                 Box(Modifier.fillMaxSize().background(Color(0xFF203040))) {
                     val place = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 32.dp)
                     RefresherPrompt(offer, onStart = { calls += "start" }, onDismiss = { calls += "dismiss"; offer = null }, place)
-                    run?.let { RefresherPill(it, chrome.positionMs, onLeave = { calls += "leave" }, place) }
+                    run?.let { RefresherPill(it, { chrome.positionMs }, onLeave = { calls += "leave" }, place) }
                 }
             }
         }

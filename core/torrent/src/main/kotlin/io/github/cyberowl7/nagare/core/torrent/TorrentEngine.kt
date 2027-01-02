@@ -1286,23 +1286,29 @@ class TorrentEngine(
      * don't count towards the limit either: the episodes of a season deleted each other once it was past the limit.
      */
     fun trimCache() {
-        val dirs = unusedDirs().filter { dir -> downloadMark(dir).let { it == null || it == Mark.AUTOMATIC } }
-        val sizes = dirs.associateWith { it.treeSize() }
-        var total = sizes.values.sum()
-        for (dir in dirs.sortedWith(compareBy({ downloadMark(it) != null }, { it.lastModified() }))) {
+        // Each read once: sorting would read them from disk again at every comparison.
+        val kept = unusedDirs().mapNotNull { dir -> downloadMark(dir).let { if (it == null || it == Mark.AUTOMATIC) Kept(dir, it) else null } }
+        var total = kept.sumOf { it.bytes }
+        for (k in kept.sortedWith(compareBy({ it.mark != null }, { it.usedAt }))) {
             if (total <= settings.cacheLimitBytes) break
-            if (deleteUnclaimed(dir)) total -= sizes.getValue(dir)
+            if (deleteUnclaimed(k.dir)) total -= k.bytes
         }
+    }
+
+    /** A torrent's folder that nothing uses, as it was when looked at. */
+    private inner class Kept(val dir: File, val mark: Mark?) {
+        val usedAt = dir.lastModified()
+        val bytes = dir.treeSize()
     }
 
     /** Deletes what isn't a download, oldest first, until [bytes] are freed; nothing if all of it wouldn't be enough. */
     private fun makeRoom(bytes: Long) {
-        val sizes = unusedDirs().filter { downloadMark(it) == null }.associateWith { it.treeSize() }
-        if (sizes.values.sum() < bytes) return
+        val kept = unusedDirs().filter { downloadMark(it) == null }.map { Kept(it, mark = null) }
+        if (kept.sumOf { it.bytes } < bytes) return
         var left = bytes
-        for (dir in sizes.keys.sortedBy { it.lastModified() }) {
+        for (k in kept.sortedBy { it.usedAt }) {
             if (left <= 0) return
-            if (deleteUnclaimed(dir)) left -= sizes.getValue(dir)
+            if (deleteUnclaimed(k.dir)) left -= k.bytes
         }
     }
 
