@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -679,6 +680,7 @@ private fun BackupRows(vm: SettingsViewModel) {
     val busy by vm.backupBusy.collectAsStateWithLifecycle()
     val canUndo by vm.canUndoRestore.collectAsStateWithLifecycle()
     val ready by vm.restoreReady.collectAsStateWithLifecycle()
+    val savedAt by vm.backupSavedAt.collectAsStateWithLifecycle()
     var confirmRestore by remember { mutableStateOf<Uri?>(null) }
     var confirmUndo by remember { mutableStateOf(false) }
     var chooseCopy by remember { mutableStateOf(false) }
@@ -703,6 +705,8 @@ private fun BackupRows(vm: SettingsViewModel) {
             if (copies.isNotEmpty()) OutlinedButton(enabled = !busy, onClick = { chooseCopy = true }) { Text("Automatic copies…") }
             if (canUndo) OutlinedButton(enabled = !busy, onClick = { confirmUndo = true }) { Text("Undo last restore") }
         }
+        val done = if (busy) "One moment…" else savedAt?.let { "Backup saved (${LocalFormats.current.dateTime(it)})." }
+        if (done != null) QuietText(done, Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.primary)
     }
     confirmRestore?.let { uri ->
         ConfirmDialog(

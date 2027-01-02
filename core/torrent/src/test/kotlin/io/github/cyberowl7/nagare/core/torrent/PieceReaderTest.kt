@@ -23,7 +23,7 @@ class PieceReaderTest {
         override fun deprioritize(pieces: List<Int>) { lowered += pieces }
         val focused = CopyOnWriteArrayList<List<Int>>()
         @Volatile var settled = 0
-        override fun focus(pieces: List<Int>, reason: String) { focused += pieces }
+        override fun focus(pieces: List<Int>, then: List<Int>, reason: String) { focused += pieces }
         override fun settle() { settled++ }
     }
 
@@ -34,12 +34,13 @@ class PieceReaderTest {
         timeoutMs: Long = 2_000,
         readAhead: () -> Long = { 300 },
         startupPieces: List<Int> = emptyList(),
+        firstReads: List<Int> = startupPieces,
     ): Pair<PieceReader, ByteArray> {
         val bytes = ByteArray(1000) { it.toByte() }
         val f = tmp.newFile("ep.mkv").apply { writeBytes(bytes) }
         return PieceReader(
             f, fileOffset = 250, length = 1000, pieceLength = 100, numPieces = 20, access = access,
-            readAhead = readAhead, urgentPieces = { 2 }, startupPieces = startupPieces, readTimeoutMs = timeoutMs,
+            readAhead = readAhead, urgentPieces = { 2 }, startupPieces = startupPieces, firstReads = firstReads, readTimeoutMs = timeoutMs,
         ) to bytes
     }
 
@@ -214,6 +215,17 @@ class PieceReaderTest {
         ).inOrder()
         assertThat(access.lowered).containsExactly(5, 6).inOrder() // the head's other pieces go back to normal
         assertThat(access.focused).isEmpty() // the jumps' pieces were there: nothing to wait for
+    }
+
+    @Test
+    fun `a jump makes only the first reads urgent again, not every start-up piece`() {
+        val access = FakeAccess().apply { have += 2; have += 12 }
+        val (r, _) = reader(access, startupPieces = listOf(2, 11, 12, 3, 4, 5, 6), firstReads = listOf(2, 11, 12))
+        val buf = ByteArray(100)
+        r.read(0, buf, 0, 100)
+        r.read(950, buf, 0, 50)
+        assertThat(access.requests.last()).isEqualTo(Request(urgent = listOf(11), ahead = emptyList(), jump = true))
+        assertThat(access.lowered).isEmpty() // the others keep their turn
     }
 
     @Test

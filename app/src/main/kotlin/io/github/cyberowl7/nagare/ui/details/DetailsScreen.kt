@@ -59,6 +59,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
@@ -554,6 +555,23 @@ private fun Actions(state: DetailsState, anime: Anime, vm: DetailsViewModel, onM
         if (tight) ActionRow {
             forPlaying()
             forTheShow()
+        }
+        DownloadLine(vm, anime.isMovie)
+    }
+}
+
+/** What the show's downloads are doing, under the buttons, from the tap on. */
+@Composable
+private fun DownloadLine(vm: DetailsViewModel, isMovie: Boolean) {
+    val downloads by vm.downloads.collectAsStateWithLifecycle()
+    val line = downloads.line(isMovie) ?: return
+    val first = downloads.queued.firstOrNull()
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        QuietText(line)
+        when {
+            first == null || !first.running -> Unit
+            first.progress != null -> LinearProgressIndicator(progress = { first.progress }, Modifier.fillMaxWidth())
+            else -> LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

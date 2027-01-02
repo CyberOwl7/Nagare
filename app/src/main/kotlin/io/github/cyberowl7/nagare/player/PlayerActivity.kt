@@ -1,15 +1,9 @@
 package io.github.cyberowl7.nagare.player
 
-import androidx.compose.runtime.remember
-import androidx.core.net.toUri
-import io.github.cyberowl7.nagare.core.data.repo.Translation
-import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
-import io.github.cyberowl7.nagare.core.model.SubtitleLink
-import io.github.cyberowl7.nagare.core.model.attempt
 import android.app.ActivityOptions
 import android.app.PictureInPictureParams
-import android.content.Context
 import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
@@ -17,10 +11,10 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
-import android.os.SystemClock
-import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.util.Rational
@@ -29,6 +23,7 @@ import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -63,6 +58,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -72,8 +68,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -83,6 +79,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -95,9 +92,11 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -105,8 +104,6 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import dagger.hilt.android.AndroidEntryPoint
-import io.github.cyberowl7.nagare.core.model.DebugLog
-import io.github.cyberowl7.nagare.debug.DebugEventLogger
 import io.github.cyberowl7.nagare.R
 import io.github.cyberowl7.nagare.core.data.AppSettings
 import io.github.cyberowl7.nagare.core.data.BackgroundPlay
@@ -115,15 +112,21 @@ import io.github.cyberowl7.nagare.core.data.SkipMode
 import io.github.cyberowl7.nagare.core.data.SubtitleEdge
 import io.github.cyberowl7.nagare.core.data.SubtitleStyle
 import io.github.cyberowl7.nagare.core.data.VideoFit
+import io.github.cyberowl7.nagare.core.data.repo.Translation
 import io.github.cyberowl7.nagare.core.model.Chapter
 import io.github.cyberowl7.nagare.core.model.Chapters
+import io.github.cyberowl7.nagare.core.model.DebugLog
+import io.github.cyberowl7.nagare.core.model.FaithfulSubtitles
 import io.github.cyberowl7.nagare.core.model.Refresher
 import io.github.cyberowl7.nagare.core.model.SkipSegment
+import io.github.cyberowl7.nagare.core.model.SubtitleLink
 import io.github.cyberowl7.nagare.core.model.TrackMemory
 import io.github.cyberowl7.nagare.core.model.TrackPick
 import io.github.cyberowl7.nagare.core.model.UsualOpening
+import io.github.cyberowl7.nagare.core.model.attempt
 import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
+import io.github.cyberowl7.nagare.debug.DebugEventLogger
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.formatRate
@@ -135,6 +138,10 @@ import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
+import java.io.File
+import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -147,10 +154,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import javax.inject.Inject
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Full-screen player: ExoPlayer with libass rendering for ASS/SSA subtitles (styled typesetting, karaoke) and
@@ -382,7 +385,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     }
 
     private fun buildPlayer(settings: AppSettings) {
-        val renderers = DefaultRenderersFactory(this)
+        val renderers = NagareRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val http = ResolvingDataSource.Factory(StreamRedirects.shared.following(httpFactory)) { spec ->
@@ -444,6 +447,16 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         }
         assHandler.init(p)
         p.addAnalyticsListener(subtitleLoads)
+        p.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
+                // The player view learns the picture's shape from the video size, which this mode doesn't report: the
+                // video would take the whole screen, with black bars of its own over the blurred sides.
+                if (renderType == AssRenderType.EFFECTS_OPEN_GL) {
+                    playerView.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.setAspectRatio(shownSize(format).ratio)
+                }
+                updatePip()
+            }
+        })
         // Debug mode: every player event (formats, decoders, buffering, dropped frames, errors) into the debug log.
         if (DebugLog.enabled) p.addAnalyticsListener(DebugEventLogger())
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -1054,7 +1067,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     override fun screenshot() {
         val p = player ?: return
         val surface = playerView.videoSurfaceView as? SurfaceView
-        val size = p.videoSize
+        val size = pictureSize(p)
         if (surface == null || size.width <= 0 || size.height <= 0) {
             showMessage("No video frame to save yet")
             return
@@ -1383,9 +1396,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         // Where the video is on screen: the system animates from there into the PiP window.
         val videoBounds = Rect().takeIf { playerView.getGlobalVisibleRect(it) }
         // The video's own shape, within what Android allows for PiP (2.39:1 at most either way).
-        val size = player?.videoSize
-        val ratio = size?.takeIf { it.width > 0 && it.height > 0 }
-            ?.let { (it.width * it.pixelWidthHeightRatio / it.height).coerceIn(1 / 2.39f, 2.39f) } ?: (16 / 9f)
+        val ratio = player?.let(::pictureSize)?.ratio?.takeIf { it > 0 }?.coerceIn(1 / 2.39f, 2.39f) ?: (16 / 9f)
         return PictureInPictureParams.Builder()
             .setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000))
             .apply { videoBounds?.let(::setSourceRectHint) }
@@ -1480,7 +1491,9 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
     @Composable
     private fun BoxScope.EndPrompts(state: PlayerUiState, busy: Boolean, up: State<Float>) {
         val c = chrome
-        val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = 32.dp).aboveBar(up)
+        val subtitled = !c.subtitlesOff && c.subtitles.any { it.selected }
+        val place = Modifier.align(Alignment.BottomEnd).evenSafePadding().padding(end = 32.dp, bottom = PROMPT_BOTTOM)
+            .aboveBar(up, if (subtitled) aboveSubtitles(settings.subtitleStyle.bottomOffset) else 0.dp)
         val run = state.refresher
         if (run != null) {
             return RefresherPill(run, { if (busy) 0L else c.positionMs }, vm::finishRefresher, place)

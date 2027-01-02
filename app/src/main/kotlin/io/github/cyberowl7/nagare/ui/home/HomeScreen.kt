@@ -394,7 +394,7 @@ fun HomeScreen(settings: AppSettings, continueShow: UnfinishedShow?, actions: Ho
                     }
                 }
                 if (current == HomeTab.LIBRARY && (librarySearchOpen || libraryVm.query.isNotBlank())) {
-                    SearchField(libraryVm.query, libraryVm::onQueryChange, "Search your lists", Modifier.fillMaxWidth())
+                    SearchField(libraryVm.query, libraryVm::onQueryChange, "Search your lists", Modifier.fillMaxWidth(), focusWhenOpened = true)
                 }
                 if (barAtTop) {
                     SlidingBar(!selection.active, top = true) {
