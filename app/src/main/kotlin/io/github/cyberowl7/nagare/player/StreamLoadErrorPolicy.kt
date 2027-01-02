@@ -17,12 +17,13 @@ import io.github.cyberowl7.nagare.core.model.DebugLog
 internal class StreamLoadErrorPolicy(
     /** Whether the media has played: until then (a dead link, a host that's down) Media3's default count applies. */
     private val started: () -> Boolean,
+    private val subtitles: ExternalSubtitleLoads,
 ) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        if (super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET) return C.TIME_UNSET
         val count = loadErrorInfo.errorCount
         val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-        if (!LoadRetry.retries(code, count)) return C.TIME_UNSET
+        val fatal = super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET || !LoadRetry.retries(code, count)
+        if (subtitles.giveUp(loadErrorInfo.loadEventInfo.dataSpec.uri, fatal)) return C.TIME_UNSET
         DebugLog.log("player") { "load failed (${count}x), retrying: ${loadErrorInfo.exception}" }
         return LoadRetry.delayMs(count)
     }

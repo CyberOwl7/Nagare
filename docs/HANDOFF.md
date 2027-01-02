@@ -79,8 +79,8 @@ tests and rendered screens cover the logic and the layout only.
     check of AniList's complexity limit).
   - `PlaybackService` accepts any `MediaController` (normal for media apps).
 - **No tests for:** `PlayerViewModel` beyond completion (`PlayerViewModelCompletionTest` builds it from the Hilt test
-  graph: start there for more), the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork`,
-  `ReleaseNotifier`, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
+  graph: start there for more), the recovery paths inside `PlayerActivity`, `DownloadWorker.doWork` beyond
+  waiting, `ContinueLauncher` and `ContinueRefreshWorker`, the aggregator's buffered-answer read, the
   accept-loop retry, the streaming service's external-start-vs-stale-stop and failed-start paths,
   `ActivityRepository.pastAirings`, the Continue watching cap (inline in ActivityScreen).
 - **Ideas not started:** in-app debrid accounts (today via configured addon URLs), MyAnimeList and Kitsu trackers

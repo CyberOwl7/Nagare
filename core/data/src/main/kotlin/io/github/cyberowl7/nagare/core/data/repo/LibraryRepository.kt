@@ -156,18 +156,16 @@ class LibraryRepository @Inject constructor(
             val (watched, unwatched) = marks.keys.sorted().filter { (rows[it]?.watched == true) != marks[it] }.partition { marks[it] == true }
             history.recordAll(anime, WatchEventType.MARKED_WATCHED, watched, synced = sync)
             history.recordAll(anime, WatchEventType.MARKED_UNWATCHED, unwatched, synced = sync)
-            val current = libraryDao.get(anime.id)?.toModel()
-            val updated = ProgressRules.afterMarks(current, anime.id, marks, anime.length, now) ?: return@withLock
-            save(updated, sync)
+            val (current, updated) = change(anime.id, sync) { ProgressRules.afterMarks(it?.toModel(), anime.id, marks, anime.length, now) }
+                ?: return@withLock
             recordIfCompleted(anime, current, updated, sync)
         }
     }
 
     private suspend fun onEpisodeFinished(anime: Anime, episode: Int) {
-        val current = libraryDao.get(anime.id)?.toModel()
-        val updated = ProgressRules.afterEpisodeFinished(current, anime.id, episode, anime.length, System.currentTimeMillis())
-            ?: return
-        save(updated)
+        val (current, updated) = change(anime.id) {
+            ProgressRules.afterEpisodeFinished(it?.toModel(), anime.id, episode, anime.length, System.currentTimeMillis())
+        } ?: return
         recordIfCompleted(anime, current, updated)
     }
 
@@ -182,14 +180,16 @@ class LibraryRepository @Inject constructor(
     /** Sets the list status ([sync] false: only in Nagare's library, not sent to AniList). */
     suspend fun setStatus(anime: Anime, status: ListStatus, sync: Boolean = true) {
         catalog.cache(listOf(anime))
-        val current = libraryDao.get(anime.id)?.toModel()
-        val progress = when {
-            status == ListStatus.COMPLETED && anime.episodes != null -> anime.episodes
-            // A rewatch starts over: left at the end, no finished episode would move it on.
-            status == ListStatus.REPEATING && current?.status == ListStatus.COMPLETED -> 0
-            else -> current?.progress ?: 0
-        }
-        save(LibraryEntry(anime.id, status, progress ?: 0, current?.score, System.currentTimeMillis()), sync)
+        val (current) = change(anime.id, sync) { entity ->
+            val now = entity?.toModel()
+            val progress = when {
+                status == ListStatus.COMPLETED && anime.episodes != null -> anime.episodes
+                // A rewatch starts over: left at the end, no finished episode would move it on.
+                status == ListStatus.REPEATING && now?.status == ListStatus.COMPLETED -> 0
+                else -> now?.progress ?: 0
+            }
+            LibraryEntry(anime.id, status, progress ?: 0, now?.score, System.currentTimeMillis())
+        } ?: return
         if (current?.status != status) {
             history.record(anime, if (current == null) WatchEventType.ADDED else WatchEventType.STATUS, detail = status.name, synced = sync)
         }
@@ -197,8 +197,7 @@ class LibraryRepository @Inject constructor(
 
     suspend fun setProgress(anime: Anime, progress: Int, sync: Boolean = true) {
         catalog.cache(listOf(anime))
-        val current = libraryDao.get(anime.id)?.toModel()
-        save(ProgressRules.withProgress(current, anime.id, progress, anime.episodes, System.currentTimeMillis()), sync)
+        change(anime.id, sync) { ProgressRules.withProgress(it?.toModel(), anime.id, progress, anime.episodes, System.currentTimeMillis()) }
     }
 
     /**
@@ -208,15 +207,15 @@ class LibraryRepository @Inject constructor(
      * the website.
      */
     suspend fun setScore(anime: Anime, score: Double?, sync: Boolean = true) {
-        val entity = libraryDao.get(anime.id) ?: return
-        val current = entity.toModel()
-        val value = score?.coerceIn(MIN_SCORE, 10.0) ?: when {
-            current.rating == null -> return
-            sync && entity.remoteId != null -> 0.0
-            else -> null
+        change(anime.id, sync) { entity ->
+            val current = entity?.toModel() ?: return@change null
+            val value = score?.coerceIn(MIN_SCORE, 10.0) ?: when {
+                current.rating == null -> return@change null
+                sync && entity.remoteId != null -> 0.0
+                else -> null
+            }
+            if (value == current.score) null else current.copy(score = value, updatedAt = System.currentTimeMillis())
         }
-        if (value == current.score) return
-        save(current.copy(score = value, updatedAt = System.currentTimeMillis()), sync)
     }
 
     suspend fun remove(anilistId: Int, sync: Boolean = true) {
@@ -238,18 +237,26 @@ class LibraryRepository @Inject constructor(
     suspend fun clearHistory() = progressDao.deleteAll()
 
     /**
-     * Saves [entry] and queues it for the tracker. With [sync] false it's kept off the tracker instead, and the
+     * Saves what [edit] makes of the show's entry (null: nothing) and queues it for the tracker; returns the entry
+     * before and after. Read and saved in one transaction: progress that a sync brings in between would be lost. With [sync] false it's kept off the tracker instead, and the
      * tracker's entry from replacing it, until a change that syncs carries the entry as it is then; a change that was
      * still waiting to be sent is sent all the same. One transaction, so a sync never sees one without the other.
      */
-    private suspend fun save(entry: LibraryEntry, sync: Boolean = true) {
-        val id = entry.anilistId
+    private suspend fun change(
+        id: Int,
+        sync: Boolean = true,
+        edit: (LibraryEntryEntity?) -> LibraryEntry?,
+    ): Pair<LibraryEntry?, LibraryEntry>? {
         val now = System.currentTimeMillis()
-        db.withTransaction {
-            if (sync) syncDao.queueSave(id, now) else syncDao.keepLocal(id, libraryDao.get(id), now)
-            libraryDao.saveKeepingSync(LibraryEntryEntity.from(entry, null, false))
+        val changed = db.withTransaction {
+            val before = libraryDao.get(id)
+            val after = edit(before) ?: return@withTransaction null
+            if (sync) syncDao.queueSave(id, now) else syncDao.keepLocal(id, before, now)
+            libraryDao.saveKeepingSync(LibraryEntryEntity.from(after, null, false))
+            before?.toModel() to after
         }
-        if (sync) syncRequester.requestSync()
+        if (changed != null && sync) syncRequester.requestSync()
+        return changed
     }
 
     private companion object {

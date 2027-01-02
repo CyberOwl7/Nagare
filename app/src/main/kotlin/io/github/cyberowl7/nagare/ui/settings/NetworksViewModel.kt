@@ -14,13 +14,13 @@ import io.github.cyberowl7.nagare.core.torrent.TorrentEngine
 import io.github.cyberowl7.nagare.net.CurrentNetwork
 import io.github.cyberowl7.nagare.net.NetworkSpeedTracker
 import io.github.cyberowl7.nagare.net.SpeedTestState
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class NetworksState(
@@ -71,10 +71,10 @@ class NetworksViewModel @Inject constructor(
 
     fun cancelTest() = tracker.cancelTest()
 
-    fun rename(id: String, name: String) = viewModelScope.launch { store.rename(id, name) }
+    fun rename(id: String, name: String) = saving { store.rename(id, name) }
 
     /** KiB/s, 0 = unlimited; a null upload limit leaves it to Settings → Torrents. */
-    fun setLimits(id: String, downloadKiBps: Int?, uploadKiBps: Int?) = viewModelScope.launch { store.setLimits(id, downloadKiBps, uploadKiBps) }
+    fun setLimits(id: String, downloadKiBps: Int?, uploadKiBps: Int?) = saving { store.setLimits(id, downloadKiBps, uploadKiBps) }
 
-    fun forget(id: String) = viewModelScope.launch { store.forget(id) }
+    fun forget(id: String) = saving { store.forget(id) }
 }

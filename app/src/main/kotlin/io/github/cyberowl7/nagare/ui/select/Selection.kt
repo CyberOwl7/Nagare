@@ -70,12 +70,14 @@ import io.github.cyberowl7.nagare.ui.components.MenuSheet
 import io.github.cyberowl7.nagare.ui.components.QuietText
 import io.github.cyberowl7.nagare.ui.components.rememberLast
 import javax.inject.Inject
+import io.github.cyberowl7.nagare.ui.saving
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /** Shows picked by long presses (Discover, Activity, Library, a show page's rails), for the action card. */
 class AnimeSelection {
@@ -185,22 +187,25 @@ class ShowActionsViewModel @Inject constructor(
         }
     }
 
+    /** Runs to its end even when the screen closes right after, so a selection is never changed only in part. */
     fun apply(action: ShowAction, shows: List<Anime>, sync: Boolean) {
         val ids = shows.map { it.id }
         // Without a login the change waits for one, as an edit on the show's page does; the switch only shows with one.
         val toAniList = sync || !state.value.linked
-        viewModelScope.launch {
-            when (action) {
-                ShowAction.WATCHING -> shows.forEach { library.setStatus(it, ListStatus.CURRENT, toAniList) }
-                ShowAction.WATCH_LATER -> shows.forEach { library.setStatus(it, ListStatus.PLANNING, toAniList) }
-                ShowAction.MARK_WATCHED -> shows.forEach { library.setStatus(it, ListStatus.COMPLETED, toAniList) }
-                ShowAction.REMOVE -> ids.forEach { library.remove(it, toAniList) }
-                ShowAction.REMIND -> settings.setShowFlag(ShowFlag.REMIND, ids, true)
-                ShowAction.NO_REMINDERS -> settings.setShowFlag(ShowFlag.REMIND, ids, false)
-                ShowAction.IGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, true)
-                ShowAction.UNIGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, false)
-                ShowAction.HIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, true)
-                ShowAction.UNHIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, false)
+        saving {
+            withContext(NonCancellable) {
+                when (action) {
+                    ShowAction.WATCHING -> shows.forEach { library.setStatus(it, ListStatus.CURRENT, toAniList) }
+                    ShowAction.WATCH_LATER -> shows.forEach { library.setStatus(it, ListStatus.PLANNING, toAniList) }
+                    ShowAction.MARK_WATCHED -> shows.forEach { library.setStatus(it, ListStatus.COMPLETED, toAniList) }
+                    ShowAction.REMOVE -> ids.forEach { library.remove(it, toAniList) }
+                    ShowAction.REMIND -> settings.setShowFlag(ShowFlag.REMIND, ids, true)
+                    ShowAction.NO_REMINDERS -> settings.setShowFlag(ShowFlag.REMIND, ids, false)
+                    ShowAction.IGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, true)
+                    ShowAction.UNIGNORE -> settings.setShowFlag(ShowFlag.IGNORED, ids, false)
+                    ShowAction.HIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, true)
+                    ShowAction.UNHIDE -> settings.setShowFlag(ShowFlag.HIDDEN, ids, false)
+                }
             }
         }
     }

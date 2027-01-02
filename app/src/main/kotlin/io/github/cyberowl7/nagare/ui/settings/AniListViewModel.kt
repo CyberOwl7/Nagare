@@ -13,6 +13,7 @@ import io.github.cyberowl7.nagare.core.data.repo.describe
 import io.github.cyberowl7.nagare.core.data.repo.message
 import io.github.cyberowl7.nagare.core.model.ListImport
 import io.github.cyberowl7.nagare.core.model.attempt
+import io.github.cyberowl7.nagare.ui.saving
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -125,25 +126,25 @@ class AniListViewModel @Inject constructor(
         }
     }
 
-    fun stopFollowing() = viewModelScope.launch { accounts.follow(null) }
+    fun stopFollowing() = saving { accounts.follow(null) }
 
-    fun logout() = viewModelScope.launch {
+    fun logout() = saving {
         accounts.logout()
         _login.value = LoginState.Idle
         _messages.value = "Logged out. Your library stays on this device."
     }
 
-    fun setClientId(id: String) = viewModelScope.launch {
+    fun setClientId(id: String) = saving {
         val trimmed = id.trim()
         if (trimmed.isNotEmpty() && !AniListAuth.isValidClientId(trimmed)) {
             _messages.value = "A client ID is the number shown on the client's page on AniList"
-            return@launch
+            return@saving
         }
         settings.setAniListClientId(trimmed)
         if (trimmed.isNotEmpty()) _messages.value = "Client ID saved. You can log in now."
     }
 
-    fun setSyncEnabled(enabled: Boolean) = viewModelScope.launch { settings.setSyncEnabled(enabled) }
+    fun setSyncEnabled(enabled: Boolean) = saving { settings.setSyncEnabled(enabled) }
 
     private fun task(label: String, block: suspend () -> String) {
         if (busy.value != null) return
