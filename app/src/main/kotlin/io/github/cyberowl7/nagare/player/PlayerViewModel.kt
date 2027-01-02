@@ -44,13 +44,17 @@ import io.github.cyberowl7.nagare.core.torrent.LocalStreamServer
 import io.github.cyberowl7.nagare.core.torrent.StreamStats
 import io.github.cyberowl7.nagare.core.torrent.Swarm
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -85,6 +89,10 @@ data class PlayerUiState(
     val media: MediaToPlay? = null,
     val isTorrent: Boolean = false,
     val hasNextEpisode: Boolean = false,
+    /** The episode playing or being looked for. */
+    val episode: Int = 0,
+    /** The show has other episodes to go to ([PlayerViewModel.episodes]). */
+    val hasEpisodes: Boolean = false,
     val loadingNext: Boolean = false,
     /** Every stream found for this episode, best first (empty when the episode was started from a picked stream). */
     val candidates: List<Stream> = emptyList(),
@@ -117,6 +125,9 @@ data class PlayerUiState(
     /** The best stream not tried yet. */
     val nextBest: Stream? get() = StreamRanker.pickBest(candidates, exclude = tried + setOfNotNull(currentKey))
 }
+
+/** An episode in the player's list: [progress] is how far it was watched (0 to 1), when it was left partway. */
+data class EpisodeChoice(val number: Int, val title: String?, val watched: Boolean, val progress: Float? = null)
 
 /** A show's pictures in the player: [backdropUrl] behind the loading screen, [logoUrl] its title in its own lettering. */
 data class ShowArt(val backdropUrl: String? = null, val logoUrl: String? = null, val coverUrl: String? = null)
@@ -242,6 +253,25 @@ class PlayerViewModel @Inject constructor(
     val art: StateFlow<ShowArt> = _art.asStateFlow()
     private var artFor = -1
 
+    private val showId = MutableStateFlow(request.anilistId)
+
+    /** The show's episodes that are out, for the player's list; looked up while the list is open. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val episodes: StateFlow<List<EpisodeChoice>> = showId.flatMapLatest { id ->
+        // By number at once; the names follow (they're mostly on the device, from the show's page).
+        val known = channelFlow {
+            send(emptyList())
+            attempt { metadata.metadata(id) { stored -> trySend(stored.episodes) }.episodes }.onSuccess { send(it) }
+        }
+        combine(catalog.observe(id), known, library.entry(id), library.episodeProgress(id)) { a, names, entry, progress ->
+            a?.listed(names).orEmpty().map { e ->
+                val p = progress[e.number]
+                val watched = p?.watched == true || (entry?.progress ?: 0) >= e.number
+                EpisodeChoice(e.number, e.title, watched, p?.fraction?.takeIf { !watched && p.positionMs > 0 })
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     init {
         loadArt(request.anilistId)
         start(request)
@@ -282,6 +312,8 @@ class PlayerViewModel @Inject constructor(
         val key = r.streamKey.takeIf { it.isNotEmpty() }
         _state.value = PlayerUiState(
             title = r.title,
+            episode = r.episode,
+            hasEpisodes = anime?.takeIf { it.id == r.anilistId }?.hasOtherEpisodes == true,
             candidates = candidates,
             tried = tried,
             currentKey = key,
@@ -296,6 +328,7 @@ class PlayerViewModel @Inject constructor(
             attempt {
                 val a = anime?.takeIf { it.id == r.anilistId } ?: catalog.cached(r.anilistId) ?: catalog.refresh(r.anilistId)
                 anime = a
+                _state.update { it.copy(hasEpisodes = a.hasOtherEpisodes) }
                 if (run == null) attempt { offerRefresher(a, r) }
                 val concrete = if (r.isAuto) resolve(r) ?: return@launch else r
                 if (r.isAuto) settlePreload(concrete)
@@ -782,6 +815,7 @@ class PlayerViewModel @Inject constructor(
      */
     private fun setRequest(r: PlaybackRequest) {
         request = r
+        showId.value = r.anilistId
         savedState[PlayerActivity.EXTRA_REQUEST] = (refresher?.then ?: r).encode()
     }
 
@@ -797,6 +831,24 @@ class PlayerViewModel @Inject constructor(
         if (a.isMovie || request.episode <= 1) return "No previous episode"
         return if (playEpisode(request.episode - 1)) null else "Already loading an episode"
     }
+
+    /** Plays [episode], picked from the list: also in place of one still being looked for. Null if it's starting, else why not. */
+    fun playPicked(episode: Int): String? {
+        val run = refresher
+        if (run != null) {
+            if (episode == run.then.episode) {
+                finishRefresher()
+                return null
+            }
+            // Asked for itself, the refresher's episode is no longer one.
+            refresher = null
+        }
+        nextJob?.cancel()
+        _state.update { it.copy(loadingNext = false) }
+        return if (playEpisode(episode)) null else "Still loading the show"
+    }
+
+    private val Anime.hasOtherEpisodes get() = !isMovie && availableEpisodes != 1
 
     /** Another episode couldn't be started: said over the one playing, which goes on; in its place once that has ended. */
     private fun nextFailed(why: String) = _state.update {

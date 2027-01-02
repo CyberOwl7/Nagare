@@ -1548,6 +1548,8 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
         val c = chrome
         val shown = rememberLast(c.panel.takeIf { it != Panel.NONE }) ?: Panel.NONE
         val close = { c.panel = Panel.NONE }
+        // Followed only while the list shows: the episode playing saves its place every few seconds.
+        val episodes = if (shown == Panel.EPISODES) vm.episodes.collectAsStateWithLifecycle().value else emptyList()
         SidePanel(
             visible = c.panel != Panel.NONE,
             title = when (shown) {
@@ -1558,6 +1560,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.MORE -> "More"
                 Panel.CHAPTERS -> "Chapters"
                 Panel.SOURCES -> "Sources"
+                Panel.EPISODES -> "Episodes"
                 Panel.SLEEP -> "Sleep timer"
                 Panel.NONE -> ""
             },
@@ -1567,6 +1570,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.GESTURES -> ({ c.panel = Panel.PLAYBACK })
                 else -> null
             },
+            openAt = episodes.indexOfFirst { it.number == state.episode }.takeIf { it >= 0 },
         ) {
             when (shown) {
                 Panel.TRACKS -> tracksPanel(
@@ -1623,6 +1627,13 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
                 Panel.SOURCES -> sourcesPanel(state) { stream ->
                     close()
                     if (stream.key != state.currentKey) vm.switchTo(stream)
+                }
+                Panel.EPISODES -> episodesPanel(episodes, state.episode) { n ->
+                    close()
+                    if (n != state.episode || state.refresher != null || state.loadingNext) {
+                        saveProgress()
+                        vm.playPicked(n)?.let(::showMessage)
+                    }
                 }
                 // Each opens its own panel or acts; picture in picture closes this first (panels aren't drawn in PiP).
                 Panel.MORE -> morePanel(menu(state).map { a ->
@@ -1688,6 +1699,7 @@ class PlayerActivity : ComponentActivity(), PlayerActions {
             hasNext = state.hasNextEpisode,
             loadingNext = state.loadingNext,
             completed = state.completed,
+            hasEpisodes = state.hasEpisodes,
             actions = this,
         )
     }

@@ -34,12 +34,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +91,7 @@ import io.github.cyberowl7.nagare.ui.components.EvenGrid
 import io.github.cyberowl7.nagare.ui.components.HintIconButton
 import io.github.cyberowl7.nagare.ui.components.PlainSlider
 import io.github.cyberowl7.nagare.ui.components.QuietText
+import io.github.cyberowl7.nagare.ui.components.WatchProgress
 import io.github.cyberowl7.nagare.ui.components.dismissDrag
 import io.github.cyberowl7.nagare.ui.components.formatBytes
 import io.github.cyberowl7.nagare.ui.components.rememberDismissDrag
@@ -104,6 +108,8 @@ fun SidePanel(
     title: String,
     onDismiss: () -> Unit,
     onBack: (() -> Unit)? = null,
+    /** The item to open at, once it's known. */
+    openAt: Int? = null,
     content: LazyListScope.() -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -152,7 +158,11 @@ fun SidePanel(
                         )
                         HintIconButton(Icons.Filled.Close, "Close", onDismiss)
                     }
-                    LazyColumn(contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp), content = content)
+                    // Each panel starts at its own top, not where the one before was scrolled to.
+                    val list = key(title) { rememberLazyListState() }
+                    // With the item before it in view, to show that there is one.
+                    LaunchedEffect(list, openAt) { if (openAt != null) list.scrollToItem((openAt - 1).coerceAtLeast(0)) }
+                    LazyColumn(state = list, contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 24.dp), content = content)
                 }
             }
         }
@@ -581,6 +591,37 @@ fun LazyListScope.chaptersPanel(chapters: List<Chapter>, positionMs: Long, onSee
             formatClock(c.startMs) + if (length > 0) " · ${formatClock(length)}" else "",
             c == current,
         ) { onSeek(c.startMs) }
+    }
+}
+
+/** The show's episodes, the one [playing] marked; tapping another plays it. */
+fun LazyListScope.episodesPanel(episodes: List<EpisodeChoice>, playing: Int, onPick: (Int) -> Unit) {
+    items(episodes, key = { it.number }) { e ->
+        val current = e.number == playing
+        Row(
+            Modifier.fillMaxWidth().clickable { onPick(e.number) }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${e.number}",
+                Modifier.widthIn(min = 32.dp),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (current) MaterialTheme.colorScheme.primary else Dim,
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(
+                    e.title ?: "Episode ${e.number}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (current) FontWeight.SemiBold else null,
+                    color = if (e.watched && !current) Color.White.copy(alpha = 0.7f) else Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (current) Text("Playing now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                else if (e.progress != null) WatchProgress(e.progress, Modifier.padding(top = 6.dp).clip(CircleShape))
+            }
+            if (e.watched) Icon(Icons.Filled.CheckCircle, "Watched", Modifier.size(20.dp), tint = Dim)
+        }
     }
 }
 
