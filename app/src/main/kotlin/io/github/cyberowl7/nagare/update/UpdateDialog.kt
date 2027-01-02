@@ -102,7 +102,7 @@ fun UpdateDialog(update: UpdateCheck.Available, installer: UpdateInstaller, onDi
                     }
                     is UpdateDownload.Ready -> Text("Downloaded.", style = MaterialTheme.typography.bodyMedium, modifier = line)
                     is UpdateDownload.Failed -> Text(
-                        "Couldn't download it: ${d.message}",
+                        if (d.refused) d.message else "Couldn't download it: ${d.message}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                         modifier = line,
@@ -119,9 +119,9 @@ fun UpdateDialog(update: UpdateCheck.Available, installer: UpdateInstaller, onDi
             }
         },
         dismissButton = {
-            when (download) {
+            when (val d = download) {
                 UpdateDownload.None -> TextButton(onClick = { onDismiss(true) }) { Text("Skip this version") }
-                is UpdateDownload.Failed -> TextButton(onClick = { openRelease(context, update) }) { Text("Open in browser") }
+                is UpdateDownload.Failed -> if (!d.refused) TextButton(onClick = { openRelease(context, update) }) { Text("Open in browser") }
                 else -> Unit
             }
         },

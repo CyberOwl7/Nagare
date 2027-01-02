@@ -237,7 +237,8 @@ tests and rendered screens cover the logic and the layout only.
   `StreamQueryPlanner`. `SourceList` is the exported file; it holds debrid keys, as backups do.
 - **Update check** (`UpdateChecker`): `releases/latest`, at most every 12 h on start, release builds only.
   It needs the repository public: a 404 reads as "no release yet". `UpdateInstaller` downloads the APK to `cache/updates`, checks it
-  against GitHub's size and SHA-256 and opens Android's installer (`ACTION_VIEW`), which checks the signing key and asks. A debug
+  against GitHub's size and SHA-256 and that it's Nagare by its package name (Android would install another app beside it), and
+  opens Android's installer (`ACTION_VIEW`), which checks the signing key and asks. A debug
   build offers releases only in Settings → About, and installing one updates the release app beside it.
 - **Stream hiccups** (PR 74): Media3's default gave up on a failed load after 3 retries in ~3 s, so short hiccups
   stopped playback and Retry played on. `StreamLoadErrorPolicy`/`LoadRetry`: once the media has played, 10 quiet
